@@ -1,6 +1,6 @@
 # Security, Privacy and Responsible AI
 
-Release checks are in [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident steps are in [INCIDENT_RESPONSE_GUIDE.md](../INCIDENT_RESPONSE_GUIDE.md).
+Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident steps: [INCIDENT_RESPONSE_GUIDE.md](../INCIDENT_RESPONSE_GUIDE.md).
 
 ## 1. What we protect
 
@@ -16,17 +16,17 @@ Release checks are in [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Inciden
 
 | Role | Can see | Can do |
 |---|---|---|
-| Citizen (`student` in code) | Own complaints only | File, answer, confirm, dispute |
+| Citizen (`student` in code) | Own complaints; in the app also shared, masked ones nearby | File, answer, confirm, dispute, vote |
 | Officer | Own department | Investigate, ask, propose a fix, escalate |
 | Supervisor | Own department, or all when no department is set | Assign, approve, sign off sensitive cases |
 | Admin | All | Load data, view policy and AI traces |
 
 - Tokens are signed (HS256), expire, and carry role and department.
-- A citizen token from the one-time code works for one complaint only.
+- A one-time code gives a token for one complaint only. App accounts use a password (PBKDF2, 600,000 rounds), lock after 5 wrong tries, and get a 7-day token.
 - One-time codes are stored as a keyed hash, expire, and lock after too many tries.
-- Live updates use a ticket that works once, not the token in the URL.
-- Demo accounts exist for development only. The API refuses to start in production when they are on.
-- Developer sign-in needs no password. It is off by default and refused in staging and production, and the production site does not show its buttons.
+- Live updates use a one-time ticket, not the token in the URL.
+- Demo accounts are for development. The API refuses to start in production with them.
+- Developer sign-in needs no password. It is off by default, refused in staging and production, and hidden on the production site.
 
 ## 3. Sensitive cases
 
@@ -40,7 +40,7 @@ For these cases:
 4. Past sensitive cases appear in search without their text.
 5. The marking cannot be removed by a later decision.
 
-Masking hides identity from normal views. Audit access still allows an authorised person to trace a case, so we do not promise full anonymity.
+Authorised people can trace a case through the audit, so we do not promise full anonymity.
 
 ## 4. Responsible AI
 
@@ -54,15 +54,17 @@ Masking hides identity from normal views. Audit access still allows an authorise
 | Every AI decision can be checked | `audit_logs` with model, confidence, time and reason |
 | No decision on liability | Not a feature, and prompts must not ask for one |
 
-Citizen text and past cases are treated as data, not instructions. Model output with script, HTML, SQL or links is rejected.
+Citizen text and past cases are data, not instructions. Model output with script, HTML, SQL or links is rejected.
 
 ## 5. Privacy
 
-- Collect only what the department needs to act.
-- Raw complaint text, names and contacts do not go into audit rows, traces or prediction features.
-- With a real AI provider, complaint text leaves our servers. Before enabling it: choose a provider that does not train on the data, state this in the privacy notice, and remove names and phone numbers first. This removal is **not built yet**.
-- Voice audio (planned) is deleted after transcription.
-- Retention periods are **not defined or enforced yet**.
+- Collect only what the department needs.
+- App photos and votes: [COMMUNITY.md](COMMUNITY.md). Neighbours never see place, reporter, complaint ID or sensitive cases.
+- Raw complaint text, names and contacts stay out of audits, traces or prediction features.
+- The public trace never shows reasons or actor IDs, because typed reasons can hold personal data. It lists approved actions only.
+- A real AI provider receives complaint text. Before enabling one: choose one that does not train on the data, say so in the privacy notice, and remove names and phone numbers (**not built yet**).
+- Uploaded audio is deleted after transcription. We record no calls, but Twilio processes the audio.
+- SMS holds only a title and complaint ID, or a code.
 - Use synthetic data only in tests and demos.
 
 ## 6. Application controls
@@ -70,36 +72,37 @@ Citizen text and past cases are treated as data, not instructions. Model output 
 - Strict input checks. Unknown fields are refused.
 - CSV import refuses spreadsheet formulas and oversized files.
 - SQL uses bound parameters.
-- Security headers, a content policy and an exact CORS list.
-- Rate limits, with proxy headers trusted only from listed addresses.
-- Incoming webhooks are verified: a secret header for Telegram, an HMAC signature for WhatsApp. Repeats are ignored.
-- Model files are checked with SHA-256 before loading.
+- Security headers, content policy, exact CORS list.
+- Rate limits. Proxy headers are trusted only from listed addresses.
+- Incoming webhooks are verified: a secret header for Telegram, an HMAC signature for WhatsApp and Twilio. Repeats are ignored.
+- Model files are checked with SHA-256.
 
 ## 7. Secrets
 
 - Only in `backend/.env` or the host's secret store. `.env.example` has names only.
 - Never in Git, logs, tickets or the frontend. Values that start with `NEXT_PUBLIC_` are public.
-- Change a key at once if it was shared.
+- Change a shared key at once.
 
 ## 8. Audit
 
-`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production the application's database user must also lose those rights (SQL in the checklist).
+`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production, also remove those rights from the application's database user (SQL in the checklist).
 
 ## 9. Known gaps
 
 | Gap | Action |
 |---|---|
-| Complaint text is not encrypted by the application | Use disk encryption; consider field encryption for sensitive cases |
-| Personal data is not removed before AI calls | Build before a real provider is enabled |
+| Complaint text is not encrypted by the application | Use disk encryption; consider field encryption |
+| Personal data is not removed before AI calls | Build before using a real provider |
 | No retention or deletion job | Define periods, add a job |
 | The access token is in the browser's session storage | Move to a secure, HTTP-only cookie |
 | `/docs` is open on every environment | Turn it off in production |
-| First-time web citizens have no sign-in | Decide on phone OTP or a tracking code |
-| No outside security test | Do one before public use |
+| Web citizens have no sign-in, and app phone numbers are not proven | Add an SMS code |
+| Migrations do not enable row level security, so the Supabase Data API could expose tables | Turn it off and revoke grants ([DEPLOYMENT.md](DEPLOYMENT.md), section 6) |
+| No outside security test | Do one before launch |
 
 ## 10. Rules for contributors
 
-1. Never weaken policy, masking or a failing security test to make something work.
+1. Never weaken policy, masking or a failing security test.
 2. New endpoints need a role check and a department check, each with a test.
 3. New outgoing data (AI, webhooks, traces) needs a review of what it contains.
 4. Do not contact the email addresses or webhook IDs in the official files. They are placeholders.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -44,7 +44,11 @@ from app.models.enums import (
 )
 from app.models.ids import generate_complaint_id, parse_complaint_id
 from app.models.observability import TelemetryEventRecord
-from app.policy.models import AI_TRIAGE_POLICY_COMPONENT_ID, PolicyEvaluationInput
+from app.policy.models import (
+    AI_TRIAGE_POLICY_COMPONENT_ID,
+    PolicyDecision,
+    PolicyEvaluationInput,
+)
 from app.schemas.complaint import ComplaintCreateRequest
 from app.services.policy_service import PolicyService
 from app.services.routing_service import JurisdictionRoutingService, OfficeResolutionResult
@@ -328,9 +332,15 @@ class ComplaintService:
         payload: ComplaintCreateRequest,
         *,
         request_id: str | None = None,
+        before_commit: Callable[[ComplaintRecord, PolicyDecision | None], Awaitable[None]]
+        | None = None,
         verified_whatsapp: bool = False,
     ) -> ComplaintRecord:
-        """Validate, confirm, atomically persist, and audit a grievance submission."""
+        """Validate, confirm, atomically persist, and audit a grievance submission.
+
+        before_commit runs in the same transaction, for a new complaint only. An error in it
+        cancels the submission.
+        """
         if not payload.confirmed_by_submitter:
             raise ValidationAppError(
                 "Explicit submitter confirmation is required before complaint creation.",
@@ -482,6 +492,7 @@ class ComplaintService:
                         )
                     )
                 office_result: OfficeResolutionResult | None = None
+                decision: PolicyDecision | None = None
                 if self._policy_service is not None:
                     decision = await self._policy_service.evaluate(
                         PolicyEvaluationInput(
@@ -527,6 +538,8 @@ class ComplaintService:
                         assigned_office_id=resolved_office_id,
                         updated_at=now,
                     )
+                if before_commit is not None:
+                    await before_commit(persisted, decision)
             if persisted.complaint_id == complaint_id and self._duplicates is not None:
                 duplicate_service = self._duplicates
 

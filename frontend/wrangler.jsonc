@@ -1,0 +1,13 @@
+{
+  // The website on Cloudflare Workers, through OpenNext. Steps: docs/DEPLOYMENT.md, section 6.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "takrarsetu-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // OpenNext needs the Worker to call itself. Must match "name".
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "takrarsetu-web" }],
+  "images": { "binding": "IMAGES" },
+  "observability": { "enabled": true }
+}

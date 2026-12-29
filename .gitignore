@@ -74,4 +74,6 @@ node_modules/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/.open-next/
+.wrangler/
 frontend/*.tsbuildinfo

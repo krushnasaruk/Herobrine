@@ -78,6 +78,18 @@ When feasible, provide a lightweight validation script. Do not install dependenc
 
 Minimize total token usage through concise instructions, targeted reads, small diffs, reusable summaries, and selective documentation. Preserve accuracy, security, essential context, and functionality. Never sacrifice correctness to save tokens.
 
-## Deployment
+## Deployment: Supabase Database, Apps on Cloudflare
 
-The running application uses FastAPI, PostgreSQL with pgvector, a Python worker and Next.js. See [local setup](docs/implementation/START_HERE.md) and the [deployment runbook](docs/DEPLOYMENT.md). A continuation task follows the existing stack and deployment workflow.
+- **Database:** Supabase PostgreSQL with `pgvector`. Schema changes go through Alembic only, never the Supabase dashboard.
+- **Backend and worker:** FastAPI and `python -m app.worker`, as Cloudflare Containers from `backend/Dockerfile`. The proxy and config are in `cloudflare/`. They cannot run as plain Workers or Supabase Edge Functions.
+- **Frontend:** Next.js on Cloudflare Workers through OpenNext (`frontend/wrangler.jsonc`).
+
+**Rules**
+- Connect with `DATABASE_URL` through the session pooler (port 5432) and `DATABASE_SSL_MODE=require`. Do not use the transaction pooler (6543).
+- The browser talks only to FastAPI. Never put a Supabase key or `DATABASE_URL` in the frontend. `NEXT_PUBLIC_` values are public.
+- Keep the Supabase Data API off. The migrations do not enable row level security.
+- CORS lists exact frontend origins. No `*`.
+- Secrets live in `backend/.env` (git-ignored) or in Cloudflare (`npx wrangler secret put`). Never in `wrangler.jsonc`.
+- Do not log in, create accounts or enter credentials for the user. Tell them which commands to run.
+
+Steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6. Local setup: [START_HERE.md](docs/implementation/START_HERE.md).

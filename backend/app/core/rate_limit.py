@@ -26,7 +26,15 @@ class RateLimitMiddleware:
         trust_proxy_headers: bool = False,
         trusted_proxy_ips: tuple[str, ...] = ("127.0.0.1", "::1"),
         exempt_paths: frozenset[str] = frozenset(
-            {"/health", "/api/v1/health", "/api/v1/health/ready"}
+            {
+                "/health",
+                "/api/v1/health",
+                "/api/v1/health/ready",
+                # Every call arrives from a few Twilio addresses; the signature protects these.
+                "/api/v1/channels/voice/incoming",
+                "/api/v1/channels/voice/turn",
+                "/api/v1/channels/voice/wait",
+            }
         ),
     ) -> None:
         self.app = app

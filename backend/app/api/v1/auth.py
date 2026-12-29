@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import secrets
 from datetime import datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, status
 
 from app.api.dependencies import (
     get_app_settings,
@@ -18,15 +20,25 @@ from app.api.dependencies import (
     get_master_data_repository,
     get_notification_service,
 )
+from app.api.v1.citizen_community import get_community_repository
 from app.core.config import Settings
-from app.core.errors import AuthenticationError, NotFoundError, ServiceUnavailableError
+from app.core.errors import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+)
 from app.core.logging import request_id_var
 from app.core.security import (
+    COMMUNITY_SCOPE,
     create_signed_token,
+    hash_password,
     hash_verification_challenge,
     mask_identifier,
     verify_challenge_hash,
+    verify_password,
 )
+from app.infrastructure.postgres_community_repository import PostgresCommunityRepository
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
@@ -38,6 +50,7 @@ from app.models.enums import ActorType, Channel, Environment, NotificationChanne
 from app.models.ids import parse_complaint_id
 from app.models.phase8 import CitizenChallengeRecord
 from app.notifications.service import UnifiedNotificationService
+from app.schemas.community import CitizenLoginRequest, CitizenRegisterRequest
 from app.schemas.phase8 import (
     AuthTokenResponse,
     CitizenChallengeRequest,
@@ -293,9 +306,84 @@ async def switch_prototype_context(
     )
 
 
+_APP_SCOPES = (
+    "complaints:create",
+    "complaints:read",
+    "complaints:respond",
+    "notifications:read",
+    COMMUNITY_SCOPE,
+)
+
+# Checked when the number is unknown or locked, so the answer takes as long as a wrong password.
+_UNKNOWN_ACCOUNT_HASH = hash_password(secrets.token_hex(16))
+
+
+def _app_session(account_id: UUID, *, settings: Settings, clock: Clock) -> AuthTokenResponse:
+    # The account ID, not the phone number, is stored as the reporter on every complaint.
+    actor_id = str(account_id)
+    return AuthTokenResponse(
+        access_token=create_signed_token(
+            actor_id=actor_id,
+            role=Role.STUDENT,
+            signing_secret=_require_signing_secret(settings),
+            issuer=settings.auth_issuer,
+            ttl_seconds=settings.citizen_session_ttl_seconds,
+            now=clock.now_utc(),
+            is_confidential_masked=True,
+            scopes=_APP_SCOPES,
+            channel=Channel.WEB.value,
+            channel_user_ref=actor_id,
+        ),
+        expires_in=settings.citizen_session_ttl_seconds,
+        actor_id=actor_id,
+        role=Role.STUDENT,
+        scopes=list(_APP_SCOPES),
+    )
+
+
+@router.post(
+    "/citizen/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED
+)
+async def register_citizen(
+    payload: CitizenRegisterRequest,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    clock: Annotated[Clock, Depends(get_clock)],
+    repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
+) -> AuthTokenResponse:
+    """Create an app account. The phone number is not verified: there is no SMS code yet."""
+    _require_signing_secret(settings)
+    password_hash = await asyncio.to_thread(hash_password, payload.password)
+    account_id = await repo.create_account(phone=payload.phone, password_hash=password_hash)
+    if account_id is None:
+        raise ConflictError("This phone number already has an account.", code="phone_taken")
+    return _app_session(account_id, settings=settings, clock=clock)
+
+
+@router.post("/citizen/login", response_model=AuthTokenResponse)
+async def login_citizen(
+    payload: CitizenLoginRequest,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    clock: Annotated[Clock, Depends(get_clock)],
+    repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
+) -> AuthTokenResponse:
+    """Sign in to an app account. Five wrong tries lock it for 15 minutes."""
+    _require_signing_secret(settings)
+    account = await repo.begin_login(phone=payload.phone, now=clock.now_utc())
+    account_id, password_hash = account or (None, _UNKNOWN_ACCOUNT_HASH)
+    matches = await asyncio.to_thread(verify_password, payload.password, password_hash)
+    if account_id is None or not matches:
+        raise AuthenticationError(
+            "Wrong phone number or password. After 5 wrong tries, wait 15 minutes.",
+            code="invalid_credentials",
+        )
+    await repo.finish_login(account_id)
+    return _app_session(account_id, settings=settings, clock=clock)
+
+
 _CHALLENGE_NOTIFICATION_CHANNELS: dict[Channel, NotificationChannel] = {
     Channel.TELEGRAM: NotificationChannel.TELEGRAM,
     Channel.WHATSAPP: NotificationChannel.WHATSAPP,
+    Channel.VOICE: NotificationChannel.SMS,
 }
 
 

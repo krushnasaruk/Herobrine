@@ -22,10 +22,13 @@ All screens share one design since 2026-12-24. This file fixes what the screens 
 | `/dashboard` | Officer | Summary and work queue | Built |
 | `/dashboard/complaints` | Officer | Search and filter | Built |
 | `/dashboard/complaints/[complaintId]` | Officer | One case with AI help and actions | Built, sentiment missing |
+| `/dashboard/community` | Officer | Open complaints ranked by neighbours' votes | Built |
 | `/dashboard/incidents` | Officer, supervisor | Duplicate groups | Built |
 | `/dashboard/supervisor` | Supervisor | SLA risk, workload, approvals | Built |
 | `/dashboard/admin` | Admin | Load data, view policy | Built |
 | `/dashboard/observatory` | Admin | AI runs, step by step | Built |
+
+The Android and iOS app is in `mobile/`. Its 21 screens are in `design/mobile-app/` and follow the same rules.
 
 ## 3. Citizen intake
 
@@ -130,4 +133,4 @@ Dashboard figures: at most seven on a page. Each has a name, the number, what it
 - Use each image once in the whole site.
 - No readable faces of real people without permission.
 - The hero is a video with text over it, a still image as fallback, and no sound.
-- Photos under Creative Commons need a credit. The list is in the landing page footer; update it when a photo changes.
+- Photos under Creative Commons need a credit. The lists are in the landing page footer and on the app's Account screen.

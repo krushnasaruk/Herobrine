@@ -146,6 +146,8 @@ class Settings(BaseSettings):
     # Phase 8: Authentication, WhatsApp Cloud API, Notifications, Rate Limiting & Langfuse.
     auth_signing_secret: SecretStr | None = None
     auth_token_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
+    # App accounts sign in with a phone number and password, and stay signed in for a week.
+    citizen_session_ttl_seconds: int = Field(default=604_800, ge=300, le=2_592_000)
     auth_issuer: str = Field(default="hackfusion-api", min_length=1, max_length=64)
     auth_demo_accounts_enabled: bool = False
     auth_demo_password: SecretStr | None = None
@@ -166,6 +168,16 @@ class Settings(BaseSettings):
     whatsapp_conversation_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
     whatsapp_webhook_signature_required: bool = True
     whatsapp_evidence_origin: str | None = Field(default=None, max_length=255)
+
+    # Phone calls and SMS through Twilio. Off until every credential is set.
+    voice_provider: Literal["disabled", "twilio"] = "disabled"
+    twilio_account_sid: str | None = Field(default=None, max_length=64)
+    twilio_auth_token: SecretStr | None = None
+    twilio_phone_number: str | None = Field(default=None, pattern=r"^\+[1-9]\d{7,14}$")
+    # Public origin that Twilio calls, for example https://api.example.org
+    voice_public_base_url: str | None = Field(default=None, max_length=255)
+    # Master-data category for calls that AI cannot classify.
+    voice_fallback_category_code: str | None = Field(default=None, max_length=64)
 
     notifications_enabled: bool = True
     notification_max_retries: int = Field(default=2, ge=0, le=5)
@@ -230,7 +242,13 @@ class Settings(BaseSettings):
             return stripped if stripped else None
         return value
 
-    @field_validator("ai_provider", "embedding_provider", "whatsapp_provider", mode="before")
+    @field_validator(
+        "ai_provider",
+        "embedding_provider",
+        "whatsapp_provider",
+        "voice_provider",
+        mode="before",
+    )
     @classmethod
     def _normalize_ai_provider(cls, value: Any) -> Any:
         if isinstance(value, str):
@@ -251,6 +269,10 @@ class Settings(BaseSettings):
         "langfuse_public_key",
         "langfuse_secret_key",
         "stt_api_key",
+        "twilio_account_sid",
+        "twilio_auth_token",
+        "twilio_phone_number",
+        "voice_fallback_category_code",
         mode="before",
     )
     @classmethod
@@ -259,7 +281,13 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("ai_base_url", "embedding_base_url", "langfuse_host", mode="before")
+    @field_validator(
+        "ai_base_url",
+        "embedding_base_url",
+        "langfuse_host",
+        "voice_public_base_url",
+        mode="before",
+    )
     @classmethod
     def _validate_ai_base_url(cls, value: Any) -> Any:
         if value is None:
@@ -275,6 +303,11 @@ class Settings(BaseSettings):
         if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
             raise ValueError("URL setting must be a valid http or https URL.")
         return cleaned
+
+    @field_validator("voice_public_base_url")
+    @classmethod
+    def _strip_voice_base_url(cls, value: str | None) -> str | None:
+        return value.rstrip("/") if value else None
 
     @field_validator("whatsapp_api_base_url")
     @classmethod
@@ -423,6 +456,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED cannot be disabled in production."
                 )
+            if self.voice_public_base_url and not self.voice_public_base_url.startswith("https://"):
+                raise ValueError("VOICE_PUBLIC_BASE_URL must use https:// in production.")
             if not self.rate_limit_enabled:
                 raise ValueError("RATE_LIMIT_ENABLED cannot be disabled in production.")
             if (
@@ -480,6 +515,21 @@ class Settings(BaseSettings):
                 "WHATSAPP_PROVIDER=cloud_api requires WHATSAPP_ACCESS_TOKEN and "
                 "WHATSAPP_PHONE_NUMBER_ID."
             )
+        if self.voice_provider == "twilio":
+            if not self.is_voice_configured:
+                warnings.append(
+                    "VOICE_PROVIDER=twilio requires TWILIO_AUTH_TOKEN and VOICE_PUBLIC_BASE_URL."
+                )
+            if not self.is_sms_configured:
+                warnings.append(
+                    "Callers get no SMS: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and "
+                    "TWILIO_PHONE_NUMBER are required."
+                )
+            if not self.voice_fallback_category_code:
+                warnings.append(
+                    "VOICE_FALLBACK_CATEGORY_CODE is unset; calls that AI cannot classify "
+                    "are not registered."
+                )
         if self.is_telegram_configured and (
             self.telegram_webhook_secret is None
             or not self.telegram_webhook_secret.get_secret_value().strip()
@@ -509,6 +559,25 @@ class Settings(BaseSettings):
             self.whatsapp_access_token is not None
             and bool(self.whatsapp_access_token.get_secret_value().strip())
             and bool(self.whatsapp_phone_number_id and self.whatsapp_phone_number_id.strip())
+        )
+
+    @property
+    def is_voice_configured(self) -> bool:
+        """Return True when signed phone call webhooks can be accepted."""
+        return (
+            self.voice_provider == "twilio"
+            and self.twilio_auth_token is not None
+            and self.voice_public_base_url is not None
+        )
+
+    @property
+    def is_sms_configured(self) -> bool:
+        """Return True when SMS can be sent through Twilio."""
+        return (
+            self.voice_provider == "twilio"
+            and self.twilio_account_sid is not None
+            and self.twilio_auth_token is not None
+            and self.twilio_phone_number is not None
         )
 
     @property
@@ -598,6 +667,8 @@ class Settings(BaseSettings):
             "whatsapp_access_token": None,
             "whatsapp_verify_token": None,
             "whatsapp_app_secret": None,
+            "voice_provider": "disabled",
+            "twilio_auth_token": None,
             "rate_limit_enabled": False,
         }
         params.update(overrides)

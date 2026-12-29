@@ -42,7 +42,7 @@ Status: **Built** works in the code today. **Partial** has a stated gap. **Plann
 |---|---|---|
 | R1 | Text intake in Marathi, Hindi and English with a draft the citizen confirms | Built on web form and chat channel |
 | R2 | Web chat instead of a form | Planned |
-| R3 | Voice intake | Planned |
+| R3 | Voice intake | Web upload built. Phone calls built, waiting for a Twilio account and a live test |
 | R4 | Categories, departments, SLA days and policy flags from the official sheets | Built |
 | R5 | Sensitive and identity-hiding cases go to human review and are never closed automatically | Built |
 | R6 | Low-confidence AI results go to human review | Built, threshold 0.75 |
@@ -51,7 +51,7 @@ Status: **Built** works in the code today. **Partial** has a stated gap. **Plann
 | R9 | SLA breach and recurrence alerts | Partial: the model is trained on older synthetic data, not the official history |
 | R10 | Routine cases resolved by AI | Planned: AI proposes, citizen confirms |
 | R11 | Work order or webhook on route, resolve and escalate | Planned: endpoints are stored but nothing calls them |
-| R12 | Status updates to the citizen | Partial: in-app works; WhatsApp and email need credentials |
+| R12 | Status updates to the citizen | Partial: in-app works; WhatsApp, SMS and email need credentials |
 | R13 | Citizen confirms or disputes; a dispute reopens the case | Built |
 | R14 | Officer view with AI summary, confidence, policy reason, duplicates and SLA alerts | Built |
 | R15 | Citizen sentiment in the officer view | Planned |
@@ -60,12 +60,16 @@ Status: **Built** works in the code today. **Partial** has a stated gap. **Plann
 | R18 | Public live trace link | Planned: Langfuse code exists, keys and a public project are missing |
 | R19 | First-time citizens can file on the web without an existing complaint ID | Planned, needs a decision (section 9) |
 | R20 | Hotspot map, before/after photo check | Optional bonus |
+| R21 | Citizen app with own complaints, area feed, votes and a ranking for officers | Built, details in [COMMUNITY.md](COMMUNITY.md). Not tried on a real phone |
+| R22 | App complaints need a photo and place from the spot, no gallery | Built. Sensitive categories need no photo |
 
 ## 7. Main journeys
 
 **Routine.** A citizen writes "pipeline leaking near Shivaji Nagar, Nanded". The system suggests Water Supply: Pipeline leakage, shows the draft, and the citizen confirms. Policy selects the Water Supply Department with a 3-day limit, and the case appears in its queue. The officer proposes a resolution. The citizen confirms and the case is resolved.
 
 **Sensitive.** A citizen reports harassment. The category is marked sensitive and identity-hiding. The case goes to the District Women Support Cell with a 1-day limit, the identity is masked, and a person must handle it.
+
+**Shared problem.** A citizen photographs a broken road in the app and shares it. Neighbours in the village vote. The officer sees it near the top of "Top voted" with the photo and place.
 
 **Duplicate and escalation.** Several people report the same blocked drain. Each keeps an ID, the cases are linked to one incident, and the supervisor sees the rising SLA risk and escalates.
 
@@ -83,7 +87,7 @@ The first target is not measured yet. The built-in mock AI matches all 800 offic
 
 ## 9. Open decisions
 
-1. How does a first-time citizen prove who they are on the web: phone OTP, or anonymous filing with a tracking code?
+1. How does a first-time citizen prove who they are on the web: phone OTP, or anonymous filing with a tracking code? The app uses an unproven phone number with a password until then.
 2. Which WhatsApp number will be used? It replaces Telegram.
 3. Which AI provider and key will be used in the demo?
 

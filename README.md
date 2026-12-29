@@ -88,6 +88,7 @@ The brief's suggested endpoints map to: `GET /api/v1/categories`, `GET /api/v1/d
 backend/app/        API, AI workflow, policy, services, channels
 backend/alembic/    Database migrations
 frontend/src/       Next.js portal
+mobile/             Flutter app for citizens (mobile/README.md)
 datasets/official/  Original organiser data
 datasets/policy_updates/  V2–V4 organiser bundles and invalid fixtures
 scripts/            Data loader, model training, benchmarks

@@ -123,3 +123,23 @@ def test_mock_ai_finds_taluka_and_place() -> None:
     assert (english.locality, english.taluka) == ("Shivaji Nagar", "Mukhed")
     assert _extract_location_slots("किनवटमध्ये पाणी नाही").taluka == "Kinwat"
     assert _extract_location_slots("कचरा उचलला नाही").taluka is None
+
+
+@pytest.mark.parametrize(
+    ("text", "locality", "landmark"),
+    [
+        ("No water. Shrinagar, Nanded, near Ganesh temple", "Shrinagar", "Ganesh temple"),
+        ("No water at Shrinagar, Nanded, near Ganesh Temple", "Shrinagar", "Ganesh Temple"),
+        ("No water near Ganesh temple", None, "Ganesh temple"),
+        ("Streetlight broken near City Hospital in Loha", None, "City Hospital"),
+        ("Road damage near Ganesh Nagar, Nanded", "Ganesh Nagar", None),
+        ("In Shrinagar, Nanded there is no water", "Shrinagar", None),
+        ("पाणी येत नाही. श्रीनगर, नांदेड, गणेश मंदिराजवळ", "श्रीनगर", None),
+        ("पानी नहीं आ रहा। श्रीनगर, नांदेड, गणेश मंदिर के पास", "श्रीनगर", None),
+    ],
+)
+def test_mock_ai_does_not_take_a_landmark_for_the_locality(
+    text: str, locality: str | None, landmark: str | None
+) -> None:
+    place = _extract_location_slots(text)
+    assert (place.locality, place.landmark) == (locality, landmark)

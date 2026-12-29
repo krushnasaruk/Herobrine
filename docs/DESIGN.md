@@ -5,7 +5,7 @@ How the main parts behave and why. Components are listed in [ARCHITECTURE.md](AR
 ## 1. Principles
 
 1. **AI recommends, policy decides, a service acts.** No AI code writes a complaint status, department or closure.
-2. **One workflow for all channels.** Web, Telegram and WhatsApp call the same services.
+2. **One workflow for all channels.** Web, Telegram, WhatsApp and phone calls use the same services.
 3. **Fail to a person.** When something is unknown, missing or broken, the case goes to human review.
 4. **Policy comes from data.** Categories, departments, SLA days and flags are rows, not code.
 5. **Nothing is lost.** Duplicates are linked, not merged. Audit rows cannot be edited.
@@ -112,4 +112,4 @@ Events live in the memory of one API process. More than one API process needs a 
 
 **Priority.** Combine severity (from the category's default priority), urgency (from the text) and affected population (people named in the text and linked complaints). Show the parts, not only the total. The number of submissions alone must not raise priority.
 
-**Voice.** Record in the browser, transcribe, show the text, let the citizen correct it, then continue as text. Delete the audio after transcription.
+**Voice.** Record in the browser, transcribe, show the text, let the citizen correct it, then continue as text. Delete the audio after transcription. On a phone call, Twilio sends the recognised text. The call reads the complaint back and submits only when the caller presses 1.

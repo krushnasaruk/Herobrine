@@ -1,6 +1,6 @@
 # Database Schema
 
-PostgreSQL 16 or newer with `pgvector`. Migrations are in `backend/alembic/versions/`, `0001` to `0009`. Never edit an applied migration; add a new one. This page describes the live schema after `0009`.
+PostgreSQL 16 or newer with `pgvector`, hosted on Supabase. Change the schema only through Alembic, not the Supabase dashboard. Migrations are in `backend/alembic/versions/`, `0001` to `0017`. Never edit an applied migration; add a new one. This page describes the schema after `0009`, plus `0016` and `0017`.
 
 ## 1. Relations
 
@@ -97,12 +97,25 @@ After loading the official files: 800 historical cases and 800 vectors.
 
 The history file has no Devanagari text, so search with Hindi or Marathi complaints depends on a multilingual embedding model.
 
+`0016_voice_channel` adds `voice` to the five channel checks. Its downgrade fails while phone rows exist. Each call has one `conversation_sessions` row, deleted after 30 idle minutes.
+
+`0017_citizen_community` adds the citizen app ([COMMUNITY.md](COMMUNITY.md)):
+
+| Table | Purpose |
+|---|---|
+| `citizen_accounts` | Phone (unique), password hash, home area, failed sign-ins and lock |
+| `complaint_votes` | One row for each complaint and account, value -1 or 1 |
+| `complaint_photos` | One JPEG for each complaint, with place, accuracy, time taken and received, and who hid it |
+| `complaint_photo_flags` | One flag for each complaint and account |
+
+`complaints.is_public` is false by default, so older complaints stay private.
+
 ## 8. Planned additive migrations
 
 | Change | For |
 |---|---|
 | `complaints.sentiment`, `severity`, `affected_population` | Officer view and priority |
-| `complaints.taluka`, optional coordinates | Filters and hotspot map |
+| `complaints.taluka` | Filters and hotspot map |
 | `work_orders` | Mock work orders |
 | `webhook_deliveries` | Outgoing webhook attempts and results |
 
@@ -114,3 +127,5 @@ Column names may change when the work starts.
 2. Keep department isolation in every new query.
 3. No raw personal data in audit, trace or prediction tables.
 4. Test the migration up and down on an empty database (`tests/integration/test_migrations.py`).
+
+Two lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, and `0016_resolution_review` to `0023_incident_community`. `0024_merge_heads` joins them and changes no table. It is the only head.

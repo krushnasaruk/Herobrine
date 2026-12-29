@@ -1,0 +1,428 @@
+"""App accounts' area feed, votes and on-the-spot photos, with the officers' ranking."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
+
+from app.api.dependencies import (
+    get_audit_sink,
+    get_clock,
+    get_complaint_service,
+    get_complaint_workflow_service,
+    get_container,
+    require_roles,
+)
+from app.core.errors import (
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationAppError,
+)
+from app.core.logging import request_id_var
+from app.core.photos import MAX_PHOTO_BYTES, clean_photo
+from app.core.security import COMMUNITY_SCOPE, ActorContext, mask_public_text
+from app.infrastructure.postgres_community_repository import PostgresCommunityRepository
+from app.interfaces.audit import AuditSink
+from app.interfaces.clock import Clock
+from app.models.audit import AuditEntry
+from app.models.complaint import ComplaintRecord
+from app.models.enums import ActorType, Channel, ComplaintStatus, Language, Role, UrgencyLevel
+from app.policy.models import PolicyDecision
+from app.schemas.community import (
+    CitizenArea,
+    CitizenProfileResponse,
+    CommunityComplaintResponse,
+    CommunityFeedResponse,
+    CommunityPost,
+    ComplaintPhotoDetails,
+    OwnComplaintCommunityResponse,
+    PhotoVisibilityRequest,
+    PublicTextPreviewRequest,
+    PublicTextPreviewResponse,
+    SetAreaRequest,
+    StaffComplaintCommunityResponse,
+    StaffRankedComplaint,
+    StaffRankingResponse,
+    VoteRequest,
+)
+from app.schemas.complaint import ComplaintCreateRequest
+from app.services.complaint_service import ComplaintService
+from app.services.complaint_workflow_service import ComplaintWorkflowService
+
+router = APIRouter(tags=["community"])
+
+MAX_ACCURACY_M = 200.0
+MAX_PHOTO_AGE = timedelta(hours=24)
+MAX_CLOCK_AHEAD = timedelta(minutes=5)
+
+
+def get_community_repository(request: Request) -> PostgresCommunityRepository:
+    """Provide community storage, which exists only on PostgreSQL."""
+    db = get_container(request).database_manager
+    if db is None:
+        raise ServiceUnavailableError(
+            "App accounts and the area feed need PostgreSQL.", code="community_unavailable"
+        )
+    return PostgresCommunityRepository(db)
+
+
+Repo = Annotated[PostgresCommunityRepository, Depends(get_community_repository)]
+Workflow = Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)]
+Citizen = Annotated[ActorContext, Depends(require_roles(Role.STUDENT))]
+Staff = Annotated[ActorContext, Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN))]
+
+
+async def get_account(actor: Citizen, repo: Repo) -> Mapping[Any, Any]:
+    """Load the caller's app account. Complaint tracking sessions have none."""
+    account = (
+        await repo.get_account(UUID(actor.actor_id)) if COMMUNITY_SCOPE in actor.scopes else None
+    )
+    if account is None:
+        raise AuthorizationError("Sign in with an app account.", code="citizen_account_required")
+    return account
+
+
+Account = Annotated[Mapping[Any, Any], Depends(get_account)]
+
+
+def _area(account: Mapping[Any, Any]) -> UUID:
+    unit_id = account["unit_id"]
+    if not isinstance(unit_id, UUID):
+        raise ConflictError("Choose your village or taluka first.", code="area_required")
+    return unit_id
+
+
+def _jpeg(image: bytes | None) -> Response:
+    if image is None:
+        raise NotFoundError("Photo not found.", code="photo_not_found")
+    # Short and private, so a photo that an officer hides also disappears from phones.
+    return Response(
+        image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"}
+    )
+
+
+def _profile(account: Mapping[Any, Any]) -> CitizenProfileResponse:
+    return CitizenProfileResponse(
+        phone=account["phone"],
+        area=CitizenArea(
+            unit_id=account["unit_id"],
+            name=account["name"],
+            unit_type=account["unit_type"],
+            parent_name=account["parent_name"],
+        )
+        if account["unit_id"] is not None
+        else None,
+    )
+
+
+@router.get("/citizen/profile", response_model=CitizenProfileResponse)
+async def get_citizen_profile(account: Account) -> CitizenProfileResponse:
+    """Return the caller's phone number and area."""
+    return _profile(account)
+
+
+@router.put("/citizen/profile/area", response_model=CitizenProfileResponse)
+async def set_citizen_area(
+    payload: SetAreaRequest, account: Account, actor: Citizen, repo: Repo
+) -> CitizenProfileResponse:
+    """Save the village or taluka whose complaints the caller sees."""
+    if not await repo.set_area(account_id=account["id"], unit_id=payload.unit_id):
+        raise ValidationAppError("Choose a taluka or village from the list.", code="invalid_area")
+    return _profile(await get_account(actor, repo))
+
+
+@router.post("/community/preview", response_model=PublicTextPreviewResponse)
+async def preview_public_text(
+    payload: PublicTextPreviewRequest, _account: Account
+) -> PublicTextPreviewResponse:
+    """Return a complaint text exactly as neighbours will read it."""
+    return PublicTextPreviewResponse(description=mask_public_text(payload.description.strip()))
+
+
+def _check_capture(captured_at: datetime, accuracy_m: float, now: datetime) -> datetime:
+    if captured_at.tzinfo is None:
+        raise ValidationAppError("The photo time needs a time zone.", code="invalid_photo_time")
+    if not now - MAX_PHOTO_AGE <= captured_at <= now + MAX_CLOCK_AHEAD:
+        raise ValidationAppError(
+            "Take a new photo. This one is too old, or the phone's clock is wrong.",
+            code="invalid_photo_time",
+        )
+    if accuracy_m > MAX_ACCURACY_M:
+        raise ValidationAppError(
+            "The location is not exact enough. Wait for a better signal and take the photo again.",
+            code="location_not_exact",
+        )
+    return captured_at.astimezone(UTC)
+
+
+@router.post(
+    "/community/complaints",
+    response_model=CommunityComplaintResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_app_complaint(
+    account: Account,
+    repo: Repo,
+    request: Request,
+    service: Annotated[ComplaintService, Depends(get_complaint_service)],
+    clock: Annotated[Clock, Depends(get_clock)],
+    category_code: Annotated[str, Form(min_length=1, max_length=64)],
+    description: Annotated[str, Form(min_length=1, max_length=5000)],
+    urgency: Annotated[UrgencyLevel, Form()],
+    language: Annotated[Language, Form()],
+    idempotency_key: Annotated[str, Form(min_length=8, max_length=128)],
+    is_public: Annotated[bool, Form()] = False,
+    location: Annotated[str | None, Form(max_length=500)] = None,
+    photo: Annotated[UploadFile | None, File()] = None,
+    latitude: Annotated[float | None, Form(ge=-90, le=90, allow_inf_nan=False)] = None,
+    longitude: Annotated[float | None, Form(ge=-180, le=180, allow_inf_nan=False)] = None,
+    accuracy_m: Annotated[float | None, Form(ge=0, allow_inf_nan=False)] = None,
+    captured_at: Annotated[datetime | None, Form()] = None,
+) -> CommunityComplaintResponse:
+    """Create a complaint with the photo and place captured in the app.
+
+    Sensitive complaints need no photo, are never shared, and use a typed place instead.
+    """
+    unit_id = _area(account)
+    photo_row: dict[str, Any] | None = None
+    if photo is not None:
+        if latitude is None or longitude is None or accuracy_m is None or captured_at is None:
+            raise ValidationAppError(
+                "The photo needs the place and time where it was taken.",
+                code="photo_location_required",
+            )
+        taken = _check_capture(captured_at, accuracy_m, clock.now_utc())
+        raw = await photo.read(MAX_PHOTO_BYTES + 1)
+        photo_row = {
+            "image": await asyncio.to_thread(clean_photo, raw),
+            "latitude": latitude,
+            "longitude": longitude,
+            "accuracy_m": accuracy_m,
+            "captured_at": taken,
+        }
+    typed_place = (location or "").strip()
+    if photo_row is None and not typed_place:
+        raise ValidationAppError("Take a photo of the problem.", code="photo_required")
+
+    # The complaint text fields never hold the GPS point: parts of them are shown publicly.
+    area_name = ", ".join(part for part in (account["name"], account["parent_name"]) if part)
+
+    async def save_photo(record: ComplaintRecord, decision: PolicyDecision | None) -> None:
+        private = decision is not None and (decision.sensitive or decision.identity_hiding_required)
+        if photo_row is None and not private:
+            raise ValidationAppError("Take a photo of the problem.", code="photo_required")
+        await repo.attach(
+            complaint_id=record.complaint_id,
+            is_public=is_public and decision is not None and not private,
+            photo=None if private else photo_row,
+        )
+
+    record = await service.create_complaint(
+        ComplaintCreateRequest(
+            originating_channel=Channel.WEB,
+            channel_user_ref=str(account["id"]),
+            language=language,
+            category_code=category_code,
+            description=description,
+            location=typed_place or area_name,
+            administrative_unit_id=unit_id,
+            urgency=urgency,
+            confirmed_by_submitter=True,
+            idempotency_key=idempotency_key,
+        ),
+        request_id=getattr(request.state, "request_id", None) or request_id_var.get(),
+        before_commit=save_photo,
+    )
+    details = await repo.complaint_details(record.complaint_id)
+    return CommunityComplaintResponse(
+        complaint_id=record.complaint_id,
+        is_public=bool(details and details["is_shown"]),
+    )
+
+
+@router.get("/community/area-feed", response_model=CommunityFeedResponse)
+async def get_area_feed(
+    account: Account,
+    repo: Repo,
+    sort: Annotated[Literal["new", "top"], Query()] = "new",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> CommunityFeedResponse:
+    """List complaints that people in the caller's area chose to share."""
+    rows = await repo.feed(
+        account_id=account["id"], unit_id=_area(account), sort=sort, limit=limit, offset=offset
+    )
+    return CommunityFeedResponse(items=[_post(row) for row in rows])
+
+
+def _post(row: Mapping[str, Any]) -> CommunityPost:
+    return CommunityPost(
+        post_id=row["id"], **{k: row[k] for k in CommunityPost.model_fields if k != "post_id"}
+    )
+
+
+async def _visible_post(
+    account: Mapping[Any, Any], repo: PostgresCommunityRepository, post_id: UUID
+) -> CommunityPost:
+    row = await repo.get_post(account_id=account["id"], unit_id=_area(account), post_id=post_id)
+    if row is None:
+        raise NotFoundError("This complaint is not in your area feed.", code="post_not_found")
+    return _post(row)
+
+
+@router.get("/community/posts/{post_id}", response_model=CommunityPost)
+async def get_post(post_id: UUID, account: Account, repo: Repo) -> CommunityPost:
+    """Return one shared complaint from the caller's area."""
+    return await _visible_post(account, repo, post_id)
+
+
+@router.put("/community/posts/{post_id}/vote", response_model=CommunityPost)
+async def vote_on_post(
+    post_id: UUID, payload: VoteRequest, account: Account, repo: Repo
+) -> CommunityPost:
+    """Save the caller's vote. Votes change the ranking only, never the complaint."""
+    post = await _visible_post(account, repo, post_id)
+    if post.is_own:
+        raise ConflictError("You cannot vote on your own complaint.", code="own_complaint")
+    if post.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}:
+        raise ConflictError("Voting has ended for this complaint.", code="voting_closed")
+    await repo.set_vote(account_id=account["id"], post_id=post_id, value=payload.value)
+    return await _visible_post(account, repo, post_id)
+
+
+@router.get("/community/posts/{post_id}/photo")
+async def get_post_photo(post_id: UUID, account: Account, repo: Repo) -> Response:
+    """Return a shared photo to a neighbour while it is shown in their feed."""
+    post = await _visible_post(account, repo, post_id)
+    return _jpeg(await repo.photo_bytes(post_id=post_id) if post.has_photo else None)
+
+
+@router.post("/community/posts/{post_id}/flag-photo", status_code=status.HTTP_204_NO_CONTENT)
+async def flag_post_photo(post_id: UUID, account: Account, repo: Repo) -> None:
+    """Tell the department that a photo should not be public."""
+    post = await _visible_post(account, repo, post_id)
+    if not post.has_photo:
+        raise NotFoundError("Photo not found.", code="photo_not_found")
+    await repo.flag_photo(account_id=account["id"], post_id=post_id)
+
+
+@router.get(
+    "/citizen/complaints/{complaint_id}/community", response_model=OwnComplaintCommunityResponse
+)
+async def get_own_complaint_community(
+    complaint_id: str, actor: Citizen, repo: Repo, workflow: Workflow
+) -> OwnComplaintCommunityResponse:
+    """Return whether the caller's complaint is shared, and its votes."""
+    record, _ = await workflow.get_citizen_complaint_detail(actor, complaint_id)
+    row = await repo.complaint_details(record.complaint_id)
+    if row is None:
+        raise NotFoundError("Complaint not found.")
+    return OwnComplaintCommunityResponse(
+        is_public=row["is_shown"],
+        upvotes=row["upvotes"],
+        downvotes=row["downvotes"],
+        has_photo=row["captured_at"] is not None,
+    )
+
+
+@router.get("/citizen/complaints/{complaint_id}/photo")
+async def get_own_photo(
+    complaint_id: str, actor: Citizen, repo: Repo, workflow: Workflow
+) -> Response:
+    """Return the photo of the caller's own complaint."""
+    record, _ = await workflow.get_citizen_complaint_detail(actor, complaint_id)
+    return _jpeg(await repo.photo_bytes(complaint_id=record.complaint_id))
+
+
+@router.get("/staff/community/top", response_model=StaffRankingResponse)
+async def get_staff_ranking(
+    actor: Staff,
+    repo: Repo,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> StaffRankingResponse:
+    """Rank open shared complaints by votes, within the officer's department."""
+    rows = await repo.staff_top(
+        department_code=None if actor.role == Role.ADMIN else actor.department_code,
+        limit=limit,
+        offset=offset,
+    )
+    return StaffRankingResponse(
+        items=[
+            StaffRankedComplaint(**{k: row[k] for k in StaffRankedComplaint.model_fields})
+            for row in rows
+        ]
+    )
+
+
+@router.get(
+    "/staff/complaints/{complaint_id}/community", response_model=StaffComplaintCommunityResponse
+)
+async def get_staff_complaint_community(
+    complaint_id: str, actor: Staff, repo: Repo, workflow: Workflow
+) -> StaffComplaintCommunityResponse:
+    """Return votes and where the photo was taken, within the officer's department."""
+    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    row = await repo.complaint_details(record.complaint_id)
+    if row is None:
+        raise NotFoundError("Complaint not found.")
+    return StaffComplaintCommunityResponse(
+        is_public=row["is_shown"],
+        upvotes=row["upvotes"],
+        downvotes=row["downvotes"],
+        photo=ComplaintPhotoDetails(**{k: row[k] for k in ComplaintPhotoDetails.model_fields})
+        if row["captured_at"] is not None
+        else None,
+    )
+
+
+@router.get("/staff/complaints/{complaint_id}/photo")
+async def get_staff_photo(
+    complaint_id: str, actor: Staff, repo: Repo, workflow: Workflow
+) -> Response:
+    """Return the photo, also when it is hidden from neighbours."""
+    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    return _jpeg(await repo.photo_bytes(complaint_id=record.complaint_id))
+
+
+@router.put(
+    "/staff/complaints/{complaint_id}/photo/visibility", status_code=status.HTTP_204_NO_CONTENT
+)
+async def set_photo_visibility(
+    complaint_id: str,
+    payload: PhotoVisibilityRequest,
+    request: Request,
+    actor: Staff,
+    repo: Repo,
+    workflow: Workflow,
+    clock: Annotated[Clock, Depends(get_clock)],
+    audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+) -> None:
+    """Hide a photo from neighbours, or show it again. The complaint and its votes stay."""
+    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    now = clock.now_utc()
+    async with get_container(request).transaction_manager.transaction():
+        if not await repo.set_photo_hidden(
+            complaint_id=record.complaint_id,
+            hidden=payload.hidden,
+            actor_id=actor.actor_id,
+            now=now,
+        ):
+            raise NotFoundError("Photo not found.", code="photo_not_found")
+        await audit_sink.record(
+            AuditEntry(
+                complaint_id=record.complaint_id,
+                actor_type=ActorType.USER,
+                actor_id=actor.actor_id,
+                action="photo_hidden" if payload.hidden else "photo_shown",
+                timestamp=now,
+                request_id=request_id_var.get(),
+            )
+        )

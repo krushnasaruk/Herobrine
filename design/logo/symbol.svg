@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="157.97" height="160" viewBox="0 0 157.97 160">
+  <g>
+    <g transform="translate(22.28, 70.89)">
+      <path d="M0 0C0 31.31 25.39 56.7 56.7 56.7C88.02 56.7 113.41 31.31 113.41 0" fill="none" stroke="#6FB9DC" stroke-width="24.3"/>
+    </g>
+    <g transform="translate(22.28, 70.89)">
+      <path d="M0 0L0 74.93M113.41 0L113.41 74.93" fill="none" stroke="#2B5597" stroke-width="28.35" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(0, 0)">
+      <path d="M0 22.28C0 30.24 4.25 37.59 11.14 41.57C18.03 45.54 26.52 45.54 33.42 41.57C40.31 37.59 44.56 30.24 44.56 22.28C44.56 14.32 40.31 6.97 33.42 2.99C26.52 -1 18.03 -1 11.14 2.99C4.25 6.97 0 14.32 0 22.28Z" fill="#2B5597"/>
+    </g>
+    <g transform="translate(113.41, 0)">
+      <path d="M0 22.28C0 30.24 4.25 37.59 11.14 41.57C18.04 45.54 26.53 45.54 33.42 41.57C40.31 37.59 44.56 30.24 44.56 22.28C44.56 14.32 40.31 6.97 33.42 2.99C26.53 -1 18.04 -1 11.14 2.99C4.25 6.97 0 14.32 0 22.28Z" fill="#2B5597"/>
+    </g>
+  </g>
+</svg>
