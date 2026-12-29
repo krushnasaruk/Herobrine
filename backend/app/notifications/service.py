@@ -143,7 +143,9 @@ class UnifiedNotificationService:
         now = self._clock.now_utc()
 
         for notif_channel in channels_to_try:
-            if not self._is_channel_enabled_by_prefs(notif_channel, prefs):
+            if not self._is_channel_enabled_by_prefs(
+                notif_channel, prefs, originating_channel=originating_channel
+            ):
                 continue
 
             idem_key = f"{idempotency_prefix}:{notif_channel.value}" if idempotency_prefix else None
@@ -379,10 +381,11 @@ class UnifiedNotificationService:
             user_ref=user_ref,
             preferred_language=Language.EN,
             in_app_enabled=True,
-            telegram_enabled=True,
-            whatsapp_enabled=True,
+            # A caller gave a phone number, not a Telegram or WhatsApp account.
+            telegram_enabled=channel != Channel.VOICE,
+            whatsapp_enabled=channel != Channel.VOICE,
             email_enabled=False,
-            sms_enabled=False,
+            sms_enabled=channel == Channel.VOICE,
             updated_at=self._clock.now_utc(),
         )
 
@@ -423,6 +426,8 @@ class UnifiedNotificationService:
             channels.append(NotificationChannel.TELEGRAM)
         elif originating_channel == Channel.WHATSAPP:
             channels.append(NotificationChannel.WHATSAPP)
+        elif originating_channel == Channel.VOICE:
+            channels.append(NotificationChannel.SMS)
         if prefs is not None:
             if prefs.telegram_enabled and NotificationChannel.TELEGRAM not in channels:
                 channels.append(NotificationChannel.TELEGRAM)
@@ -438,8 +443,12 @@ class UnifiedNotificationService:
     def _is_channel_enabled_by_prefs(
         notif_channel: NotificationChannel,
         prefs: NotificationPreferenceRecord | None,
+        *,
+        originating_channel: Channel,
     ) -> bool:
         if prefs is None:
+            if notif_channel == NotificationChannel.SMS:
+                return originating_channel == Channel.VOICE
             return notif_channel in {
                 NotificationChannel.IN_APP,
                 NotificationChannel.TELEGRAM,

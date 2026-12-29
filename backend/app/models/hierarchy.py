@@ -54,7 +54,10 @@ ALLOWED_PARENT_UNIT_TYPES: dict[AdministrativeUnitType, frozenset[Administrative
     AdministrativeUnitType.TALUKA: frozenset({AdministrativeUnitType.DISTRICT}),
     AdministrativeUnitType.URBAN_LOCAL_BODY: frozenset({AdministrativeUnitType.DISTRICT}),
     AdministrativeUnitType.GRAM_PANCHAYAT: frozenset({AdministrativeUnitType.TALUKA}),
-    AdministrativeUnitType.VILLAGE: frozenset({AdministrativeUnitType.GRAM_PANCHAYAT}),
+    # The official file names localities by taluka only, without their gram panchayat.
+    AdministrativeUnitType.VILLAGE: frozenset(
+        {AdministrativeUnitType.GRAM_PANCHAYAT, AdministrativeUnitType.TALUKA}
+    ),
     AdministrativeUnitType.MUNICIPAL_ZONE: frozenset({AdministrativeUnitType.URBAN_LOCAL_BODY}),
     AdministrativeUnitType.WARD: frozenset(
         {AdministrativeUnitType.URBAN_LOCAL_BODY, AdministrativeUnitType.MUNICIPAL_ZONE}

@@ -759,6 +759,10 @@ async def retry_webhook_delivery(
 async def get_complaint_priority(
     complaint_id: str,
     request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+    ],
     complaint_repo: Annotated[ComplaintRepository, Depends(get_complaint_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     clock: Annotated[Clock, Depends(get_clock)],
@@ -768,6 +772,7 @@ async def get_complaint_priority(
     record = await complaint_repo.get_by_id(cid)
     if record is None:
         raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
+    _enforce_dept_scope(actor, record.assigned_department_code)
 
     sentiment_label = record.sentiment_label
     sentiment_conf = record.sentiment_confidence

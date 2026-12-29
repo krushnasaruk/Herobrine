@@ -202,6 +202,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
               empty="All"
               options={[
                 ["whatsapp", "WhatsApp"],
+                ["voice", "Phone call"],
                 ["web", "Website"],
                 ["telegram", "Telegram"],
               ]}

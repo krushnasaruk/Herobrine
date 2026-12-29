@@ -36,14 +36,16 @@
 - [x] **Secret Scrubbing:** `scrub_secret_patterns` redacts Telegram `bot<id>:<secret>` URLs, `Bearer <JWT>` tokens, and PostgreSQL DSN credentials; `_sanitize_audit_metadata` recursively strips nested sensitive keys across both PostgreSQL and InMemory audit sinks.
 - [x] **Database Audit Immutability (Operational DBA Action Required):**
   - Migrations install `BEFORE UPDATE OR DELETE` row triggers (`trg_audit_logs_immutable`, `trg_policy_decisions_immutable`) preserving legitimate test teardown `TRUNCATE`.
-  - **Mandatory Production DBA Control:** Execute the following on production PostgreSQL after creating the non-superuser runtime role (`hackfusion_app`):
+  - **Mandatory Production DBA Control:** Execute the following on the production Supabase database after creating the non-superuser runtime role (`hackfusion_app`):
     ```sql
     REVOKE TRUNCATE, UPDATE, DELETE ON TABLE audit_logs, policy_decisions FROM PUBLIC;
     REVOKE TRUNCATE, UPDATE, DELETE ON TABLE audit_logs, policy_decisions FROM hackfusion_app;
+    REVOKE ALL ON TABLE audit_logs, policy_decisions FROM anon, authenticated, service_role;
     ```
 
 ## 5. Pending External Staging Verifications
 
-- [ ] Provision production PostgreSQL non-superuser role with `REVOKE TRUNCATE` above.
+- [ ] Provision the Supabase application role `hackfusion_app` with the `REVOKE` statements above.
+- [ ] Turn off the Supabase Data API and revoke `anon`, `authenticated` and `service_role` grants on all tables ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6). The migrations do not enable row level security.
 - [ ] Run container image vulnerability scan and live TLS + proxy `X-Forwarded-For` smoke test on target host.
 - [ ] Register live Telegram/WhatsApp webhooks only after HTTPS endpoint provisioning and user sign-off.

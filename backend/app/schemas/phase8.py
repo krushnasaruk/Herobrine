@@ -647,6 +647,9 @@ class OperationalStatusResponse(BaseModel):
     telegram_configured: bool
     whatsapp_provider: str
     whatsapp_configured: bool
+    voice_provider: str
+    voice_configured: bool
+    sms_configured: bool
     langfuse_enabled: bool
     langfuse_configured: bool
     notifications_enabled: bool

@@ -1,0 +1,16 @@
+{
+  "name": "takrarsetu-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/index.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261225.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

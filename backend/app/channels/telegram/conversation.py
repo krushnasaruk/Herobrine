@@ -174,6 +174,8 @@ class ConversationSession(BaseModel):
     submission_idempotency_key: str | None = None
     completed_complaint_id: str | None = None
     return_to_confirmation: bool = False
+    # Set while a phone call waits for AI triage; identifies which run may write its result.
+    pending_triage_token: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -246,6 +248,10 @@ class ConversationStore(Protocol):
         """Remove a conversation session."""
         ...
 
+    async def delete_idle(self, *, before: datetime) -> None:
+        """Remove this channel's sessions last updated before the given time."""
+        ...
+
     @asynccontextmanager
     def user_lock(self, user_key: str) -> AsyncIterator[None]:
         """Serialize concurrent updates from the same platform user."""
@@ -274,6 +280,13 @@ class InMemoryConversationStore:
         """Delete stored session if present."""
         async with self._store_lock:
             self._sessions.pop(user_key, None)
+
+    async def delete_idle(self, *, before: datetime) -> None:
+        """Delete idle sessions and their locks."""
+        async with self._store_lock:
+            for key in [k for k, s in self._sessions.items() if s.updated_at < before]:
+                del self._sessions[key]
+                self._user_locks.pop(key, None)
 
     @asynccontextmanager
     async def user_lock(self, user_key: str) -> AsyncIterator[None]:

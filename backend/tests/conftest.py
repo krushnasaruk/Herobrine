@@ -17,6 +17,8 @@ from app.channels.intake_service import UnifiedChannelIntakeService
 from app.channels.telegram.adapter import TelegramBotAdapter
 from app.channels.telegram.conversation import InMemoryConversationStore
 from app.channels.telegram.handlers import TelegramUpdateHandler
+from app.channels.voice.client import SmsTransport
+from app.channels.voice.handlers import VoiceCallHandler
 from app.channels.whatsapp.adapter import WhatsAppCloudAdapter
 from app.channels.whatsapp.client import MockWhatsAppTransport
 from app.channels.whatsapp.handlers import WhatsAppUpdateHandler
@@ -142,6 +144,7 @@ def make_test_container(
     ai_provider: AIModelProvider | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     telegram_dispatcher: TelegramDispatchCallable | None = None,
+    sms_transport: SmsTransport | None = None,
 ) -> ServiceContainer:
     """Build a ServiceContainer with explicit test doubles."""
     resolved_clock = clock or FixedClock()
@@ -205,7 +208,7 @@ def make_test_container(
         NotificationChannel.TELEGRAM: TelegramNotificationSender(dispatcher=telegram_dispatcher),
         NotificationChannel.WHATSAPP: WhatsAppNotificationSender(whatsapp_transport),
         NotificationChannel.EMAIL: EmailNotificationSender(),
-        NotificationChannel.SMS: SMSNotificationSender(),
+        NotificationChannel.SMS: SMSNotificationSender(sms_transport),
     }
     notification_service = UnifiedNotificationService(
         repository=notification_repository,
@@ -387,6 +390,15 @@ def make_test_container(
         handler=whatsapp_handler,
         transport=whatsapp_transport,
     )
+    voice_handler = VoiceCallHandler(
+        intake_service=intake_service,
+        conversation_store=InMemoryConversationStore(),
+        notification_service=notification_service,
+        clock=resolved_clock,
+        settings=settings,
+        triage_wait_seconds=0.2,
+        poll_seconds=0.01,
+    )
     resolved_verifier = (
         auth_verifier
         if auth_verifier is not None
@@ -447,6 +459,7 @@ def make_test_container(
         whatsapp_transport=whatsapp_transport,
         whatsapp_handler=whatsapp_handler,
         whatsapp_adapter=whatsapp_adapter,
+        voice_handler=voice_handler,
     )
 
 

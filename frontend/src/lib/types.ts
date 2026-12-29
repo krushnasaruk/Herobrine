@@ -43,7 +43,7 @@ export function normalizeRole(role: string): CanonicalRole | null {
   }
   return null;
 }
-export type Channel = "web" | "telegram" | "whatsapp";
+export type Channel = "web" | "telegram" | "whatsapp" | "voice";
 export type Language = "en" | "hi" | "mr";
 export type UrgencyLevel = "low" | "normal" | "high" | "urgent";
 export type RiskLevel = "low" | "moderate" | "high" | "critical" | "unknown";
@@ -558,6 +558,9 @@ export interface OperationalStatus {
   telegram_configured: boolean;
   whatsapp_provider: string;
   whatsapp_configured: boolean;
+  voice_provider: string;
+  voice_configured: boolean;
+  sms_configured: boolean;
   langfuse_enabled: boolean;
   langfuse_configured: boolean;
   notifications_enabled: boolean;
@@ -841,4 +844,34 @@ export interface PublicComplaintTraceResponse {
     span_count: number;
     started_at: string;
   }>;
+}
+
+/** A complaint that neighbours vote on, in the officers' ranking. */
+export interface RankedComplaint {
+  complaint_id: string;
+  category_label: string;
+  description: string;
+  area_name: string;
+  department_name: string | null;
+  status: ComplaintStatus;
+  created_at: string;
+  upvotes: number;
+  downvotes: number;
+  score: number;
+  photo_flags: number;
+}
+
+export interface ComplaintCommunity {
+  is_public: boolean;
+  upvotes: number;
+  downvotes: number;
+  photo: {
+    latitude: number;
+    longitude: number;
+    accuracy_m: number;
+    captured_at: string;
+    received_at: string;
+    is_hidden: boolean;
+    flags: number;
+  } | null;
 }

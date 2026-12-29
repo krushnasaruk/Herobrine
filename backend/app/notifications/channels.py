@@ -1,4 +1,4 @@
-"""Channel notification transport adapters (In-App, Telegram, WhatsApp, Email/SMS stubs)."""
+"""Channel notification transport adapters (In-App, Telegram, WhatsApp, SMS, Email stub)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
 
+from app.channels.voice.client import SmsTransport, SmsTransportError
 from app.channels.whatsapp.client import (
     WhatsAppCloudTransport,
     WhatsAppTransportError,
@@ -155,17 +156,42 @@ class EmailNotificationSender:
 
 
 class SMSNotificationSender:
-    """Interface stub for future SMS gateway notifications."""
+    """SMS sender for people who reported by phone."""
 
     channel = NotificationChannel.SMS
 
+    def __init__(self, transport: SmsTransport | None = None) -> None:
+        self._transport = transport
+
     async def send(self, record: NotificationRecord) -> ChannelDeliveryOutcome:
-        """Report explicitly that external SMS gateway is not configured yet."""
-        _ = record
-        return ChannelDeliveryOutcome(
-            accepted=False,
-            skipped=True,
-            error_code="sms_provider_not_configured",
-            error_detail="External SMS gateway is reserved for deployment configuration.",
-            retryable=False,
-        )
+        """Send the title and complaint ID only, because phones are often shared."""
+        if self._transport is None:
+            return ChannelDeliveryOutcome(
+                accepted=False,
+                skipped=True,
+                error_code="sms_provider_not_configured",
+                error_detail="External SMS gateway is reserved for deployment configuration.",
+                retryable=False,
+            )
+        if not record.recipient_user_ref.isdigit():
+            return ChannelDeliveryOutcome(
+                accepted=False,
+                skipped=True,
+                error_code="sms_recipient_not_a_number",
+                error_detail="The recipient has no phone number.",
+                retryable=False,
+            )
+        is_sign_in_code = record.template_key == "citizen_verification_challenge"
+        try:
+            message_id = await self._transport.send_sms(
+                to_number=f"+{record.recipient_user_ref}",
+                body=record.body if is_sign_in_code else f"TakrarSetu: {record.subject}",
+            )
+        except SmsTransportError as exc:
+            return ChannelDeliveryOutcome(
+                accepted=False,
+                error_code=exc.error_code,
+                error_detail=str(exc),
+                retryable=exc.retryable,
+            )
+        return ChannelDeliveryOutcome(accepted=True, provider_message_id=message_id)

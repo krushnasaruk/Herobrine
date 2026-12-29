@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, desc, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -70,6 +70,20 @@ def _sanitize_audit_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     redacted = redact_sensitive_fields(metadata)
     stripped = _strip_prohibited_nested(redacted)
     return stripped if isinstance(stripped, dict) else {}
+
+
+def routed_department_expression() -> ColumnElement[str]:
+    """Department of a complaint row, by the same rule as routed_department_code_for."""
+    intake_department = (
+        select(policy_decisions_table.c.selected_department["department_code"].astext)
+        .where(policy_decisions_table.c.complaint_id == complaints_table.c.complaint_id)
+        .order_by(policy_decisions_table.c.created_at, policy_decisions_table.c.decision_id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    return func.lower(
+        func.coalesce(complaints_table.c.assigned_department_code, intake_department)
+    )
 
 
 def _to_utc(dt: datetime) -> datetime:
@@ -241,6 +255,7 @@ def _row_to_session(row: RowMapping) -> ConversationSession:
         ),
         completed_complaint_id=payload.get("completed_complaint_id"),
         return_to_confirmation=bool(payload.get("return_to_confirmation", False)),
+        pending_triage_token=payload.get("pending_triage_token"),
         created_at=_to_utc(row["created_at"]),
         updated_at=_to_utc(row["updated_at"]),
     )
@@ -565,22 +580,8 @@ class PostgreSQLComplaintRepository:
         if category_code and category_code.strip():
             conditions.append(complaints_table.c.category_code == category_code.strip().lower())
         if routed_department_code and routed_department_code.strip():
-            # Same rule as routed_department_code_for: assignment, else the intake decision.
-            intake_department = (
-                select(policy_decisions_table.c.selected_department["department_code"].astext)
-                .where(policy_decisions_table.c.complaint_id == complaints_table.c.complaint_id)
-                .order_by(
-                    policy_decisions_table.c.created_at,
-                    policy_decisions_table.c.decision_id,
-                )
-                .limit(1)
-                .scalar_subquery()
-            )
             conditions.append(
-                func.lower(
-                    func.coalesce(complaints_table.c.assigned_department_code, intake_department)
-                )
-                == routed_department_code.strip().lower()
+                routed_department_expression() == routed_department_code.strip().lower()
             )
         if urgency is not None:
             conditions.append(complaints_table.c.urgency == urgency.value)
@@ -974,6 +975,7 @@ class PostgreSQLConversationStore:
             "urgency": session_model.urgency.value if session_model.urgency else None,
             "completed_complaint_id": session_model.completed_complaint_id,
             "return_to_confirmation": session_model.return_to_confirmation,
+            "pending_triage_token": session_model.pending_triage_token,
         }
         selected_language = session_model.language.value if session_model.language else None
 
@@ -1037,6 +1039,31 @@ class PostgreSQLConversationStore:
                 "Database service is temporarily unavailable.",
                 code="database_unavailable",
             ) from exc
+
+    async def delete_idle(self, *, before: datetime) -> None:
+        """Delete this channel's sessions last updated before the given time."""
+        stmt = (
+            delete(conversation_sessions_table)
+            .where(
+                and_(
+                    conversation_sessions_table.c.channel == self._channel.value,
+                    conversation_sessions_table.c.updated_at < before,
+                )
+            )
+            .returning(conversation_sessions_table.c.channel_user_key)
+        )
+        try:
+            async with self._db.session_scope() as (db_session, _):
+                keys = (await db_session.execute(stmt)).scalars().all()
+        except ServiceUnavailableError:
+            raise
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            raise ServiceUnavailableError(
+                "Database service is temporarily unavailable.",
+                code="database_unavailable",
+            ) from exc
+        for key in keys:
+            self._local_locks.pop(key, None)
 
     @asynccontextmanager
     async def user_lock(self, user_key: str) -> AsyncIterator[None]:

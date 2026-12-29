@@ -11,6 +11,8 @@ from app.channels.intake_service import UnifiedChannelIntakeService
 from app.channels.telegram.adapter import PTBBotReplySender, TelegramBotAdapter
 from app.channels.telegram.conversation import ConversationStore, InMemoryConversationStore
 from app.channels.telegram.handlers import TelegramUpdateHandler
+from app.channels.voice.client import SmsTransport, TwilioSmsTransport
+from app.channels.voice.handlers import VoiceCallHandler
 from app.channels.whatsapp.adapter import WhatsAppCloudAdapter
 from app.channels.whatsapp.client import (
     HttpxWhatsAppTransport,
@@ -179,6 +181,7 @@ class ServiceContainer:
     whatsapp_transport: WhatsAppCloudTransport | None
     whatsapp_handler: WhatsAppUpdateHandler
     whatsapp_adapter: WhatsAppCloudAdapter
+    voice_handler: VoiceCallHandler
     web_conversation_store: ConversationStore | None = None
     verified_whatsapp_drafts: VerifiedWhatsAppDrafts | None = None
 
@@ -201,6 +204,21 @@ def _build_whatsapp_transport(settings: Settings) -> WhatsAppCloudTransport | No
             max_retries=settings.whatsapp_max_retries,
         )
     return MockWhatsAppTransport()
+
+
+def _build_sms_transport(settings: Settings) -> SmsTransport | None:
+    if (
+        not settings.is_sms_configured
+        or settings.twilio_account_sid is None
+        or settings.twilio_auth_token is None
+        or settings.twilio_phone_number is None
+    ):
+        return None
+    return TwilioSmsTransport(
+        account_sid=settings.twilio_account_sid,
+        auth_token=settings.twilio_auth_token,
+        from_number=settings.twilio_phone_number,
+    )
 
 
 def _build_telegram_notification_dispatcher(
@@ -266,6 +284,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
     conversation_store: ConversationStore
     whatsapp_conversation_store: ConversationStore
     web_conversation_store: ConversationStore
+    voice_conversation_store: ConversationStore
     telemetry_repository: TelemetryRepository
     schema_dimensions: int
 
@@ -305,6 +324,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
             channel=Channel.WEB,
             ttl_seconds=settings.telegram_conversation_ttl_seconds,
         )
+        voice_conversation_store = PostgreSQLConversationStore(
+            database_manager, channel=Channel.VOICE
+        )
         schema_dimensions = PGVECTOR_EMBEDDING_DIMENSIONS
     else:
         database_manager = None
@@ -337,6 +359,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         conversation_store = InMemoryConversationStore()
         whatsapp_conversation_store = InMemoryConversationStore()
         web_conversation_store = InMemoryConversationStore()
+        voice_conversation_store = InMemoryConversationStore()
         telemetry_repository = InMemoryTelemetryRepository()
         schema_dimensions = settings.embedding_dimensions
 
@@ -378,7 +401,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         ),
         NotificationChannel.WHATSAPP: WhatsAppNotificationSender(whatsapp_transport),
         NotificationChannel.EMAIL: EmailNotificationSender(),
-        NotificationChannel.SMS: SMSNotificationSender(),
+        NotificationChannel.SMS: SMSNotificationSender(_build_sms_transport(settings)),
     }
     notification_service = UnifiedNotificationService(
         repository=notification_repository,
@@ -605,6 +628,13 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         handler=whatsapp_handler,
         transport=whatsapp_transport,
     )
+    voice_handler = VoiceCallHandler(
+        intake_service=intake_service,
+        conversation_store=voice_conversation_store,
+        notification_service=notification_service,
+        clock=clock,
+        settings=settings,
+    )
     return ServiceContainer(
         settings=settings,
         clock=clock,
@@ -657,5 +687,6 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         whatsapp_transport=whatsapp_transport,
         whatsapp_handler=whatsapp_handler,
         whatsapp_adapter=whatsapp_adapter,
+        voice_handler=voice_handler,
         verified_whatsapp_drafts=verified_whatsapp_drafts,
     )

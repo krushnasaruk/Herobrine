@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import json
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -54,6 +55,29 @@ NANDED_TALUKAS: tuple[str, ...] = (
     "Nanded",
     "Umri",
 )
+
+LOCALITY_SOURCE_VERSION = "nanded-official-localities-v1"
+
+# Column broad_location_locality of the official file. It spells one Nanded locality both
+# "Vazirabad" and "Wazirabad"; only the second is loaded.
+OFFICIAL_LOCALITIES: dict[str, tuple[str, ...]] = {
+    "Ardhapur": ("Ardhapur Town", "Lahan", "Malegaon"),
+    "Bhokar": ("Bhokar Town", "Kinhi", "Thara"),
+    "Biloli": ("Biloli Town", "Gunj", "Kuntur"),
+    "Degloor": ("Degloor Town", "Hanegaon", "Shirur"),
+    "Dharmabad": ("Babulgaon", "Dharmabad Town", "Karkheli"),
+    "Hadgaon": ("Hadgaon Town", "Pimparkhed", "Tamsa"),
+    "Himayatnagar": ("Himayatnagar Town", "Pathrad", "Pota"),
+    "Kandhar": ("Bahadarpura", "Kandhar Town", "Pangri"),
+    "Kinwat": ("Dhanora", "Islapur", "Kinwat Town"),
+    "Loha": ("Loha Town", "Malgund", "Sonkhed"),
+    "Mahur": ("Anjankhed", "Mahur Town", "Wai"),
+    "Mudkhed": ("Barad", "Mudkhed Town", "Mughat"),
+    "Mukhed": ("Jamb", "Mukhed Town", "Ravi"),
+    "Naigaon": ("Naigaon Town", "Narsi", "Rui"),
+    "Nanded": ("CIDCO", "Itwara", "Shivaji Nagar", "Taroda", "Wazirabad"),
+    "Umri": ("Sindhi", "Takli", "Umri Town"),
+}
 
 # Small representative rural samples (synthetic only; NOT official GP/village rosters).
 _SAMPLE_RURAL_TALUKAS: tuple[str, ...] = ("Ardhapur", "Bhokar", "Kandhar")
@@ -233,6 +257,35 @@ def build_synthetic_nanded_seed(
     return tuple(units), tuple(offices)
 
 
+def build_official_localities(
+    talukas: Mapping[str, AdministrativeUnitRecord],
+    *,
+    now: datetime | None = None,
+) -> tuple[AdministrativeUnitRecord, ...]:
+    """Build the towns and villages named in the official grievance file, under their talukas.
+
+    The names are real. The file gives no gram panchayat, so each one sits directly under a taluka.
+    """
+    ts = (now or datetime.now(UTC)).astimezone(UTC)
+    return tuple(
+        AdministrativeUnitRecord(
+            id=_det_id("unit", f"loc-{_slug(taluka)}-{_slug(name)}"),
+            unit_code=f"loc-{_slug(taluka)}-{_slug(name)}",
+            name=name,
+            unit_type=AdministrativeUnitType.VILLAGE,
+            parent_id=talukas[taluka].id,
+            is_active=True,
+            is_synthetic=False,
+            source_version=LOCALITY_SOURCE_VERSION,
+            metadata={"source": "datasets/official/mock_grievance_history.csv"},
+            created_at=ts,
+            updated_at=ts,
+        )
+        for taluka, names in OFFICIAL_LOCALITIES.items()
+        for name in names
+    )
+
+
 async def apply_synthetic_seed_to_repo(
     repo: object,
     units: tuple[AdministrativeUnitRecord, ...],
@@ -295,6 +348,21 @@ async def apply_synthetic_seed_to_repo(
     }
 
 
+async def apply_official_localities(repo: object) -> int:
+    """Save the localities under the talukas already stored. Returns how many changed."""
+    talukas: dict[str, AdministrativeUnitRecord] = {}
+    for name in OFFICIAL_LOCALITIES:
+        saved = await repo.get_unit_by_code(f"tal-{_slug(name)}")  # type: ignore[attr-defined]
+        if saved is None:
+            raise RuntimeError(f"Taluka '{name}' is missing. Seed the talukas first.")
+        talukas[name] = saved
+    changed = 0
+    for unit in build_official_localities(talukas):
+        _, was_changed = await repo.upsert_unit(unit)  # type: ignore[attr-defined]
+        changed += bool(was_changed)
+    return changed
+
+
 async def seed_hierarchy(
     *,
     source_version: str,
@@ -314,6 +382,7 @@ async def seed_hierarchy(
         "planned_offices": len(offices),
         "planned_assignments": 0,
         "talukas": len(NANDED_TALUKAS),
+        "official_localities": sum(len(names) for names in OFFICIAL_LOCALITIES.values()),
     }
     if dry_run:
         return summary
@@ -338,6 +407,7 @@ async def seed_hierarchy(
         repo = PostgresHierarchyRepository(db_manager)
         counts = await apply_synthetic_seed_to_repo(repo, units, offices)
         summary.update(counts)
+        summary["localities_changed"] = await apply_official_localities(repo)
         return summary
     finally:
         await db_manager.dispose()

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime
+
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.models.audit import AuditEntry
+from app.models.enums import ActorType
 
 
 def _make_dev_client() -> TestClient:
@@ -118,7 +123,14 @@ def test_voice_transcribe_and_web_chat_intake_flow() -> None:
         assert confirm2.json()["complaint_id"] == cid
 
         # Priority breakdown includes severity, urgency, sentiment, and affected population
-        prio = client.get(f"/api/v1/complaints/{cid}/priority")
+        prio_url = f"/api/v1/complaints/{cid}/priority"
+        assert client.get(prio_url).status_code == 401
+        citizen = client.post("/api/v1/auth/dev-login", json={"role": "student"}).json()
+        citizen_headers = {"Authorization": f"Bearer {citizen['access_token']}"}
+        assert client.get(prio_url, headers=citizen_headers).status_code == 403
+        sup = client.post("/api/v1/auth/prototype-context", json={"role": "supervisor"}).json()
+        sup_headers = {"Authorization": f"Bearer {sup['access_token']}"}
+        prio = client.get(prio_url, headers=sup_headers)
         assert prio.status_code == 200
         prio_data = prio.json()
         assert prio_data["breakdown"]["estimated_affected_people"] >= 100
@@ -138,6 +150,37 @@ def test_voice_transcribe_and_web_chat_intake_flow() -> None:
         assert all(
             set(item) == {"status", "span_count", "started_at"} for item in trace_data["executions"]
         )
+
+
+def test_public_trace_hides_reasons_and_ids_of_people() -> None:
+    with _make_dev_client() as client:
+        chat = {"session_id": "web-trace-session", "language": "en"}
+        text = "Streetlight not working near Shivaji Nagar Nanded since 3 days"
+        client.post("/api/v1/intake/web/chat", json={**chat, "action": "message", "message": text})
+        filed = client.post("/api/v1/intake/web/chat", json={**chat, "action": "confirm"})
+        cid = filed.json()["complaint_id"]
+        container = client.app.state.container  # type: ignore[attr-defined]
+        for actor_type, actor_id, reason in (
+            (ActorType.USER, "web:98******10", "I am Asha, call 9876543210"),
+            (ActorType.SYSTEM, "SUP-7", "Selected OFF-1 (Ravi Patil)"),
+        ):
+            entry = AuditEntry(
+                complaint_id=cid,
+                actor_type=actor_type,
+                actor_id=actor_id,
+                action="complaint_reopened",
+                timestamp=datetime.now(UTC),
+                component_id="triage",
+                reason=reason,
+            )
+            asyncio.run(container.audit_sink.record(entry))
+
+        trace = client.get(f"/api/v1/observability/public/complaints/{cid}")
+        assert trace.status_code == 200
+        actions = [event["action"] for event in trace.json()["ai_audit_events"]]
+        assert actions.count("complaint_reopened") == 2
+        for private in ("Asha", "9876543210", "98******10", "SUP-7", "Ravi Patil"):
+            assert private not in trace.text
 
 
 def test_work_orders_mock_webhook_and_ai_resolution_draft() -> None:

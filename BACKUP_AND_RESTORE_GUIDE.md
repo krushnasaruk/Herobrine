@@ -12,7 +12,20 @@ Both schema DDL (including `CREATE EXTENSION IF NOT EXISTS vector`, check constr
 
 ---
 
-## 2. Verified Backup Procedure (`pg_dump`)
+## 2. Supabase Backups
+
+| Plan | Automatic backups |
+|---|---|
+| Free | None. Run the `pg_dump` procedure below on a schedule |
+| Pro | Daily, kept 7 days |
+| Team | Daily, kept 14 days |
+| Enterprise | Daily, kept up to 30 days |
+
+Point-in-time recovery is a paid add-on for Pro, Team and Enterprise. Keep a separate `pg_dump` copy outside Supabase on every plan.
+
+---
+
+## 3. Verified Backup Procedure (`pg_dump`)
 
 Use PostgreSQL custom compressed format (`-Fc`) with `--no-owner --no-privileges` so backups restore cleanly across hosts or managed Postgres roles:
 
@@ -25,9 +38,9 @@ pg_dump \
   "$PG_LIBPQ_DSN"
 ```
 
-> **Note:** Derive `$PG_LIBPQ_DSN` (`postgresql://...`) from `DATABASE_URL` by replacing `postgresql+asyncpg://` with `postgresql://`. Never commit dump files or pass inline passwords in shell history (`~/.pgpass` or `PGPASSWORD` env injection is preferred).
+> **Note:** Derive `$PG_LIBPQ_DSN` (`postgresql://...`) from `DATABASE_URL` by replacing `postgresql+asyncpg://` with `postgresql://`. Use the Supabase session pooler (port 5432) and a `pg_dump` version at least as new as the server. Never commit dump files or pass inline passwords in shell history (`~/.pgpass` or `PGPASSWORD` env injection is preferred).
 
-### Rehearsal Evidence (Executed Against Live Local PostgreSQL 16.2)
+### Rehearsal Evidence (Executed Against Live Local PostgreSQL 16.2, Not Yet Against Supabase)
 
 - **Tooling:** `pg_dump (PostgreSQL) 16.2` (`backend/.venv/site-packages/pgserver/pginstall/bin/pg_dump.exe`) via `scripts/benchmark_phase9.py`.
 - **Backup Artifact:** `218,728 bytes` custom dump (`-Fc --no-owner --no-privileges`) completed in `0.219s`.
@@ -44,9 +57,9 @@ pg_dump \
 
 ---
 
-## 3. Clean Restore Runbook (`pg_restore`)
+## 4. Clean Restore Runbook (`pg_restore`)
 
-1. Provision a clean target PostgreSQL 16+ database with `pgvector` available:
+1. Provision a clean target. For production, create a new Supabase project and restore into its `postgres` database. For a local drill, create an empty PostgreSQL 16+ database with `pgvector` available:
    ```bash
    psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE hackfusion_restored;" "$TARGET_ADMIN_LIBPQ_DSN"
    ```
@@ -59,7 +72,7 @@ pg_dump \
      --dbname="$TARGET_RESTORED_LIBPQ_DSN" \
      hackfusion_backup_YYYYMMDDTHHMMSSZ.dump
    ```
-3. Re-apply least-privilege role grants (`REVOKE TRUNCATE, UPDATE, DELETE ON TABLE audit_logs, policy_decisions FROM hackfusion_app`).
+3. Create `hackfusion_app`, turn off the Data API ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), and re-apply least-privilege role grants (`REVOKE TRUNCATE, UPDATE, DELETE ON TABLE audit_logs, policy_decisions FROM hackfusion_app`).
 4. Verify Alembic state matches repo head:
    ```bash
    cd backend
@@ -69,8 +82,8 @@ pg_dump \
 
 ---
 
-## 4. Recommended Schedule & Targets
+## 5. Recommended Schedule & Targets
 
-- **Automated Daily Full Snapshot + PITR WAL Archiving** (managed via Supabase/cloud PostgreSQL or cron `pg_dump -Fc` encrypted with off-host object storage).
-- **Recommended Production Targets:** RPO <= 15 minutes (with continuous WAL archiving) or <= 24 hours (daily snapshots); RTO <= 30 minutes (`0.437s` core DB restore time at current dataset scale; validate periodically as table size grows).
+- **Automated Daily Full Snapshot + PITR WAL Archiving** through a paid Supabase plan with the point-in-time recovery add-on. On the free plan, schedule `pg_dump -Fc` and store the encrypted file outside Supabase.
+- **Recommended Production Targets:** RPO <= 15 minutes (with point-in-time recovery) or <= 24 hours (daily snapshots); RTO <= 30 minutes (`0.437s` core DB restore time at current dataset scale; validate periodically as table size grows).
 - **Quarterly Restore Drills:** Execute `scripts/benchmark_phase9.py` (or equivalent staging restore) and verify row counts + API boot.

@@ -22,6 +22,7 @@ type ModeTab = "staff" | "citizen" | "token";
 const CONTACT: Record<Channel, { label: string; hint: string }> = {
   whatsapp: { label: "WhatsApp number", hint: "With the country code, for example 919812345678" },
   web: { label: "Website account ID", hint: "The ID you signed in with when you reported it" },
+  voice: { label: "Phone number you called from", hint: "With the country code, for example 919812345678" },
   telegram: { label: "Telegram ID", hint: "The number of your Telegram account" },
 };
 
@@ -110,7 +111,7 @@ export default function LoginPage() {
         setChallengeId(challenge.challenge_id);
         setVerificationCode("");
         setChallengeNotice(
-          `We sent a code to you on ${CHANNEL_LABEL[challenge.originating_channel]}. It works once, for ${plural(Math.max(1, Math.floor(challenge.expires_in_seconds / 60)), "minute")}.`,
+          `We sent a code to you ${challenge.originating_channel === "voice" ? "by SMS" : `on ${CHANNEL_LABEL[challenge.originating_channel]}`}. It works once, for ${plural(Math.max(1, Math.floor(challenge.expires_in_seconds / 60)), "minute")}.`,
         );
         return;
       }
@@ -263,6 +264,7 @@ export default function LoginPage() {
                     className="input"
                   >
                     <option value="whatsapp">WhatsApp</option>
+                    <option value="voice">Phone call</option>
                     <option value="web">This website</option>
                     <option value="telegram">Telegram (older reports)</option>
                   </select>
