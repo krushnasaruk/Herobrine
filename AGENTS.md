@@ -1,5 +1,13 @@
 # TakrarSetu - Multi-Agent Engineering Governance
 
+## 0. Start here in a fresh session
+
+- Open the TakrarSetu repository root, the directory containing this file, `backend/` and `frontend/`. Run `git status --short --branch` before editing. Preserve tracked and untracked work.
+- Read [START_HERE.md](docs/implementation/START_HERE.md) for local setup, then [HANDOFF.md](docs/implementation/HANDOFF.md), [STATUS.md](docs/implementation/STATUS.md), [TASKS.md](docs/implementation/TASKS.md), and [DECISIONS.md](docs/implementation/DECISIONS.md). These files carry the checkpoint between sessions.
+- Use the [implementation brief](docs/implementation/REQUIREMENTS.md) for HackFusion extension requirements and the [organizer lab instructions](datasets/policy_updates/README.txt) for policy fixtures.
+- Follow an unfinished task in the handoff, or select the next unblocked task. Work on one task at a time and update the three checkpoint files immediately after focused verification. Continue beyond that task if the user requested a batch.
+- The existing specialist setup is optional. A single primary coding agent can perform the work using this repository. The legacy PowerShell generator can replace this file and is unnecessary for onboarding.
+
 ## 1. Architecture & Technology Stack
 TakrarSetu is an AI-assisted citizen grievance system for Nanded district, built for the official brief (https://hackfusion.in/problem-statement). It is not a college or hostel system. Requirements are in `docs/PRD.md`:
 - **Backend**: FastAPI, Python 3.11+, LangGraph (`backend/app/`)

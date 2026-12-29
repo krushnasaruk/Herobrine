@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
 
 from app.api.dependencies import get_container, require_roles
 from app.core.errors import AuthorizationError, NotFoundError
 from app.core.security import ActorContext
-from app.database.tables import policy_decisions_table
 from app.models.enums import Role
 from app.models.ids import parse_complaint_id
 from app.schemas.observability import (
@@ -84,11 +82,17 @@ class PublicAuditItem(BaseModel):
     """Redacted audit event safe for public judging trace inspection."""
 
     actor_type: str
-    actor_id: str
     action: str
     timestamp: datetime
-    confidence: float | None = None
-    reason: str | None = None
+    reason_code: str
+
+
+class PublicExecutionItem(BaseModel):
+    """Execution state without internal identifiers or provider payloads."""
+
+    status: Literal["completed", "failed", "running", "recorded"]
+    span_count: int
+    started_at: datetime
 
 
 class PublicPolicySummary(BaseModel):
@@ -98,7 +102,7 @@ class PublicPolicySummary(BaseModel):
     identity_hiding_required: bool
     requires_human_review: bool
     route_type: str
-    reason: str | None = None
+    reason_code: str
     policy_version: str | None = None
 
 
@@ -115,7 +119,7 @@ class PublicComplaintTraceResponse(BaseModel):
     redacted_for_privacy: bool = True
     policy_summary: PublicPolicySummary | None = None
     ai_audit_events: list[PublicAuditItem] = Field(default_factory=list)
-    executions: list[dict[str, Any]] = Field(default_factory=list)
+    executions: list[PublicExecutionItem] = Field(default_factory=list)
 
 
 @router.get(
@@ -134,55 +138,56 @@ async def get_public_complaint_trace(
     if record is None:
         raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
 
-    policy_summary: PublicPolicySummary | None = None
-    db = container.database_manager
-    if db is not None:
-        async with db.session_scope() as (session, _):
-            pol = (
-                await session.execute(
-                    select(policy_decisions_table)
-                    .where(policy_decisions_table.c.complaint_id == cid)
-                    .order_by(desc(policy_decisions_table.c.created_at))
-                    .limit(1)
-                )
-            ).mappings().first()
-            if pol is not None:
-                reasons = pol["decision_reasons"] or []
-                reason_text = (
-                    "; ".join(str(r) for r in reasons)
-                    if isinstance(reasons, list)
-                    else str(reasons)
-                )
-                req_human = bool(pol["requires_human_review"])
-                policy_summary = PublicPolicySummary(
-                    is_sensitive=bool(pol["sensitive"]),
-                    identity_hiding_required=bool(pol["identity_hiding_required"]),
-                    requires_human_review=req_human,
-                    route_type="human_review" if req_human else "auto_eligible",
-                    reason=reason_text or None,
-                    policy_version=(
-                        str(pol["policy_version"]) if pol["policy_version"] is not None else None
-                    ),
-                )
+    decisions = await container.policy_repository.list_decisions_for_complaint(cid)
+    if not decisions or any(d.sensitive or d.identity_hiding_required for d in decisions):
+        raise NotFoundError("No public trace is available.")
 
+    latest = decisions[0]
+    needs_review = any(d.requires_human_review for d in decisions)
+    policy_summary = PublicPolicySummary(
+        is_sensitive=False,
+        identity_hiding_required=False,
+        requires_human_review=needs_review,
+        route_type="human_review" if needs_review else "auto_eligible",
+        reason_code="human_review_required" if needs_review else "automatic_routing_eligible",
+        policy_version=latest.policy_version,
+    )
+    public_actions = {
+        "complaint_submitted": "citizen_submission_recorded",
+        "policy_evaluated": "deterministic_policy_evaluated",
+        "complaint_assigned": "assignment_recorded",
+        "resolution_proposed": "awaiting_citizen_confirmation",
+        "resolution_confirmed": "citizen_confirmation_recorded",
+        "complaint_reopened": "complaint_reopened",
+    }
     audits = await container.audit_sink.list_entries(complaint_id=cid)
     audit_items = [
         PublicAuditItem(
             actor_type=a.actor_type.value,
-            actor_id=a.actor_id,
             action=a.action,
             timestamp=a.timestamp,
-            confidence=a.confidence,
-            reason=a.reason,
+            reason_code=public_actions[a.action],
         )
         for a in audits
+        if a.action in public_actions
     ]
-
-    exec_list = await container.observability_service.list_executions(
-        limit=10,
-        complaint_id=cid,
-    )
-    exec_dicts = [e.model_dump(mode="json") for e in exec_list.items]
+    executions = await container.observability_service.list_executions(limit=10, complaint_id=cid)
+    execution_items = [
+        PublicExecutionItem(
+            status=(
+                "completed"
+                if item.status in {"completed", "success"}
+                else "failed"
+                if item.status in {"failed", "error"}
+                else "running"
+                if item.status == "running"
+                else "recorded"
+            ),
+            span_count=item.span_count,
+            started_at=item.started_at,
+        )
+        for item in executions.items
+    ]
 
     return PublicComplaintTraceResponse(
         complaint_id=record.complaint_id,
@@ -195,5 +200,5 @@ async def get_public_complaint_trace(
         redacted_for_privacy=True,
         policy_summary=policy_summary,
         ai_audit_events=audit_items,
-        executions=exec_dicts,
+        executions=execution_items,
     )

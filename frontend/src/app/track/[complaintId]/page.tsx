@@ -19,6 +19,7 @@ import {
   humanize,
   shortCategory,
 } from "@/lib/format";
+import { PendingPolicyQuestions } from "@/components/PolicyQuestions";
 import { CitizenComplaintDetail, CitizenComplaintSummary } from "@/lib/types";
 
 const MY_UPDATE_LABEL: Record<string, string> = {
@@ -197,6 +198,10 @@ export default function CitizenComplaintDetailPage() {
         )
       }
     >
+      {detail?.effective_policy && session?.accessToken && (
+        <PendingPolicyQuestions key={detail.effective_policy.version} effective={detail.effective_policy}
+          complaintId={complaintId} token={session.accessToken} onSave={loadDetail} />
+      )}
       {error && (
         <Notice tone="error" onRetry={detail ? undefined : () => void loadDetail()}>
           {error}

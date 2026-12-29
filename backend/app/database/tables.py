@@ -1408,6 +1408,18 @@ work_orders_table = Table(
         ),
         nullable=False,
     ),
+    Column(
+        "incident_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "incidents.incident_id",
+            name="fk_work_order_incident",
+        ),
+    ),
+    Column("due_at", DateTime(timezone=True)),
+    Column("mandatory", Boolean, nullable=False, server_default=text("false")),
+    Column("requires_evidence", Boolean, nullable=False, server_default=text("false")),
+    Column("transfer_frozen", Boolean, nullable=False, server_default=text("false")),
     Column("department_code", String(64), nullable=False),
     Column("assigned_officer_id", String(128), nullable=True),
     Column("title", String(255), nullable=False),
@@ -1416,6 +1428,7 @@ work_orders_table = Table(
     Column("priority", String(16), nullable=False, server_default=text("'normal'")),
     Column("created_by", String(128), nullable=False),
     Column("is_mock_dispatch", Boolean, nullable=False, server_default=text("true")),
+    Column("request_digest", String(64), nullable=True),
     Column("idempotency_key", String(160), nullable=True),
     Column("dispatched_at", DateTime(timezone=True), nullable=True),
     Column("completed_at", DateTime(timezone=True), nullable=True),
@@ -1684,10 +1697,13 @@ complaint_execution_evidence_table = Table(
     Column("media_type", String(32), nullable=False),
     Column("uploaded_by", String(128), nullable=False),
     Column("uploaded_at", DateTime(timezone=True), nullable=False),
+    Column("role", String(32), nullable=False, server_default="general"),
+    Column("verification", JSONB),
     Column("content", LargeBinary, nullable=False),
     CheckConstraint("octet_length(content) BETWEEN 1 AND 5242880", name="content_size"),
     CheckConstraint(
-        "media_type IN ('image/jpeg', 'image/png', 'application/pdf')", name="media_type",
+        "media_type IN ('image/jpeg', 'image/png', 'application/pdf')",
+        name="media_type",
     ),
 )
 
@@ -1707,6 +1723,8 @@ complaint_resolution_reviews_table = Table(
     Column("evidence_ids", ARRAY(PGUUID(as_uuid=True)), nullable=False),
     Column("submitted_at", DateTime(timezone=True), nullable=False),
     Column("complaint_updated_at", DateTime(timezone=True), nullable=False),
+    Column("policy_version", String(64)),
+    Column("assessment", JSONB),
     Column("decision", String(24)),
     Column("reviewed_by", String(128)),
     Column("remarks", Text),
@@ -1731,4 +1749,139 @@ Index(
     complaint_resolution_reviews_table.c.complaint_id,
     unique=True,
     postgresql_where=complaint_resolution_reviews_table.c.decision.is_(None),
+)
+
+
+complaint_runtime_policies_table = Table(
+    "complaint_runtime_policies",
+    metadata,
+    Column(
+        "complaint_id",
+        String(16),
+        ForeignKey("complaints.complaint_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("policy_version", String(64), ForeignKey("policy_versions.version"), primary_key=True),
+    Column("effective", JSONB, nullable=False),
+    Column("answers", JSONB, nullable=False),
+    Column("applied_at", DateTime(timezone=True), nullable=False),
+)
+
+
+work_order_dependencies_table = Table(
+    "work_order_dependencies",
+    metadata,
+    Column(
+        "task_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "work_orders.work_order_id",
+            ondelete="CASCADE",
+        ),
+        primary_key=True,
+    ),
+    Column(
+        "prerequisite_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "work_orders.work_order_id",
+        ),
+        primary_key=True,
+    ),
+    CheckConstraint("task_id <> prerequisite_id", name="distinct_tasks"),
+)
+
+work_order_events_table = Table(
+    "work_order_events",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column(
+        "task_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "work_orders.work_order_id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    ),
+    Column("action", String(32), nullable=False),
+    Column("actor_id", String(128), nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("previous_department", String(64)),
+    Column("new_department", String(64)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index("ix_work_order_event_task", work_order_events_table.c.task_id, work_order_events_table.c.id)
+
+
+complaint_escalations_table = Table(
+    "complaint_escalations",
+    metadata,
+    Column("sequence", BigInteger, Identity(), primary_key=True),
+    Column(
+        "complaint_id",
+        String(16),
+        ForeignKey("complaints.complaint_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("trigger_key", String(160), nullable=False),
+    Column("trigger_reason", String(32), nullable=False),
+    Column("level", Integer, nullable=False),
+    Column("previous_owner", String(128)),
+    Column("owner_id", String(128)),
+    Column("original_due_at", DateTime(timezone=True), nullable=False),
+    Column("previous_due_at", DateTime(timezone=True), nullable=False),
+    Column("due_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("notification_state", String(16), nullable=False, server_default="pending"),
+    UniqueConstraint("complaint_id", "trigger_key"),
+    CheckConstraint("level BETWEEN 1 AND 3", name="valid_level"),
+)
+Index(
+    "ix_complaint_escalation_history",
+    complaint_escalations_table.c.complaint_id,
+    complaint_escalations_table.c.sequence,
+)
+
+
+verified_whatsapp_drafts_table = Table(
+    "verified_whatsapp_drafts",
+    metadata,
+    Column("draft_key", String(128), primary_key=True),
+    Column("channel_user_ref", String(128), nullable=False),
+    Column("token_hash", String(64), nullable=False, unique=True),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("redeemed_at", DateTime(timezone=True)),
+    Column("grant_hash", String(64), unique=True),
+    Column("grant_expires_at", DateTime(timezone=True)),
+    Column("description", Text, nullable=False),
+    Column("attachments", JSONB, nullable=False, server_default=text("'{}'")),
+    Column("complaint_id", String(16), ForeignKey("complaints.complaint_id")),
+)
+
+
+incident_community_interactions_table = Table(
+    "incident_community_interactions",
+    metadata,
+    Column("id", PGUUID(as_uuid=True), primary_key=True),
+    Column(
+        "incident_id",
+        PGUUID(as_uuid=True),
+        ForeignKey("incidents.incident_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("participant", String(64), nullable=False),
+    Column("kind", String(20), nullable=False),
+    Column("operation_key", String(64), nullable=False),
+    Column("content", Text),
+    Column("state", String(16), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("incident_id", "participant", "kind", "operation_key"),
+    CheckConstraint("kind IN ('vote', 'confirm', 'comment', 'flag', 'follow')", name="valid_kind"),
+    CheckConstraint("state IN ('active','pending','removed')", name="valid_state"),
+)
+Index(
+    "ix_community_incident",
+    incident_community_interactions_table.c.incident_id,
+    incident_community_interactions_table.c.kind,
 )

@@ -35,6 +35,7 @@ class HistoricalWorkloadSummary:
     resolved_at: datetime | None
     resolution_status: ResolutionStatus
     is_synthetic: bool
+    is_sensitive: bool = False
 
 
 @dataclass(frozen=True, slots=True)

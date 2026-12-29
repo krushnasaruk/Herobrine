@@ -20,6 +20,7 @@ from app.policy.models import (
     PolicyDecision,
     PolicyEvaluationInput,
 )
+from app.policy.runtime import RuntimeDecision
 
 
 class DeterministicPolicyEngine:
@@ -35,6 +36,7 @@ class DeterministicPolicyEngine:
         policy_version: PolicyVersionRecord,
         now: datetime,
         ambiguous_routing: bool = False,
+        runtime: RuntimeDecision | None = None,
     ) -> PolicyDecision:
         """Evaluate grievance context against master data and active policy configuration."""
         threshold = policy_version.confidence_threshold
@@ -92,6 +94,20 @@ class DeterministicPolicyEngine:
                 now=now,
             )
 
+        if runtime is not None:
+            category = category.model_copy(
+                update={
+                    "default_sla_days": runtime.sla_days,
+                    "is_sensitive": runtime.sensitive or category.is_sensitive,
+                    "requires_identity_hiding": runtime.identity_hiding
+                    or category.requires_identity_hiding,
+                    "requires_human_review": runtime.requires_review
+                    or category.requires_human_review,
+                    "auto_resolution_allowed": (
+                        runtime.auto_resolution_allowed and category.auto_resolution_allowed
+                    ),
+                }
+            )
         sla_days = category.default_sla_days
         sensitive = category.is_sensitive
         identity_hiding_required = category.requires_identity_hiding
@@ -123,6 +139,23 @@ class DeterministicPolicyEngine:
             )
             for mapping, dept in filtered_pairs
         )
+
+        if runtime is not None:
+            candidates = (
+                DepartmentCandidate(
+                    department_code=runtime.department,
+                    department_name=runtime.department_name,
+                    jurisdiction=evaluation_input.jurisdiction or "Nanded District",
+                    taluka=runtime.taluka,
+                    default_assignee=runtime.duty_officer,
+                    priority=1,
+                    is_primary=True,
+                ),
+            )
+            ambiguous_routing = False
+            reasons.append(
+                "runtime_local_override" if runtime.local_override else "runtime_master_default"
+            )
 
         routing_ambiguous = bool(candidates) and (
             ambiguous_routing or _has_ambiguous_department_mapping(filtered_pairs)

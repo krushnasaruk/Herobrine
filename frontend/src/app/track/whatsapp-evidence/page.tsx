@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Notice } from "@/components/ui";
+import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
+import { apiFetch } from "@/lib/api";
+import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
+import type { PolicyAnswer, RuntimePolicyField } from "@/lib/types";
+
+const PATH = "/intake/whatsapp-draft";
+type QueuedPhoto = { id: string; file: File };
+type Saved = {
+  id: string;
+  token: string;
+  description: string;
+  photos: QueuedPhoto[];
+  category: string;
+  location: string;
+  geography: string;
+  answers: Record<string, PolicyAnswer>;
+};
+const STORE = "verified-whatsapp-current";
+
+export default function WhatsAppEvidencePage() {
+  const [linkCode, setLinkCode] = useState("");
+  const [draft, setDraft] = useState<Saved | null>(null);
+  const [categories, setCategories] = useState<{category_code: string; category_name: string}[]>([]);
+  const [units, setUnits] = useState<{id: string; name: string}[]>([]);
+  const [fields, setFields] = useState<RuntimePolicyField[]>([]);
+  const [receipt, setReceipt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  const [storageFailed, setStorageFailed] = useState(false);
+
+  useEffect(() => {
+    const code = window.location.hash.slice(1);
+    setLinkCode(code);
+    void readOfflineDraft<Saved>(STORE).then((stored) => {
+      if (!code && stored) setDraft(stored);
+      setReady(true);
+    });
+    void apiFetch<{ items: typeof units }>("/policy/public-talukas")
+      .then((result) => setUnits(result.items)).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (draft) void saveOfflineDraft(STORE, draft).then((saved) => {
+      if (active) setStorageFailed(!saved);
+    });
+    return () => { active = false; };
+  }, [draft]);
+
+  const grant = draft?.token;
+  useEffect(() => {
+    if (!grant) return;
+    const controller = new AbortController();
+    void apiFetch<{ items: typeof categories }>(`${PATH}/categories`, {
+      token: grant, signal: controller.signal,
+    }).then((result) => setCategories(result.items)).catch((err: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Could not load complaint categories.");
+      }
+    });
+    return () => controller.abort();
+  }, [grant]);
+
+  const category = draft?.category;
+  useEffect(() => {
+    if (!category) return;
+    const controller = new AbortController();
+    void apiFetch<RuntimePolicyField[]>(`/policy/questions/${encodeURIComponent(category)}`, {
+      signal: controller.signal,
+    }).then(setFields).catch(() => {
+      if (!controller.signal.aborted) setFields([]);
+    });
+    return () => controller.abort();
+  }, [category]);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete the request. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!ready) return <main className="page-width py-10">Loading evidence draft…</main>;
+
+  return (
+    <main className="page-width space-y-5 py-10">
+      <h1 className="text-3xl font-bold">WhatsApp complaint evidence</h1>
+      {error && <Notice tone="error">{error}</Notice>}
+      {storageFailed && !receipt && (
+        <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
+      )}
+      {receipt ? (
+        <>
+          <Notice tone="success">Complaint {receipt} was recorded.</Notice>
+          <Link className="text-link" href={`/track/${receipt}`}>Track your complaint</Link>
+        </>
+      ) : draft ? (
+        <form className="max-w-xl space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            setStorageFailed(!(await saveOfflineDraft(STORE, draft)));
+            const registered = await apiFetch<{ complaint_id: string | null }>(PATH, {
+              token: draft.token,
+            });
+            if (registered.complaint_id) {
+              setReceipt(registered.complaint_id);
+              setDraft(null);
+              await removeOfflineDraft(STORE);
+              return;
+            }
+            for (const photo of draft.photos) {
+              await apiFetch(`${PATH}/evidence/${photo.id}`, {
+                method: "PUT", token: draft.token, body: photo.file,
+                headers: { "Content-Type": photo.file.type },
+              });
+            }
+            const result = await apiFetch<{ complaint_id: string }>(`${PATH}/confirm`, {
+              method: "POST", token: draft.token,
+              body: {
+                confirmed: true, category_code: draft.category, location: draft.location,
+                administrative_unit_id: draft.geography || null,
+                answers: Object.fromEntries(fields.map(({ field_id }) =>
+                  [field_id, draft.answers[field_id]]).filter(([, value]) => value != null)),
+              },
+            });
+            setReceipt(result.complaint_id);
+            setDraft(null);
+            await removeOfflineDraft(STORE);
+          });
+        }}>
+          <p className="whitespace-pre-wrap">{draft.description}</p>
+          <label className="block">
+            Complaint category
+            <select className="input" required value={draft.category}
+              onChange={(event) => setDraft({ ...draft, category: event.target.value })}>
+              <option value="">Choose a category</option>
+              {categories.map(({ category_code, category_name }) =>
+                <option key={category_code} value={category_code}>{category_name}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            Taluka
+            <select className="input" value={draft.geography}
+              onChange={(event) => setDraft({ ...draft, geography: event.target.value })}>
+              <option value="">Choose a taluka if known</option>
+              {units.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            Location or nearest landmark
+            <input className="input" required minLength={2} value={draft.location}
+              onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
+          </label>
+          <PolicyQuestionInputs fields={fields} values={draft.answers} onChange={(key, value) =>
+            setDraft({ ...draft, answers: { ...draft.answers, [key]: value } })} />
+          <label className="block">
+            Add a private photo
+            <input type="file" accept="image/jpeg,image/png" capture="environment"
+              disabled={draft.photos.length >= 3 || busy}
+              onChange={(event) => {
+                const next = event.currentTarget.files?.[0];
+                if (!next) return;
+                if (next.size > 5 * 1024 * 1024) {
+                  setError("Choose a photo of 5 MiB or smaller.");
+                  return;
+                }
+                setDraft({ ...draft, photos: [...draft.photos, { id: crypto.randomUUID(), file: next }] });
+              }} />
+          </label>
+          <p>{draft.photos.length} photos queued on this device</p>
+          <button type="button" className="btn btn-ghost" disabled={busy}
+            onClick={() => void run(async () => {
+              const result = await apiFetch<{ access_token: string }>(`${PATH}/community-session`, {
+                method: "POST", token: draft.token,
+              });
+              sessionStorage.setItem("takrarsetu.community.token", result.access_token);
+              window.location.assign("/track/community");
+            })}>Open civic community</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>Confirm and send complaint</button>
+        </form>
+      ) : linkCode ? (
+        <>
+          <p>Open the evidence draft explicitly to verify ownership of the WhatsApp channel.</p>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(async () => {
+            const result = await apiFetch<{ grant: string; description: string; draft_id: string }>(`${PATH}/redeem`, {
+              method: "POST", body: { token: linkCode },
+            });
+            const previous = await readOfflineDraft<Saved>(STORE);
+            const saved: Saved = {
+              id: result.draft_id, token: result.grant, description: result.description, photos: [],
+              category: "", location: "", geography: "", answers: {},
+              ...(previous?.id === result.draft_id && { ...previous, token: result.grant }),
+            };
+            setStorageFailed(!(await saveOfflineDraft(STORE, saved)));
+            setDraft(saved);
+            setLinkCode("");
+            window.history.replaceState(null, "", "/track/whatsapp-evidence");
+          })}>Open verified draft</button>
+        </>
+      ) : <p>Send RESUME in WhatsApp to request a fresh link.</p>}
+    </main>
+  );
+}

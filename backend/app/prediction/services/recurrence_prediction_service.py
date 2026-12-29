@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.errors import NotFoundError
 from app.database.engine import NoOpTransactionManager, TransactionManager
 from app.interfaces.clock import Clock
+from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.historical import HistoricalRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.prediction import PredictionRepository
@@ -92,9 +93,11 @@ class RecurrencePredictionService:
         settings: Settings,
         master_repo: MasterDataRepository | None = None,
         transaction_manager: TransactionManager | None = None,
+        hierarchy_repo: HierarchyRepository | None = None,
     ) -> None:
         self._pred_repo = prediction_repo
         self._hist_repo = historical_repo
+        self._hierarchy = hierarchy_repo
         self._master_repo = master_repo
         self._clock = clock
         self._settings = settings
@@ -117,9 +120,7 @@ class RecurrencePredictionService:
             return cast(Sequence[Any], await loader(limit=limit))
         return await self._pred_repo.list_all_historical_cases(limit=limit)
 
-    async def _batch_policy_contexts(
-        self, complaint_ids: Sequence[str]
-    ) -> dict[str, Any]:
+    async def _batch_policy_contexts(self, complaint_ids: Sequence[str]) -> dict[str, Any]:
         batch_fn = getattr(self._pred_repo, "list_complaint_policy_contexts", None)
         if batch_fn is not None:
             return cast(dict[str, Any], await batch_fn(complaint_ids))
@@ -182,6 +183,22 @@ class RecurrencePredictionService:
                         scoped_complaints.append(c)
                 complaints = tuple(scoped_complaints)
 
+        loader = getattr(self._hist_repo, "list_incidents_for_complaints", None)
+        if loader is not None:
+            by_complaint = await loader([case.complaint_id for case in complaints])
+        else:
+            by_complaint = {
+                case.complaint_id: await self._hist_repo.list_incidents_for_complaint(
+                    case.complaint_id
+                )
+                for case in complaints
+            }
+        area_names = (
+            {unit.id: unit.name for unit in await self._hierarchy.list_units(active_only=True)}
+            if self._hierarchy is not None
+            else {}
+        )
+
         # Track (category_code, locality) and category aggregates cleanly.
         recent_loc: Counter[tuple[str, str]] = Counter()
         prev_loc: Counter[tuple[str, str]] = Counter()
@@ -189,43 +206,105 @@ class RecurrencePredictionService:
         post_res_repeats: Counter[tuple[str, str]] = Counter()
         juris_by_loc: dict[tuple[str, str], str] = {}
 
-        all_events: list[tuple[str, str | None, str | None, datetime, bool]] = []
-        for h in hist_cases:
-            rep = _ensure_utc(h.reported_at)
-            loc = self._normalize_locality(h.locality)
-            is_res = h.resolution_status in {ResolutionStatus.RESOLVED, ResolutionStatus.CLOSED}
-            all_events.append((h.category_code.lower(), loc, h.jurisdiction, rep, is_res))
-            if is_res and loc is not None and h.resolved_at is not None:
-                res_dt = _ensure_utc(h.resolved_at)
-                key = (h.category_code.lower(), loc.lower())
-                if key not in resolved_loc_dates or res_dt < resolved_loc_dates[key]:
-                    resolved_loc_dates[key] = res_dt
+        recent_reports: Counter[tuple[str, str]] = Counter()
+        prior_reports: Counter[tuple[str, str]] = Counter()
+        evidence_ids: dict[tuple[str, str], list[str]] = {}
+        events: dict[str, tuple[str, str | None, str | None, datetime, datetime | None]] = {}
 
-        for c in complaints:
-            rep = _ensure_utc(c.created_at)
-            loc = self._normalize_locality(c.location)
-            is_res = c.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
-            all_events.append((c.category_code.lower(), loc, None, rep, is_res))
+        def observe(
+            identifier: str,
+            category: str,
+            locality: str | None,
+            jurisdiction: str | None,
+            reported_at: datetime,
+            resolved_at: datetime | None,
+        ) -> None:
+            if locality is not None:
+                key = (category, locality)
+                if reported_at >= recent_start:
+                    recent_reports[key] += 1
+                elif reported_at >= prev_start:
+                    prior_reports[key] += 1
+            prior = events.get(identifier)
+            if prior:
+                repair_dates = [date for date in (prior[4], resolved_at) if date is not None]
+                resolved_at = max(repair_dates, default=None)
+                if prior[3] <= reported_at:
+                    category, locality, jurisdiction, reported_at = prior[:4]
+            events[identifier] = (category, locality, jurisdiction, reported_at, resolved_at)
+
+        for history in hist_cases:
+            if history.is_sensitive:
+                continue
+            reported = _ensure_utc(history.reported_at)
+            locality = self._normalize_locality(history.locality)
+            resolved = history.resolution_status in {
+                ResolutionStatus.RESOLVED,
+                ResolutionStatus.CLOSED,
+            }
+            history_ref = getattr(history, "historical_case_id", str(reported))
+            observe(
+                f"history:{history_ref}",
+                history.category_code.lower(),
+                locality,
+                history.jurisdiction,
+                reported,
+                _ensure_utc(history.resolved_at) if resolved and history.resolved_at else None,
+            )
+
+        for case in complaints:
+            linked = by_complaint.get(case.complaint_id, ())
+            incident = min(linked, key=lambda item: str(item.incident_id)) if linked else None
+            identifier = f"incident:{incident.incident_id}" if incident else case.complaint_id
+            locality = (
+                area_names.get(case.administrative_unit_id) if case.administrative_unit_id else None
+            )
+            confirmed = (
+                case.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
+                and case.citizen_resolution_confirmed_at is not None
+                and case.resolution_proposed_at is not None
+                and case.citizen_resolution_confirmed_at >= case.resolution_proposed_at
+                and (
+                    case.last_disputed_at is None
+                    or case.citizen_resolution_confirmed_at > case.last_disputed_at
+                )
+                and (incident is None or incident.status.value in {"resolved", "closed"})
+            )
+            observe(
+                identifier,
+                case.category_code.lower(),
+                locality,
+                incident.jurisdiction if incident else None,
+                _ensure_utc(case.created_at),
+                case.citizen_resolution_confirmed_at if confirmed else None,
+            )
 
         total_recent = 0
         total_prev = 0
-        for cat, loc, juris, rep_dt, _ in all_events:
+        for identifier, (cat, loc, juris, rep_dt, resolved_at) in sorted(
+            events.items(),
+            key=lambda item: (item[1][3], item[0]),
+        ):
+            key = (cat, loc) if loc else None
             if rep_dt >= recent_start:
                 total_recent += 1
-                if loc is not None:
-                    key = (cat, loc)
+                if key is not None:
                     recent_loc[key] += 1
-                    if juris:
-                        juris_by_loc[key] = juris
-                    earliest_res = resolved_loc_dates.get((cat, loc.lower()))
-                    if earliest_res is not None and rep_dt > earliest_res:
+                    previous_repair = resolved_loc_dates.get(key)
+                    if previous_repair is not None and rep_dt > previous_repair:
                         post_res_repeats[key] += 1
+                    evidence_ids.setdefault(key, []).append(identifier)
             elif rep_dt >= prev_start:
                 total_prev += 1
-                if loc is not None:
-                    prev_loc[(cat, loc)] += 1
-                    if juris:
-                        juris_by_loc[(cat, loc)] = juris
+                if key is not None:
+                    prev_loc[key] += 1
+                    evidence_ids.setdefault(key, []).append(identifier)
+            if key is not None and juris:
+                juris_by_loc[key] = juris
+            if key is not None and resolved_at is not None:
+                previous = resolved_loc_dates.get(key)
+                if previous is None or resolved_at < previous:
+                    resolved_loc_dates[key] = resolved_at
 
         limitations: list[str] = [
             "Statistical trend summaries describe observed volumes and never prove root cause."
@@ -286,9 +365,19 @@ class RecurrencePredictionService:
                     locality=loc,
                     jurisdiction=juris_by_loc.get(key),
                     window_days=win,
-                    recent_count=r_cnt,
-                    previous_count=p_cnt,
+                    recent_count=recent_reports[key],
+                    previous_count=prior_reports[key],
                     post_resolution_repeat_count=rep_cnt,
+                    recent_report_count=recent_reports[key],
+                    previous_report_count=prior_reports[key],
+                    recent_episode_count=r_cnt,
+                    previous_episode_count=p_cnt,
+                    episode_references=tuple(evidence_ids.get(key, [])[:12]),
+                    preventive_inspection=(
+                        "Ask an officer to inspect the recurring asset and verify possible causes."
+                        if sufficient and rep_cnt > 0
+                        else None
+                    ),
                     growth_ratio=growth,
                     sufficient_evidence=sufficient,
                     summary=summary,

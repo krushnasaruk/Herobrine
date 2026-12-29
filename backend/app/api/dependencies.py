@@ -388,6 +388,8 @@ def get_current_actor(
     """Require an authenticated caller, failing closed otherwise."""
     if actor is None:
         raise AuthenticationError()
+    if "community:participate" in actor.scopes:
+        raise AuthorizationError("This session is limited to civic community actions.")
     return actor
 
 
@@ -398,6 +400,8 @@ def require_roles(*allowed_roles: Role) -> Callable[..., ActorContext]:
     def _enforce_role(
         actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
     ) -> ActorContext:
+        if actor is not None and "community:participate" in actor.scopes:
+            raise AuthorizationError("This session is limited to civic community actions.")
         return ensure_actor_authorized(actor, allowed_set)
 
     return _enforce_role
@@ -412,6 +416,8 @@ def require_canonical_roles(*allowed_roles: CanonicalRole) -> Callable[..., Acto
     ) -> ActorContext:
         if actor is None:
             raise AuthenticationError()
+        if "community:participate" in actor.scopes:
+            raise AuthorizationError("This session is limited to civic community actions.")
         canonical = actor.canonical_role
         if canonical is None or canonical not in allowed_set:
             raise AuthorizationError()

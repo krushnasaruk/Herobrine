@@ -1,12 +1,14 @@
 # Project Memory & Documentation Protection Protocol
 
+Start with [AGENTS.md](AGENTS.md) and the [fresh-agent setup](docs/implementation/START_HERE.md). The implementation checkpoint is in [HANDOFF.md](docs/implementation/HANDOFF.md).
+
 ## A. Required Files
 
 For every new substantial application, create or maintain:
 
 - `CLAUDE.md` — essential project instructions.
 - `MEMORY.md` — compact index of durable project knowledge.
-- `architecture.md` — architecture and component relationships.
+- `docs/ARCHITECTURE.md` — architecture and component relationships.
 - `progress.md` — current status, blockers, and next steps.
 - `docs/PRD.md` — product requirements.
 - `docs/TRD.md` — technical requirements.
@@ -27,7 +29,7 @@ Maximum words per file:
 |---|---:|
 | `CLAUDE.md` | 800 |
 | `MEMORY.md` | 400 |
-| `architecture.md` | 1,200 |
+| `docs/ARCHITECTURE.md` | 1,200 |
 | `progress.md` | 500 |
 | `docs/PRD.md` | 1,500 |
 | `docs/TRD.md` | 1,500 |
@@ -52,15 +54,15 @@ Document major components and responsibilities, system boundaries, important dat
 
 ## E. progress.md
 
-Maintain only the current objective, completed milestones, implementation status, verified test results, active blockers, and the next 3–5 actions. Replace outdated status rather than accumulating history. Move durable decisions to `MEMORY.md` or `architecture.md`. Never claim unverified completion.
+Maintain only the current objective, completed milestones, implementation status, verified test results, active blockers, and the next 3–5 actions. Replace outdated status rather than accumulating history. Move durable decisions to `MEMORY.md` or `docs/ARCHITECTURE.md`. Never claim unverified completion.
 
 ## F. Selective Context Loading
 
-At task start, follow applicable `CLAUDE.md` instructions. Consult `MEMORY.md` when resuming work and `progress.md` for unfinished tasks. Read `architecture.md` and detailed documentation only when relevant. Inspect actual code before trusting potentially outdated notes. Never load every document or reread already available context unnecessarily.
+At task start, follow applicable `CLAUDE.md` instructions. Consult `MEMORY.md` for durable pointers and the implementation handoff and backlog for unfinished tasks. Read `docs/ARCHITECTURE.md` and detailed documentation only when relevant. Inspect actual code before trusting potentially outdated notes. Never load every document or reread already available context unnecessarily.
 
 ## G. Documentation Maintenance
 
-After substantial work, update `progress.md` when state changes, `MEMORY.md` for durable knowledge, `architecture.md` for architectural changes, and relevant specifications when approved requirements change. Keep updates concise, within limits, and consistent. Do not regenerate all documentation for minor changes.
+After substantial work, update `progress.md` when state changes, `MEMORY.md` for durable knowledge, `docs/ARCHITECTURE.md` for architectural changes, and relevant specifications when approved requirements change. Keep updates concise, within limits, and consistent. Do not regenerate all documentation for minor changes.
 
 ## H. Protection and Validation
 
@@ -76,29 +78,6 @@ When feasible, provide a lightweight validation script. Do not install dependenc
 
 Minimize total token usage through concise instructions, targeted reads, small diffs, reusable summaries, and selective documentation. Preserve accuracy, security, essential context, and functionality. Never sacrifice correctness to save tokens.
 
-## Cloudflare Deployment (Frontend + Backend)
+## Deployment
 
-Both frontend and backend deploy to Cloudflare's free plan. No cold starts.
-
-**Backend (Workers)**
-- Use Hono, not plain Express. Add a `/health` route that returns 200.
-- Create `wrangler.jsonc` with `name`, `main` (entry file), `compatibility_date` (today's date), and `compatibility_flags: ["nodejs_compat"]` if Node APIs are used. Declare D1/KV/R2 bindings there.
-- `package.json` scripts: `dev` = `wrangler dev`, `deploy` = `wrangler deploy`. Install `wrangler` and `hono`.
-- Local secrets go in `.dev.vars` (git-ignored) with a `.dev.vars.example` listing names only. Production secrets via `wrangler secret put`, never in code or config.
-- Limits: ~100k requests/day, ~10-30 ms CPU per request, no shared in-memory state. No heavy compute.
-- Database: D1, or Neon/Supabase over their HTTP drivers. Never Render free Postgres.
-
-**Frontend (Cloudflare Pages or Workers static assets)**
-- Deploy the built output (`dist`/`build`) with `wrangler pages deploy <dir>` or via the Git integration (build command + output directory). Free plan allows 500 builds/month and unlimited bandwidth.
-- For SPAs (React/Vue/Vite), add a `public/_redirects` file with `/* /index.html 200` so client-side routes don't 404.
-- Frontend env vars must be build-time and public (e.g. `VITE_API_URL`). Never put secrets in the frontend.
-- Put the API base URL in an env var: the Worker URL in production, `http://localhost:8787` locally.
-
-**Connecting them**
-- Enable CORS in the Worker for the exact frontend origin(s) only (Pages URL, custom domain, and localhost for dev). No `*` for authenticated routes.
-- Optionally route the API under the same domain (e.g. `/api/*` to the Worker) to avoid CORS entirely.
-- Use a monorepo or two folders (`/frontend`, `/backend`) with separate deploy scripts, and a root-level `deploy` script that runs both.
-
-**Rules**
-- Don't log in, create accounts, or enter credentials for me. Tell me to run `wrangler login`, then the deploy commands, myself.
-- If the app needs heavy CPU, long-running processes, or websockets with in-memory state, say so before building and suggest an alternative.
+The running application uses FastAPI, PostgreSQL with pgvector, a Python worker and Next.js. See [local setup](docs/implementation/START_HERE.md) and the [deployment runbook](docs/DEPLOYMENT.md). A continuation task follows the existing stack and deployment workflow.

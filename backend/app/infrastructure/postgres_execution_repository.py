@@ -27,6 +27,8 @@ _evidence_metadata = (
     evidence.c.media_type,
     func.octet_length(evidence.c.content).label("byte_count"),
     evidence.c.uploaded_at,
+    evidence.c.role,
+    evidence.c.verification,
 )
 
 
@@ -91,6 +93,11 @@ class PostgreSQLExecutionRepository:
                     media_type=item.media_type,
                     uploaded_by=actor_id,
                     uploaded_at=item.uploaded_at,
+                    role=item.role,
+                    verification=(
+                        item.verification.model_dump(mode="json") if item.verification else None
+                    ),
+
                     content=content,
                 )
             )

@@ -17,6 +17,7 @@ from app.infrastructure.complaint_repository import (
     InMemoryCategoryRepository,
     InMemoryComplaintRepository,
 )
+from app.infrastructure.hierarchy_repository import InMemoryHierarchyRepository
 from app.infrastructure.historical_repository import InMemoryHistoricalRepository
 from app.infrastructure.master_data_repository import InMemoryMasterDataRepository
 from app.infrastructure.observability import StructuredLocalTracer
@@ -31,6 +32,7 @@ from app.models.enums import (
     Role,
     UrgencyLevel,
 )
+from app.models.hierarchy import AdministrativeUnitRecord, AdministrativeUnitType
 from app.models.historical import (
     HistoricalCaseRecord,
     IncidentComplaintLink,
@@ -60,6 +62,7 @@ from tests.conftest import FixedClock
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HIST_CSV = REPO_ROOT / "datasets" / "mock_grievance_history.csv"
 SUPP_CSV = REPO_ROOT / "datasets" / "mock_sla_training_supplement.csv"
+_WATER_AREA = uuid4()
 
 
 def _load_all_synthetic_history() -> list[HistoricalCaseRecord]:
@@ -209,12 +212,26 @@ async def _build_phase7_harness(
         sla_svc.registry.set_in_memory_bundle(train_res.bundle)
         await pred_repo.save_model_run(train_res.model_run, activate=True)
 
+    hierarchy = InMemoryHierarchyRepository()
+    await hierarchy.upsert_unit(
+        AdministrativeUnitRecord(
+            id=_WATER_AREA,
+            unit_code="synthetic_water_area",
+            name="Hostel Block B",
+            unit_type=AdministrativeUnitType.DISTRICT,
+            is_synthetic=True,
+            source_version="test",
+            created_at=clock.now_utc(),
+            updated_at=clock.now_utc(),
+        )
+    )
     rec_svc = RecurrencePredictionService(
         prediction_repo=pred_repo,
         historical_repo=hist_repo,
         clock=clock,
         settings=settings,
         master_repo=master_repo,
+        hierarchy_repo=hierarchy,
     )
     prio_svc = PrioritizationService(
         prediction_repo=pred_repo,
@@ -247,6 +264,7 @@ def _make_complaint(
         category_label=cat,
         description=f"Detailed citizen grievance about {cat} in {loc}.",
         location=loc,
+        administrative_unit_id=_WATER_AREA if loc.startswith("Hostel Block B") else None,
         urgency=urgency,
         status=status,
         confirmed_by_submitter=True,
@@ -361,6 +379,7 @@ async def test_phase7_scenarios_a_b_c_d_and_safety_rules() -> None:
     assert water_hostel_trends
     assert water_hostel_trends[0].sufficient_evidence is True
     assert water_hostel_trends[0].recent_count >= 16
+    assert water_hostel_trends[0].recent_episode_count == water_hostel_trends[0].recent_count - 2
 
     inc_risk = await rec_svc.evaluate_incident_risk(inc_id)
     assert inc_risk.spike_detected is True

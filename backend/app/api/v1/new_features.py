@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, desc, func, select, update
+from sqlalchemy import and_, func, select, update
 
 from app.api.dependencies import (
     get_audit_sink,
@@ -21,6 +21,7 @@ from app.core.errors import AuthorizationError, ConflictError, NotFoundError, Va
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
 from app.database.tables import (
+    administrative_units_table,
     complaint_assignments_table,
     complaint_feedback_table,
     complaints_table,
@@ -544,12 +545,16 @@ async def get_citizen_feedback(
     if db is not None:
         async with db.session_scope() as (session, _):
             row = (
-                await session.execute(
-                    select(complaint_feedback_table).where(
-                        complaint_feedback_table.c.complaint_id == cid
+                (
+                    await session.execute(
+                        select(complaint_feedback_table).where(
+                            complaint_feedback_table.c.complaint_id == cid
+                        )
                     )
                 )
-            ).mappings().first()
+                .mappings()
+                .first()
+            )
             if row is None:
                 return None
             return FeedbackResponse(
@@ -610,22 +615,49 @@ async def list_public_nearby_issues(
                 | (policy_decisions_table.c.identity_hiding_required.is_(True)),
             )
         )
-        stmt = select(complaints_table).where(
-            complaints_table.c.complaint_id.notin_(sensitive_ids)
+        confirmed_policy = select(policy_decisions_table.c.complaint_id).where(
+            policy_decisions_table.c.complaint_id == complaints_table.c.complaint_id
+        )
+        stmt = select(
+            complaints_table.c.administrative_unit_id,
+            complaints_table.c.category_label,
+            complaints_table.c.status,
+            complaints_table.c.created_at,
+        ).where(
+            complaints_table.c.complaint_id.notin_(sensitive_ids),
+            complaints_table.c.channel_identity_verified.is_(True),
+            complaints_table.c.administrative_unit_id.is_not(None),
+            confirmed_policy.exists(),
         )
         if category_code:
             stmt = stmt.where(complaints_table.c.category_code == category_code.strip().lower())
-        rows = (
-            (await session.execute(stmt.order_by(desc(complaints_table.c.created_at))))
-            .mappings()
-            .all()
-        )
+        rows = (await session.execute(stmt)).mappings().all()
+        units = {
+            unit["id"]: unit
+            for unit in (
+                await session.execute(
+                    select(administrative_units_table).where(administrative_units_table.c.is_active)
+                )
+            ).mappings()
+        }
 
     buckets: dict[tuple[str, str, str], list[datetime]] = {}
     for r in rows:
-        raw_loc = str(r["location"] or "Nanded District")
-        # Generalize to broad area (last comma segment or first 24 chars, never street address)
-        area = raw_loc.split(",")[-1].strip()[:36] or "Nanded District"
+        unit = units.get(r["administrative_unit_id"])
+        seen = set()
+        while unit is not None and unit["unit_type"] not in {
+            "district",
+            "taluka",
+            "urban_local_body",
+        }:
+            if unit["id"] in seen:
+                unit = None
+                break
+            seen.add(unit["id"])
+            unit = units.get(unit["parent_id"])
+        if unit is None:
+            continue
+        area = str(unit["name"])
         cat = str(r["category_label"])
         pub_status = "Resolved" if r["status"] in ("resolved", "closed") else "Active / In Progress"
         buckets.setdefault((area, cat, pub_status), []).append(r["created_at"])

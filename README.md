@@ -19,7 +19,7 @@ This is a hackathon prototype on synthetic data. It is not an official governmen
 | Citizen confirms or disputes; a dispute reopens the case | Yes |
 | Audit log of every AI decision, and a step-by-step view | Yes |
 
-**Not built yet:** voice, web chat, AI-proposed resolution, calls to the mock webhooks, sentiment, severity and population in priority, public trace link. The order of work is in [progress.md](progress.md).
+**Continuing development?** Open the [fresh-agent setup](docs/implementation/START_HERE.md), then read the [handoff](docs/implementation/HANDOFF.md) for the next task and the [status](docs/implementation/STATUS.md) for verified extension behavior.
 
 By default the AI, the embeddings and WhatsApp run on **mock providers**, so no key is needed. The mock AI matches keywords. Use a real model to judge results on new complaints.
 
@@ -43,32 +43,7 @@ More diagrams are in [docs/diagrams/](docs/diagrams/).
 
 ## Run it locally
 
-You need Python 3.11+, Node.js 20+ and PostgreSQL 16+ with `pgvector`.
-
-**1. Backend**
-
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
-cp ../.env.example .env              # set DATABASE_URL, AUTH_SIGNING_SECRET
-alembic upgrade head
-python ../scripts/load_official_data.py
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-**2. Worker** (optional, second terminal): `cd backend && python -m app.worker`
-
-**3. Frontend**
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open http://localhost:3000. The API reference is at http://127.0.0.1:8000/docs.
+Follow the [local setup and checks](docs/implementation/START_HERE.md#local-environment) for Python, PostgreSQL with pgvector, and the Next.js frontend. The disposable PostgreSQL tests and bundled policy demo do not require a running server or provider credentials.
 
 ### Demo accounts
 
@@ -86,7 +61,7 @@ For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEM
 
 If you change roles often, you may see "Too many requests". Raise `RATE_LIMIT_REQUESTS_PER_MINUTE` in `backend/.env`.
 
-Citizens sign in with a complaint ID and a one-time code sent to their chat channel. A first-time citizen cannot sign in on the web yet.
+Complaint tracking supports complaint-scoped chat OTP. The development portal also offers a demo citizen role when local dev login is enabled.
 
 ## Mock APIs and data
 
@@ -95,16 +70,16 @@ Citizens sign in with a complaint ID and a one-time code sent to their chat chan
 | AI provider `mock` | Finds category, place and urgency by keyword. Same input, same output |
 | Embedding provider `mock` | Makes repeatable 384-number vectors |
 | WhatsApp provider `mock` | Records messages, sends nothing |
-| Department webhooks `mock://webhook/MOCK-WEBHOOK-D001` | Stored for each department. Nothing calls them yet |
+| Department webhooks `mock://webhook/MOCK-WEBHOOK-D001` | Recorded by the mock work-order dispatch path |
 | Contacts such as `demo-pwd@example.invalid` | Placeholders from the organisers. Never contacted |
 
-The brief's suggested endpoints map to: `GET /api/v1/categories`, `GET /api/v1/departments`, `GET /api/v1/historical/cases`, `POST /api/v1/complaints`, `POST /api/v1/complaints/{id}/assign` and `/status`. `POST /work-orders` and a public audit-log endpoint are not built.
+The brief's suggested endpoints map to: `GET /api/v1/categories`, `GET /api/v1/departments`, `GET /api/v1/historical/cases`, `POST /api/v1/complaints`, `POST /api/v1/complaints/{id}/assign` and `/status`. Staff work-order routes and the privacy-filtered public trace are listed in the API reference.
 
 ## Checks
 
 ```bash
-cd backend && ruff check app tests ../scripts && mypy app && pytest -q
-cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+(cd backend && python -m ruff check app tests && python -m mypy app && python -m pytest -q)
+(cd frontend && npm run lint && npm run typecheck && npm test && npm run build)
 ```
 
 ## Project layout
@@ -113,7 +88,8 @@ cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 backend/app/        API, AI workflow, policy, services, channels
 backend/alembic/    Database migrations
 frontend/src/       Next.js portal
-datasets/official/  The organisers' files, unchanged
+datasets/official/  Original organiser data
+datasets/policy_updates/  V2–V4 organiser bundles and invalid fixtures
 scripts/            Data loader, model training, benchmarks
 docs/               Specifications (start at docs/README.md)
 ```

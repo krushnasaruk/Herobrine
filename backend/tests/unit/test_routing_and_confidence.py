@@ -243,8 +243,14 @@ async def test_department_scope_covers_policy_endpoints(
     body = {"complaint_id": road_case, "category_code": "c024"}
     with TestClient(app) as client:
         assert client.post("/api/v1/policy/evaluate", headers=water, json=body).status_code == 403
-        own = client.post("/api/v1/policy/evaluate", headers=roads, json=body)
+        assert client.post("/api/v1/policy/evaluate", headers=roads, json=body).status_code == 422
+        own = client.post(
+            "/api/v1/policy/evaluate",
+            headers=roads,
+            json={"complaint_id": road_case, "category_code": "c001"},
+        )
         assert own.status_code == 200
+        assert own.json()["category_code"] == "c001"
         url = f"/api/v1/policy/decisions/{own.json()['decision_id']}"
         assert client.get(url, headers=water).status_code == 403
         assert client.get(url, headers=roads).status_code == 200

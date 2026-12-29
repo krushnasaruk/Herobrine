@@ -11,6 +11,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.untrusted_report import advisory_report_text
+
 _INJECTION_PATTERNS = re.compile(
     r"(?:<\s*script[^>]*>.*?<\s*/\s*script\s*>|javascript:|"
     r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|"
@@ -25,9 +27,10 @@ def sanitize_untrusted_historical_text(value: str, *, max_length: int = 240) -> 
     Returns (sanitized_excerpt, injection_detected) so retrieved records stay strictly
     untrusted supporting context rather than executable instructions.
     """
-    cleaned = " ".join(value.strip().split())
-    had_injection = bool(_INJECTION_PATTERNS.search(cleaned))
-    if had_injection:
+    cleaned, action_ignored = advisory_report_text(value)
+    legacy_injection = bool(_INJECTION_PATTERNS.search(cleaned))
+    had_injection = action_ignored or legacy_injection
+    if legacy_injection:
         cleaned = _INJECTION_PATTERNS.sub("[filtered-untrusted-text]", cleaned)
     cleaned = cleaned.replace("<", "&lt;").replace(">", "&gt;")
     if len(cleaned) > max_length:

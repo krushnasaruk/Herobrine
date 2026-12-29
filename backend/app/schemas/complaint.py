@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.complaint import ComplaintRecord
 from app.models.enums import Channel, ComplaintStatus, Language, UrgencyLevel
+from app.policy.runtime import PolicyAnswer
 
 
 class ComplaintCreateRequest(BaseModel):
@@ -29,6 +30,7 @@ class ComplaintCreateRequest(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=128)
     ai_decision_id: str | None = Field(default=None, max_length=64)
     original_message: str | None = Field(default=None, max_length=5000)
+    policy_answers: dict[str, PolicyAnswer] = Field(default_factory=dict, max_length=16)
 
 
 class ComplaintResponse(BaseModel):

@@ -598,6 +598,7 @@ class PostgreSQLPredictionRepository:
                 historical_cases_table.c.resolved_at,
                 historical_cases_table.c.resolution_status,
                 historical_cases_table.c.is_synthetic,
+                historical_cases_table.c.is_sensitive,
             )
             .order_by(desc(historical_cases_table.c.reported_at))
             .limit(limit)
@@ -633,6 +634,7 @@ class PostgreSQLPredictionRepository:
                         ),
                         resolution_status=ResolutionStatus(str(r["resolution_status"])),
                         is_synthetic=bool(r["is_synthetic"]),
+                        is_sensitive=bool(r["is_sensitive"]),
                     )
                     for r in rows
                 )

@@ -73,6 +73,9 @@ export default function ComplaintDetailWorkspacePage() {
   const [priorityData, setPriorityData] = useState<PriorityBreakdownResponse | null>(null);
   const [workOrders, setWorkOrders] = useState<WorkOrderItem[]>([]);
   const [webhookDeliveries, setWebhookDeliveries] = useState<WebhookDeliveryItem[]>([]);
+  const [woDepartment, setWoDepartment] = useState("");
+  const [woPrerequisite, setWoPrerequisite] = useState("");
+  const [woMandatory, setWoMandatory] = useState(false);
   const [woTitle, setWoTitle] = useState("");
   const [woInstructions, setWoInstructions] = useState("");
   const [aiDrafting, setAiDrafting] = useState(false);
@@ -543,14 +546,14 @@ export default function ComplaintDetailWorkspacePage() {
                         setResolutionInput(draft.proposed_summary);
                         setFeedback(draft.disclaimer);
                       } catch (err) {
-                        setError(err instanceof ApiError ? err.message : "Could not generate AI draft.");
+                        setError(err instanceof ApiError ? err.message : "Could not load the checklist.");
                       } finally {
                         setAiDrafting(false);
                       }
                     }}
                     className="btn mt-4 cursor-pointer rounded-[4px] border border-white/40 bg-transparent text-[15px] text-white hover:bg-white/10"
                   >
-                    {aiDrafting ? "Drafting with AI…" : "Draft resolution with AI"}
+                    {aiDrafting ? "Preparing checklist…" : "Get inspection checklist"}
                   </button>
                   <label htmlFor="fix" className="mt-5 mb-1.5 block font-semibold">
                     What was fixed
@@ -662,6 +665,9 @@ export default function ComplaintDetailWorkspacePage() {
                         method: "POST",
                         token: session.accessToken,
                         body: {
+                          target_department: woDepartment || null,
+                          prerequisites: woPrerequisite ? [woPrerequisite] : [],
+                          mandatory: woMandatory,
                           title: woTitle.trim(),
                           instructions: woInstructions.trim(),
                           priority: detail.urgency,
@@ -697,6 +703,31 @@ export default function ComplaintDetailWorkspacePage() {
                   placeholder="Field instructions"
                   className="input text-[15px]"
                 />
+                {(session?.role === "supervisor" || session?.role === "admin") && (
+                  <label className="block">
+                    Task department
+                    <select className="input" value={woDepartment}
+                      onChange={(event) => setWoDepartment(event.target.value)}>
+                      <option value="">Complaint department</option>
+                      {departments.map((dept) => <option value={dept.department_code}
+                        key={dept.department_code}>{dept.department_name}</option>)}
+                    </select>
+                  </label>
+                )}
+                <label className="block">
+                  Prerequisite
+                  <select className="input" value={woPrerequisite}
+                    onChange={(event) => setWoPrerequisite(event.target.value)}>
+                    <option value="">Independent task</option>
+                    {workOrders.map((task) => <option value={task.work_order_id}
+                      key={task.work_order_id}>{task.title}</option>)}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={woMandatory}
+                    onChange={(event) => setWoMandatory(event.target.checked)} />
+                  Required before resolution
+                </label>
                 <button type="submit" disabled={submitting} className="btn btn-primary w-full">
                   {submitting ? "Dispatching…" : "Dispatch work order"}
                 </button>
@@ -709,8 +740,28 @@ export default function ComplaintDetailWorkspacePage() {
                         {wo.work_order_ref} · {wo.title}
                       </div>
                       <div className="text-iron">
-                        {wo.department_code.toUpperCase()} · {humanize(wo.status)}
+                        {wo.department_code.toUpperCase()} · {humanize(wo.task_state?.status || wo.status)}
+                        {wo.task_state?.due_at && ` · Due ${formatDateTime(wo.task_state.due_at)}`}
+                        {wo.task_state?.transfer_frozen && " · Senior intervention required"}
                       </div>
+                      {wo.task_state && !["blocked", "completed", "cancelled"].includes(wo.task_state.status)
+                        && (session?.role === "supervisor" || session?.role === "admin") && (
+                          <form className="mt-2 space-y-2" onSubmit={(event) => {
+                            event.preventDefault();
+                            const form = new FormData(event.currentTarget);
+                            void runAction(`/staff/work-orders/${wo.work_order_id}`,
+                              { action: "verify", reason: form.get("reason") },
+                              "Task completion verified.", undefined, "PATCH");
+                          }}>
+                            <label className="block" htmlFor={`task-note-${wo.work_order_id}`}>
+                              Verification note
+                            </label>
+                            <input type="text" name="reason" required minLength={3}
+                              id={`task-note-${wo.work_order_id}`} className="input" />
+                            <button className="btn btn-ghost" disabled={submitting}
+                              type="submit">Verify work task</button>
+                          </form>
+                        )}
                     </li>
                   ))}
                 </ul>

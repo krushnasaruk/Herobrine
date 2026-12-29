@@ -51,6 +51,9 @@ export default function ExploreNearbyIssuesPage() {
             TakrarSetu
           </Link>
           <div className="flex flex-wrap gap-3">
+            <Link href="/track/community" className="btn btn-ghost">
+              Civic community
+            </Link>
             <Link href="/track/new" className="btn btn-primary">
               Report a problem
             </Link>

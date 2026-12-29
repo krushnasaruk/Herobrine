@@ -4,6 +4,9 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { Field, Notice } from "@/components/ui";
+import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
+import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
+import type { PolicyAnswer, RuntimePolicyField } from "@/lib/types";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { loadCachedCategories } from "@/lib/masterLists";
@@ -69,7 +72,7 @@ export default function CitizenSubmitGrievancePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [intakeMode, setIntakeMode] = useState<"form" | "chat">("chat");
-  const [chatSessionId] = useState(() => `webchat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [chatSessionId, setChatSessionId] = useState(() => `webchat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<Array<{ role: "citizen" | "assistant"; text: string }>>([
     {
@@ -98,6 +101,61 @@ export default function CitizenSubmitGrievancePage() {
       active = false;
     };
   }, [token]);
+
+  const [policyFields, setPolicyFields] = useState<RuntimePolicyField[]>([]);
+  const [policyAnswers, setPolicyAnswers] = useState<Record<string, PolicyAnswer>>({});
+  useEffect(() => {
+    if (!categoryCode) return;
+    const controller = new AbortController();
+    void apiFetch<RuntimePolicyField[]>(`/policy/questions/${encodeURIComponent(categoryCode)}`, {
+      signal: controller.signal,
+    }).then(setPolicyFields).catch(() => {
+      if (!controller.signal.aborted) setPolicyFields([]);
+    });
+    return () => controller.abort();
+  }, [categoryCode]);
+
+  const [restoredDraftKey, setRestoredDraftKey] = useState("");
+  const [storageFailed, setStorageFailed] = useState(false);
+  const offlineKey = `web-report:${session?.actorId || "anonymous"}`;
+  useEffect(() => {
+    let active = true;
+    void readOfflineDraft<{
+      description: string; location: string; category: string;
+      submissionKey: string; chatSessionId: string; reviewStep?: boolean;
+      policyAnswers?: Record<string, PolicyAnswer>;
+      language?: FormLanguage; urgency?: (typeof URGENCY)[number][0];
+    }>(offlineKey).then((saved) => {
+      if (!active) return;
+      if (saved) {
+        setDescription(saved.description);
+        setLocation(saved.location);
+        setCategoryCode(saved.category);
+        submissionKey.current = saved.submissionKey;
+        setChatSessionId(saved.chatSessionId);
+        setReviewStep(Boolean(saved.reviewStep && saved.submissionKey));
+        setPolicyAnswers(saved.policyAnswers ?? {});
+        setLanguage(saved.language ?? "en");
+        setUrgency(saved.urgency ?? "normal");
+        setIntakeMode("form");
+      }
+      setRestoredDraftKey(offlineKey);
+    });
+    return () => { active = false; };
+  }, [offlineKey]);
+  useEffect(() => {
+    if (restoredDraftKey !== offlineKey || created) return;
+    if (!description && !location && !categoryCode) return;
+    let active = true;
+    void saveOfflineDraft(offlineKey, {
+      description, location, category: categoryCode,
+      submissionKey: submissionKey.current, chatSessionId, reviewStep, policyAnswers, language, urgency,
+    }).then((saved) => {
+      if (active) setStorageFailed(!saved);
+    });
+    return () => { active = false; };
+  }, [restoredDraftKey, offlineKey, description, location, categoryCode, reviewStep,
+    chatSessionId, created, policyAnswers, language, urgency]);
 
   const selectedCategory = categories.find((c) => c.category_code === categoryCode);
   const suggestedCategory = categories.find(
@@ -221,12 +279,16 @@ export default function CitizenSubmitGrievancePage() {
       })
         .then((res) => res.policy_decision?.decision_id ?? null)
         .catch(() => null);
-      submissionKey.current = newSubmissionKey();
+      submissionKey.current ||= newSubmissionKey();
       setReviewStep(true);
       return;
     }
     setBusy(true);
     setError(null);
+    setStorageFailed(!(await saveOfflineDraft(offlineKey, {
+      description, location, category: categoryCode, submissionKey: submissionKey.current,
+      chatSessionId, reviewStep, policyAnswers, language, urgency,
+    })));
     const aiDecisionId = await Promise.race([
       aiDecision.current,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SCORE_WAIT_MS)),
@@ -241,6 +303,8 @@ export default function CitizenSubmitGrievancePage() {
           channel_user_ref: session.actorId,
           language,
           category_code: categoryCode,
+          policy_answers: Object.fromEntries(policyFields.map(({ field_id }) =>
+            [field_id, policyAnswers[field_id]]).filter(([, value]) => value != null)),
           description: description.trim(),
           location: location.trim(),
           urgency,
@@ -250,6 +314,7 @@ export default function CitizenSubmitGrievancePage() {
         }),
       });
       setCreated(res);
+      void removeOfflineDraft(offlineKey);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Your report was not sent. Nothing you wrote is lost. Please try again.");
     } finally {
@@ -281,6 +346,9 @@ export default function CitizenSubmitGrievancePage() {
               type="button"
               onClick={() => {
                 setCreated(null);
+                submissionKey.current = "";
+                aiDecision.current = Promise.resolve(null);
+                setPolicyAnswers({});
                 setReviewStep(false);
                 setDescription("");
                 setLocation("");
@@ -308,7 +376,10 @@ export default function CitizenSubmitGrievancePage() {
           : "Write in English, Hindi or Marathi. District rules decide which department gets it."
       }
     >
-      {error && <Notice tone="error">{error}</Notice>}
+      {storageFailed && (
+          <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
+        )}
+        {error && <Notice tone="error">{error}</Notice>}
 
       <div className="mb-6 flex flex-wrap gap-3">
         <button
@@ -566,6 +637,9 @@ export default function CitizenSubmitGrievancePage() {
                   className="input text-[18px]"
                 />
               </Field>
+
+              <PolicyQuestionInputs fields={policyFields} values={policyAnswers}
+                onChange={(key, value) => setPolicyAnswers((previous) => ({ ...previous, [key]: value }))} />
 
               <fieldset>
                 <legend className="mb-3 font-semibold">How urgent is it?</legend>

@@ -48,6 +48,7 @@ from app.channels.whatsapp.templates import (
     whatsapp_unsupported_media_message,
     whatsapp_welcome_prompt,
 )
+from app.channels.whatsapp.verified_drafts import VerifiedWhatsAppDrafts
 from app.core.config import Settings
 from app.core.errors import AuthorizationError, NotFoundError, ValidationAppError
 from app.core.logging import APP_LOGGER_NAME
@@ -307,6 +308,7 @@ class WhatsAppUpdateHandler:
         notification_repo: NotificationRepository,
         clock: Clock,
         settings: Settings,
+        verified_drafts: VerifiedWhatsAppDrafts | None = None,
     ) -> None:
         self._intake = intake_service
         self._store = conversation_store
@@ -314,12 +316,14 @@ class WhatsAppUpdateHandler:
         self._notifications = notification_repo
         self._clock = clock
         self._settings = settings
+        self._verified_drafts = verified_drafts
 
     async def process_webhook_payload(
         self,
         payload: Mapping[str, Any],
         *,
         request_id: str | None = None,
+        signed_sender: bool = False,
     ) -> WhatsAppWebhookProcessSummary:
         """Process all messages and delivery statuses idempotently."""
         now = self._clock.now_utc()
@@ -368,6 +372,13 @@ class WhatsAppUpdateHandler:
 
             try:
                 msg_actions = await self.handle_message(msg, request_id=request_id)
+                if signed_sender:
+                    evidence_link = await self._verified_link(msg)
+                    if evidence_link is not None:
+                        msg_actions += (OutgoingWhatsAppAction(
+                            to_wa_id=msg.channel_user_ref,
+                            text=f"Open in 60 seconds to add private evidence: {evidence_link}",
+                        ),)
                 created_complaint_id = next(
                     (a.complaint_id for a in msg_actions if a.complaint_id is not None),
                     None,
@@ -452,6 +463,33 @@ class WhatsAppUpdateHandler:
             failed_events=failed,
             stale_events=stale_events,
         )
+
+    async def _verified_link(self, msg: NormalizedChannelMessage) -> str | None:
+        origin = self._settings.whatsapp_evidence_origin
+        if self._verified_drafts is None or not origin:
+            return None
+        raw = (msg.original_message or "").strip()
+        resume = (msg.command or "").casefold() == "resume" or raw.casefold() in {
+            "resume", "/resume",
+        }
+        if not resume and msg.event_kind is not NormalizedMessageKind.TEXT:
+            return None
+        async with self._store.user_lock(msg.channel_user_ref):
+            session = await self._store.get(msg.channel_user_ref)
+            draft_key = session.submission_idempotency_key if session is not None else None
+            description = (session.description if session is not None else None) or raw
+            if not resume and (
+                draft_key is None
+                or len(description) < self._settings.complaint_description_min_length
+            ):
+                return None
+            token = await self._verified_drafts.issue(
+                draft_key=draft_key,
+                user_ref=msg.channel_user_ref,
+                description=description,
+                replace=resume,
+            )
+        return f"{origin.rstrip('/')}/track/whatsapp-evidence#{token}" if token else None
 
     async def handle_message(
         self,

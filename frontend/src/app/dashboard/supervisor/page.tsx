@@ -484,11 +484,17 @@ export default function SupervisorCommandPage() {
                           {t.locality && `, ${t.locality}`}
                         </h3>
                         <p className="mt-0.5 text-iron">
-                          {t.recent_count} in the last {t.window_days} days, {t.previous_count} in the {t.window_days}{" "}
+                          {t.recent_count} reports in the last {t.window_days} days, {t.previous_count} in the {t.window_days}{" "}
                           days before.
                           {t.post_resolution_repeat_count > 0 &&
                             ` ${t.post_resolution_repeat_count} came back after a fix.`}
                         </p>
+                        {t.recent_episode_count !== undefined && (
+                          <p className="text-iron">
+                            {t.recent_episode_count} distinct incidents, {t.previous_episode_count ?? 0} in the previous period.
+                          </p>
+                        )}
+                        {t.preventive_inspection && <p className="mt-1">{t.preventive_inspection}</p>}
                       </li>
                     ))}
                   </ul>

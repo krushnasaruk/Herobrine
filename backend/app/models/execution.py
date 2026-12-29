@@ -11,12 +11,39 @@ MAX_EVIDENCE_BYTES = 5 * 1024 * 1024
 MAX_EVIDENCE_FILES = 10
 
 
+EvidenceRole = Literal[
+    "general", "complaint_original", "repair_before", "repair_after", "officer_note"
+]
+
+
+class EvidenceFingerprint(BaseModel):
+    schema_version: int = 1
+    sha256: str
+    visual_hash: str | None = None
+    crop_hash: str | None = None
+    width: int | None = None
+    height: int | None = None
+    claimed_capture_time: str | None = None
+    provenance: str = "authorized_staff_upload"
+
+
+class EvidenceAssessment(BaseModel):
+    matching_evidence: list[str] = Field(default_factory=list)
+    inconsistencies: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    observation: str
+    uncertainty: str = "Visual similarity and supplied metadata cannot certify repair."
+    recommended_action: str = "independent_review"
+
+
 class EvidenceItem(BaseModel):
     evidence_id: UUID
     filename: str
     media_type: str
     byte_count: int
     uploaded_at: datetime
+    role: EvidenceRole = "general"
+    verification: EvidenceFingerprint | None = None
 
 
 class ResolutionReview(BaseModel):
@@ -30,6 +57,8 @@ class ResolutionReview(BaseModel):
     reviewed_by: str | None
     remarks: str | None
     reviewed_at: datetime | None
+    policy_version: str | None = None
+    assessment: EvidenceAssessment | None = None
 
 
 class ExecutionWorkspace(BaseModel):

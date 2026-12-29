@@ -44,6 +44,9 @@ from app.policy.models import PolicyDecision, routed_department_code_for
 from app.prediction.services.prioritization_service import PrioritizationService
 from app.prediction.services.sla_prediction_service import SLAPredictionService, SLAWorkload
 from app.realtime.broker import RealtimeEventBroker
+from app.services.complaint_escalation import ComplaintEscalation
+from app.services.policy_service import PolicyService
+from app.services.work_order_workflow import WorkOrderWorkflow
 
 _SCAN_BATCH_SIZE = 500
 
@@ -171,6 +174,9 @@ class ComplaintWorkflowService:
         realtime_broker: RealtimeEventBroker | None = None,
         transaction_manager: TransactionManager | None = None,
         execution_repository: ResolutionReviewGate | None = None,
+        work_tasks: WorkOrderWorkflow | None = None,
+        policy_service: PolicyService | None = None,
+        escalation: ComplaintEscalation | None = None,
     ) -> None:
         self._complaints = complaint_repository
         self._comms = communication_repository
@@ -188,6 +194,9 @@ class ComplaintWorkflowService:
         self._realtime = realtime_broker
         self._tx = transaction_manager or NoOpTransactionManager()
         self._execution = execution_repository
+        self._work_tasks = work_tasks
+        self._policy_service = policy_service
+        self._escalation = escalation
 
     def _schedule_realtime_post_commit(
         self,
@@ -225,9 +234,14 @@ class ComplaintWorkflowService:
         decisions: tuple[PolicyDecision, ...] = (),
     ) -> None:
         """Enforce department isolation when caller (officer/supervisor) is department-scoped."""
-        if actor.canonical_role not in {
-            CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR,
-        } or not actor.department_code:
+        if (
+            actor.canonical_role
+            not in {
+                CanonicalRole.LOCAL_OFFICER,
+                CanonicalRole.LOCAL_SUPERVISOR,
+            }
+            or not actor.department_code
+        ):
             return
         if routed_department_code_for(record, decisions) != actor.department_code.strip().lower():
             raise AuthorizationError(
@@ -866,6 +880,17 @@ class ComplaintWorkflowService:
 
         now = self._clock.now_utc()
         async with self._tx.transaction():
+            if new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}:
+                if self._execution is not None:
+                    await self._execution.lock_complaint(cleaned)
+                    current = await self._complaints.get_by_id(cleaned)
+                    if current is None or current.updated_at != record.updated_at:
+                        raise ConflictError(
+                            "The complaint changed. Refresh before closing the case."
+                        )
+                    await self._require_current_policy_evidence(current)
+                if self._work_tasks is not None:
+                    await self._work_tasks.require_complete(cleaned)
             if new_status is ComplaintStatus.RESOLUTION_PROPOSED:
                 await self._require_resolution_review(cleaned)
             updated = await self._complaints.update_status(
@@ -1139,6 +1164,34 @@ class ComplaintWorkflowService:
             )
         return updated
 
+    async def _mandatory_evidence_policy_version(self, complaint_id: str) -> str | None:
+        effective = (
+            await self._policy_service.case_runtime(complaint_id)
+            if self._policy_service is not None
+            else None
+        )
+        if effective is not None and effective.evidence_mode in {"before_after", "officer_note"}:
+            return effective.version
+        return None
+
+    async def _require_current_policy_evidence(self, record: ComplaintRecord) -> None:
+        if self._execution is None:
+            return
+        version = await self._mandatory_evidence_policy_version(record.complaint_id)
+        if version is None:
+            return
+        review = await self._execution.get_review(record.complaint_id)
+        if (
+            review is None
+            or review.decision != "approved"
+            or review.policy_version != version
+            or review.resolution_summary != record.resolution_summary
+        ):
+            raise ConflictError(
+                "Return the complaint to review and approve evidence under the active policy.",
+                code="resolution_review_required",
+            )
+
     async def _require_resolution_review(
         self,
         complaint_id: str,
@@ -1151,7 +1204,10 @@ class ComplaintWorkflowService:
         if self._execution is None:
             return
         await self._execution.lock_complaint(complaint_id)
-        if not await self._execution.has_evidence(complaint_id):
+        if self._work_tasks is not None:
+            await self._work_tasks.require_complete(complaint_id)
+        mandatory_version = await self._mandatory_evidence_policy_version(complaint_id)
+        if mandatory_version is None and not await self._execution.has_evidence(complaint_id):
             return
         review = (
             await self._execution.get_review(complaint_id)
@@ -1164,6 +1220,7 @@ class ComplaintWorkflowService:
             or review.decision != "approved"
             or review.reviewed_by != actor_id
             or review.resolution_summary != resolution_summary
+            or (mandatory_version is not None and review.policy_version != mandatory_version)
         ):
             raise ConflictError(
                 "A supervisor must approve the evidence before the fix can be sent to the citizen.",
@@ -1278,32 +1335,38 @@ class ComplaintWorkflowService:
         """Confirm proposed resolution respecting ownership and sensitive-case final sign-off."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        self._enforce_citizen_ownership(actor, record)
-        if record.status != ComplaintStatus.RESOLUTION_PROPOSED:
-            raise ConflictError(
-                "Resolution confirmation is only valid when resolution is proposed."
+        async with self._tx.transaction():
+            if self._execution is not None:
+                await self._execution.lock_complaint(cleaned)
+            record = await self._complaints.get_by_id(cleaned)
+            if record is None:
+                raise NotFoundError(f"Complaint '{cleaned}' was not found.")
+            self._enforce_citizen_ownership(actor, record)
+            if record.status != ComplaintStatus.RESOLUTION_PROPOSED:
+                raise ConflictError(
+                    "Resolution confirmation is only valid when resolution is proposed."
+                )
+
+            decs = (
+                await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
+                if self._policy_repo is not None
+                else ()
+            )
+            is_sensitive, req_human, _ = _is_sensitive_or_review_protected(decs)
+            # Protected cases stay under review until a supervisor signs off.
+            requires_supervisor_signoff = is_sensitive or req_human
+            next_status = (
+                ComplaintStatus.UNDER_REVIEW
+                if requires_supervisor_signoff
+                else ComplaintStatus.RESOLVED
             )
 
-        decs = (
-            await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
-            if self._policy_repo is not None
-            else ()
-        )
-        is_sensitive, req_human, _ = _is_sensitive_or_review_protected(decs)
-        # Sensitive and mandatory human-review cases remain under_review until supervisor sign-off.
-        requires_supervisor_signoff = is_sensitive or req_human
-        next_status = (
-            ComplaintStatus.UNDER_REVIEW
-            if requires_supervisor_signoff
-            else ComplaintStatus.RESOLVED
-        )
-
-        now = self._clock.now_utc()
-        masked = f"{record.originating_channel.value}:{mask_identifier(record.channel_user_ref)}"
-        async with self._tx.transaction():
+            now = self._clock.now_utc()
+            masked_ref = mask_identifier(record.channel_user_ref)
+            masked = f"{record.originating_channel.value}:{masked_ref}"
+            await self._require_current_policy_evidence(record)
+            if self._work_tasks is not None:
+                await self._work_tasks.require_complete(cleaned)
             updated = await self._complaints.confirm_resolution(
                 complaint_id=cleaned,
                 new_status=next_status,
@@ -1358,6 +1421,9 @@ class ComplaintWorkflowService:
             )
         return updated
 
+    async def sweep_escalations(self) -> int:
+        return await self._escalation.sweep() if self._escalation is not None else 0
+
     async def citizen_dispute_resolution(
         self,
         actor: ActorContext,
@@ -1369,25 +1435,29 @@ class ComplaintWorkflowService:
         """Dispute proposed or resolved outcome and reopen the grievance atomically."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        self._enforce_citizen_ownership(actor, record)
-        if record.status not in {ComplaintStatus.RESOLUTION_PROPOSED, ComplaintStatus.RESOLVED}:
-            raise ConflictError(
-                "Only grievances with a proposed or resolved outcome can be disputed."
-            )
-
-        reason_clean = reason.strip()
-        if len(reason_clean) < 5:
-            raise ValidationAppError(
-                "Dispute reason must be at least 5 characters.",
-                code="invalid_dispute_reason",
-            )
-
-        now = self._clock.now_utc()
-        masked = f"{record.originating_channel.value}:{mask_identifier(record.channel_user_ref)}"
         async with self._tx.transaction():
+            if self._escalation is not None:
+                await self._escalation.lock(cleaned)
+            record = await self._complaints.get_by_id(cleaned)
+            if record is None:
+                raise NotFoundError(f"Complaint '{cleaned}' was not found.")
+            self._enforce_citizen_ownership(actor, record)
+            if record.status not in {ComplaintStatus.RESOLUTION_PROPOSED, ComplaintStatus.RESOLVED}:
+                raise ConflictError(
+                    "Only grievances with a proposed or resolved outcome can be disputed."
+                )
+
+            reason_clean = reason.strip()
+            if len(reason_clean) < 5:
+                raise ValidationAppError(
+                    "Dispute reason must be at least 5 characters.",
+                    code="invalid_dispute_reason",
+                )
+
+            now = self._clock.now_utc()
+            masked = (
+                f"{record.originating_channel.value}:{mask_identifier(record.channel_user_ref)}"
+            )
             updated = await self._complaints.dispute_resolution(
                 complaint_id=cleaned,
                 reason=reason_clean,
@@ -1432,6 +1502,15 @@ class ComplaintWorkflowService:
                     metadata={"dispute_count": updated.dispute_count},
                 )
             )
+
+            if self._escalation is not None and await self._escalation.advance(
+                cleaned,
+                "citizen_dispute",
+                f"dispute:{updated.dispute_count}",
+            ):
+                refreshed = await self._complaints.get_by_id(cleaned)
+                if refreshed is not None:
+                    updated = refreshed
 
         if self._notifications is not None:
             await self._notifications.notify_event(
@@ -1517,6 +1596,8 @@ class ComplaintWorkflowService:
                     metadata={"communication_id": str(saved.id)},
                 )
             )
+            if self._escalation is not None:
+                await self._escalation.advance(cleaned, "staff_escalation", f"manual:{saved.id}")
         if self._notifications is not None:
             await self._notifications.notify_event(
                 event_type=NotificationEventType.ESCALATION,

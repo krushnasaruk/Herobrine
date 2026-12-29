@@ -9,10 +9,19 @@ from uuid import UUID
 
 from app.ai.sentiment import SentimentAnalyzer
 from app.core.config import Settings
-from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
+from app.core.errors import (
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationAppError,
+)
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
+from app.core.untrusted_report import advisory_report_text
 from app.database.engine import NoOpTransactionManager, TransactionManager
+from app.embeddings.providers.base import EmbeddingProviderError
+from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.infrastructure.complaint_repository import InMemoryCategoryRepository
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
@@ -79,6 +88,7 @@ class ComplaintService:
         notification_service: UnifiedNotificationService | None = None,
         realtime_broker: RealtimeEventBroker | None = None,
         observability_service: ObservabilityService | None = None,
+        duplicate_service: DuplicateDetectionService | None = None,
     ) -> None:
         self._repository = repository
         self._audit_sink = audit_sink
@@ -102,6 +112,7 @@ class ComplaintService:
         self._notification_service = notification_service
         self._realtime_broker = realtime_broker
         self._observability = observability_service
+        self._duplicates = duplicate_service
 
     def get_categories(self) -> tuple[CategoryOption, ...]:
         """Return configured fallback categories synchronously."""
@@ -307,11 +318,17 @@ class ComplaintService:
             return None
         return decision.confidence_input
 
+    async def validate_administrative_unit(self, unit_id: UUID) -> None:
+        if self._routing_service is None:
+            raise ValidationAppError("Administrative hierarchy is unavailable.")
+        await self._routing_service.validate_active_unit(unit_id)
+
     async def create_complaint(
         self,
         payload: ComplaintCreateRequest,
         *,
         request_id: str | None = None,
+        verified_whatsapp: bool = False,
     ) -> ComplaintRecord:
         """Validate, confirm, atomically persist, and audit a grievance submission."""
         if not payload.confirmed_by_submitter:
@@ -362,9 +379,10 @@ class ComplaintService:
         if admin_unit_id is not None:
             if self._routing_service is not None:
                 await self._routing_service.validate_active_unit(admin_unit_id)
-                policy_jurisdiction, policy_taluka = (
-                    await self._routing_service.extract_policy_geography(admin_unit_id)
-                )
+                (
+                    policy_jurisdiction,
+                    policy_taluka,
+                ) = await self._routing_service.extract_policy_geography(admin_unit_id)
             elif self._hierarchy_repo is not None:
                 unit = await self._hierarchy_repo.get_unit_by_id(admin_unit_id)
                 if unit is None or not unit.is_active:
@@ -389,7 +407,9 @@ class ComplaintService:
             complaint_id=complaint_id,
             originating_channel=payload.originating_channel,
             channel_user_ref=channel_ref,
-            channel_identity_verified=False,
+            channel_identity_verified=(
+                verified_whatsapp and payload.originating_channel is Channel.WHATSAPP
+            ),
             language=payload.language,
             category_code=category.code,
             category_label=category.label_for(payload.language),
@@ -401,9 +421,7 @@ class ComplaintService:
             idempotency_key=idem_key,
             administrative_unit_id=admin_unit_id,
             sentiment_label=sentiment_res.label if sentiment_res is not None else None,
-            sentiment_confidence=(
-                sentiment_res.confidence if sentiment_res is not None else None
-            ),
+            sentiment_confidence=(sentiment_res.confidence if sentiment_res is not None else None),
             sentiment_provider=sentiment_res.provider if sentiment_res is not None else None,
             sentiment_analyzed_at=(
                 sentiment_res.analyzed_at if sentiment_res is not None else None
@@ -416,6 +434,8 @@ class ComplaintService:
         policy_sensitive = False
         policy_human_review = True
         async with self._tx.transaction():
+            if self._policy_service is not None:
+                await self._policy_service.lock_runtime_version()
             persisted = await self._repository.create(record)
             if persisted.complaint_id == complaint_id:
                 await self._audit_sink.record(
@@ -445,6 +465,22 @@ class ComplaintService:
                         },
                     )
                 )
+                _, ignored_instruction = advisory_report_text(
+                    payload.original_message or description
+                )
+                if ignored_instruction:
+                    await self._audit_sink.record(
+                        AuditEntry(
+                            complaint_id=persisted.complaint_id,
+                            actor_type=ActorType.SYSTEM,
+                            actor_id="system:complaint_intake",
+                            action="untrusted_instruction_ignored",
+                            timestamp=now,
+                            reason="Intake cannot authorize privileged actions.",
+                            request_id=request_id,
+                            metadata={"reason_code": "unauthorized_action"},
+                        )
+                    )
                 office_result: OfficeResolutionResult | None = None
                 if self._policy_service is not None:
                     decision = await self._policy_service.evaluate(
@@ -467,6 +503,11 @@ class ComplaintService:
                         policy_dept = decision.selected_department.department_code
                     policy_sensitive = decision.sensitive
                     policy_human_review = decision.requires_human_review
+                    await self._policy_service.save_initial_runtime(
+                        persisted,
+                        policy_taluka,
+                        payload.policy_answers,
+                    )
                 if (
                     admin_unit_id is not None
                     and self._routing_service is not None
@@ -476,9 +517,7 @@ class ComplaintService:
                         administrative_unit_id=admin_unit_id,
                         department_code=policy_dept,
                     )
-                resolved_office_id = (
-                    office_result.office_id if office_result is not None else None
-                )
+                resolved_office_id = office_result.office_id if office_result is not None else None
                 if self._routing_service is not None and (
                     policy_dept is not None or resolved_office_id is not None
                 ):
@@ -488,6 +527,17 @@ class ComplaintService:
                         assigned_office_id=resolved_office_id,
                         updated_at=now,
                     )
+            if persisted.complaint_id == complaint_id and self._duplicates is not None:
+                duplicate_service = self._duplicates
+
+                async def refresh_case_index() -> None:
+                    try:
+                        await duplicate_service.index_complaint(persisted)
+                    except (EmbeddingProviderError, ServiceUnavailableError):
+                        return  # The background indexer retries deferred vectors.
+
+                self._tx.after_commit(refresh_case_index)
+
             if persisted.complaint_id == complaint_id and self._realtime_broker is not None:
                 broker = self._realtime_broker
                 comp_ref = persisted

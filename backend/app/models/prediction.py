@@ -343,6 +343,12 @@ class RecurrenceTrendItem(BaseModel):
     window_days: int = Field(ge=1)
     recent_count: int = Field(ge=0)
     previous_count: int = Field(ge=0)
+    recent_report_count: int = 0
+    previous_report_count: int = 0
+    recent_episode_count: int = 0
+    previous_episode_count: int = 0
+    episode_references: tuple[str, ...] = ()
+    preventive_inspection: str | None = None
     post_resolution_repeat_count: int = Field(ge=0)
     growth_ratio: float | None = None
     sufficient_evidence: bool

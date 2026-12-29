@@ -116,7 +116,10 @@ class PolicyVersionResponse(BaseModel):
         return cls(
             id=record.id,
             version=record.version,
-            configuration=dict(record.configuration),
+            configuration={
+                key: value for key, value in record.configuration.items()
+                if key not in {"organizer_sources", "runtime_bundle"}
+            },
             effective_at=record.effective_at,
             created_at=record.created_at,
             created_by=record.created_by,

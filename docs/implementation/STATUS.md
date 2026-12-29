@@ -1,0 +1,91 @@
+# Implementation status
+
+Audit date 2026-12-30 (Asia/Kolkata). Branch `feat/hackfusion-4-extensions`, HEAD `4e83f4dd509eb6116883664eaa70258d82f8a76b` (merged Version 2 evidence-review PR). Before these recovery documents, 55 tracked files were modified and 27 files were untracked. The Git index was empty. All extension work is still local. Counts describe this snapshot and will change as work continues.
+
+The authoritative lifecycle is FastAPI → shared intake or authorized workflow service → deterministic policy → PostgreSQL. LangGraph classifies and advises. The Next.js web client, Telegram adapter and WhatsApp adapter share the complaint lifecycle. PostgreSQL also owns pgvector, policy snapshots, task graphs, evidence, and verification state. The worker advances overdue cases, processes notification retries and runs bounded indexing. See [architecture](../ARCHITECTURE.md), [security](../SECURITY.md) and [decisions](DECISIONS.md).
+
+## Requirement audit
+
+Paths below are relative to the repository root. A passing test verifies its assertions only. In particular, the full suite passing conveys no coverage for missing acceptance scenarios.
+
+| Requirement | Status | Executable evidence and outstanding work |
+| --- | --- | --- |
+| 1. V2, V3 and V4 live policy and schema | PARTIALLY IMPLEMENTED | `backend/app/policy/runtime.py::parse_policy_bundle` validates and compiles the four CSVs. `backend/app/services/policy_service.py::apply_runtime_bundle` atomically activates the version, updates eligible open cases and persists history. `save_initial_runtime` and `save_runtime_answers` derive current requirements. `frontend/src/components/RuntimePolicyAdmin.tsx` and the citizen tracking page expose controls. The real organizer demo verified same ID, Road Inspection, deadlines based on original creation, missing questions, four invalid V3 rejections and replay. Fresh cases use the exact active schema and deadline. Concurrent activation produced one reconciliation and preserved the case, answers and work order. Outstanding task rerouting and live UI refresh remain. POL-03–04. |
+| 2. Adversarial inputs | PARTIALLY IMPLEMENTED | `backend/app/core/untrusted_report.py::advisory_report_text` is used by `backend/app/ai/services/ai_triage_service.py` and `backend/app/historical/services/retrieval_service.py`. `backend/app/services/complaint_service.py::create_complaint` records advisory denial. Sanitizer tests pass. The water report reached the authorized workflow, the admin request was denied and audited privately, and retrieved case text was sanitized. OCR input remains to be reviewed. INJ-02. |
+| 3. Department dependencies and hand-off loops | PARTIALLY IMPLEMENTED | `backend/app/services/work_order_workflow.py::{add_dependencies,change,require_complete}` guards prerequisites, transfers and completion. `backend/app/api/v1/work_orders_webhooks.py::{create_work_order,change_work_task}` exposes adapted routes. The PostgreSQL test verifies parallel work, blocked dependents, rejected dependency cycles and proposal gating. A return transfer froze one task and assigned it to the receiving department supervisor, with scope and history verified. Staff hand-off controls remain. TASK-02. |
+| 4. Field verification and anti-spoofing | PARTIALLY IMPLEMENTED | `backend/app/services/evidence_assessment.py::{fingerprint,assess}` verifies decoded photo bytes and reports exact/near reuse. `backend/app/services/complaint_execution_service.py` applies evidence mode and policy-version checks in review submission and approval. `frontend/src/components/ExecutionReview.tsx` renders roles and signals. Synthetic photos and inherited review tests pass. Both organizer V3 modes are verified end to end. Stale approvals are blocked and staff can return a proposal to review. Geography, provenance and reviewer override presentation remain. EVD-02–03. |
+| 5. Silent citizens, offline submissions and idempotent retries | COMPLETE AND VERIFIED | Both intake pages use IndexedDB. Chromium verified the web retry key and WhatsApp evidence after reload, expired links and lost responses. The worker delivers cadence-based reminders and suppresses stale queued reminders. Urgent silence under runtime policy produces one human-intervention flag with an authorized owner or queue, and silence leaves the complaint open. OFF-01–03. |
+| 6. Recurring hotspots and root-cause analysis | PARTIALLY IMPLEMENTED | `backend/app/prediction/services/recurrence_prediction_service.py::analyze_trends` groups linked cases into canonical incidents, uses confirmed administrative geography for live cases and reports volume separately. `frontend/src/app/dashboard/supervisor/page.tsx` displays episode counts and advisory inspection. Regression confirms grouping three linked reports. Independent post-repair cases, failed-repair reopen distinction, stable-area clustering and hypotheses in incident views remain. REC-01–02. |
+| 7. Reopening and multilevel escalation | PARTIALLY IMPLEMENTED | A simulated dispute reopened the original grievance, assigned the department supervisor, then advanced to a scoped authority head after the next deadline. Duplicate sweeps preserved one notification per event, original age, and owner/deadline history. The staff/citizen escalation projections remain. SLA-02. |
+| 8. Verified WhatsApp intake | PARTIALLY IMPLEMENTED | Signed inbound webhook, stored verified owner, single persisted grievance/photo/receipt, different-sender denial, and recovery after grant and conversation expiry passed against PostgreSQL and the mock provider. Scoped category loading works in the evidence page. Optional location collection with permission fallback remains. WA-03. |
+| 9. Short-lived links and resumable sessions | COMPLETE AND VERIFIED | `backend/app/channels/whatsapp/verified_drafts.py::{issue,redeem,_grant,upload}` and `backend/app/api/v1/verified_whatsapp.py::redeem` provide hashed random tokens, 60-second expiry, POST-only redemption, grant rotation and retained evidence. `backend/tests/integration/test_verified_whatsapp_draft.py::test_signed_draft_resume_expiration_and_concurrent_confirmation` passes unsigned denial, preview GET, simulated expiry, single redemption, staged evidence persistence and replaced-grant denial. Existing configurable middleware applies general rate limiting. WA-02 adds route-specific hardening beyond this verified flow. |
+| 10. Geographic, semantic and image dedup before AI | PARTIALLY IMPLEMENTED | `backend/app/historical/services/duplicate_detection_service.py::{preview_draft,index_backlog,index_complaint}` and `backend/app/infrastructure/postgres_historical_repository.py::draft_incident_candidates` provide filtered candidates, exact fast path and bounded backfill. `backend/app/channels/intake_service.py::preview_verified_draft` is called by the verified GET endpoint. The mobile flow does not call it and webhook AI can run first. Incident-sibling privacy, local multilingual provider, image signals, reviewed linkage and measured savings remain. DUP-01–05. |
+| 11. Incident community | PARTIALLY IMPLEMENTED | `backend/app/api/v1/community.py::{_eligible,public_feed,interact,list_comments,pending_moderation,moderate}` exposes privacy-filtered canonical incidents and vote, confirm, follow, comment and flag interactions. `frontend/src/app/track/community/page.tsx` supplies citizen UI and the nearby page links to it. Focused authorization and moderation tests, moderator UI, safe evidence and timeline, personal links and follow notifications remain. COM-01–04. |
+| 12. Privacy, authorization, testing and integrated demo | PARTIALLY IMPLEMENTED | `backend/app/api/v1/observability.py::get_public_complaint_trace`, `backend/app/api/v1/new_features.py::list_public_nearby_issues`, and `backend/app/api/v1/policy.py::evaluate_policy` implement explicit public projections and stored-case scope checks. `backend/app/api/v1/work_orders_webhooks.py::{create_work_order,generate_ai_resolution_draft}` uses server-stored retry digests and a deterministic checklist. Project suites pass. Expand privacy and concurrent work-order checks and assemble the all-extension demo. SEC-01–02, QA-01–03. |
+
+## Migration state
+
+The repository has one Alembic head, `0023_incident_community`. The scratch policy demo upgraded successfully through `0017_work_order_request_digest`, `0018_runtime_policy_cases`, `0019_work_order_dependencies`, `0020_evidence_verification`, `0021_complaint_escalations`, `0022_verified_whatsapp_drafts` and `0023_incident_community`. This does not establish the schema revision of any existing deployed database.
+
+## Verification on this snapshot
+
+- Backend `ruff check app tests` passed. `mypy app` passed for 204 files.
+- Backend `python -m pytest -q -p no:cacheprovider --tb=short` passed **333 tests** in 47.50s, including disposable PostgreSQL integration. The separate WhatsApp and recurrence selection passed **3 tests**. The earlier 331-pass/one-failure log predates the recovered report-count fix.
+- Organizer policy demo against the sibling `HackFusion_Policy_Updates` directory passed V2, all four invalid V3 fixtures, V3, then V4. Synthetic data and mock providers only.
+- Frontend lint, TypeScript, **13 tests** and Next.js production build passed. Build listed **17 routes**.
+- `git diff --check` passed. Ruff over all migration files reported inherited I001 in `0010_phase4_activation_features.py` and new E501 in `0022_verified_whatsapp_drafts.py:29`. No migration edit was made during recovery.
+
+## Bugs and blockers
+
+The recovery baseline suite was green. The mobile duplicate preview is disconnected and escalation deadlines are not yet shown as the effective deadline throughout the UI. Treat these as functional gaps even though the suite passes. The new migration line-length failure is covered by QA-01. A reproducible local multilingual benchmark needs a pinned model directory. No live provider, deployment, real identity or outbound contact is required for the next task.
+
+Portable setup is in [deployment](../DEPLOYMENT.md). For scratch checks install the backend dev dependencies, use `pgserver`/pgvector or the documented disposable test environment, and install frontend dependencies via its lockfile. On macOS the prediction test stack may need a compatible OpenMP runtime.
+
+
+## Five-task checkpoint
+
+- **POL-01 COMPLETE** — Organizer demo and script Ruff passed. Each fresh case uses the current department, due date from its own creation and the exact cumulative question set. Existing case and invalid-bundle checks still pass.
+
+- **POL-02 COMPLETE** — PostgreSQL race test passed. Two concurrent activations produced reconciliation counts 0 and 1, one active digest and one work order. Replay kept the case ID and citizen answers; same-version content changes were rejected.
+
+- **INJ-01 COMPLETE** — Two PostgreSQL integration tests passed. Water intake preserved the report, routed the issue, kept admin access denied and recorded a private denial. Retrieved evidence kept the water facts and dropped the close-case instruction.
+
+- **TASK-01 COMPLETE** — Both PostgreSQL work-order tests passed. Cross-department and officer access were denied, the return transfer froze exactly one task, and the receiving supervisor could see the task and retained history.
+
+- **EVD-01 COMPLETE** — Both organizer evidence modes passed on PostgreSQL with the inherited review test (3 passed). Stale pending approval and stale-proposal confirmation are blocked. Staff can return the case to review, gather current evidence, obtain independent approval and proceed to citizen confirmation and closure.
+
+### Combined regression after five tasks
+
+- Backend Ruff on `app tests` and on the demo script passed. Mypy passed for 204 source files.
+- Full backend pytest passed **339 tests** in 51.34s, including disposable PostgreSQL.
+- The organizer demo passed V2–V4 for the original case and three fresh cases, plus all four invalid V3 rollbacks. Alembic still reports `0023_incident_community` as its only head. This batch added no migrations.
+- `git diff --check` passed. No frontend source was changed in this batch.
+- Next P0 sequence: SLA-01, WA-01, OFF-01, OFF-02, OFF-03. OFF-01 requires WA-01, OFF-02 requires SLA-01, and OFF-03 requires OFF-02.
+
+## Escalation and recovery checkpoint
+
+- **SLA-01 COMPLETE** — PostgreSQL worker test passed. The citizen dispute reopened the original case, the supervisor and senior received exactly one durable notification each, and repeated sweeping preserved age, owner and deadline history.
+
+- **WA-01 COMPLETE** — Signed mock WhatsApp PostgreSQL test passed. A second sender could not resume the draft. Concurrent confirmation persisted one verified owner, grievance, photo and sent receipt to the original sender.
+
+- **OFF-01 COMPLETE** — Chromium verified both forms against disposable PostgreSQL. WhatsApp handled an expired link, reload, interrupted committed upload, rotated grant, lost confirmation response and isolated second-owner draft. Web replay reused the same submission key and form data after reload. Each path persisted one grievance. Signed webhook regression and frontend lint/types/13 tests passed.
+
+- **OFF-02 COMPLETE** — PostgreSQL worker test passed. Missing details and confirmation each produced one correctly addressed notification per configured window, repeated sweeps produced no duplicate, verified responses stopped further notices, queued stale reminders were skipped without delivery, and silence could not close the case.
+
+- **OFF-03 COMPLETE** — Simulated PostgreSQL tests passed with both a scoped supervisor and the human intervention queue fallback. One urgent silence event and notification survived repeat sweeps, with no implied confirmation or closure. A normal case and an urgent case already answered were excluded.
+
+### Combined regression after escalation and recovery
+
+- Backend pytest passed **344 tests** in 57.69s, including disposable PostgreSQL. Six focused escalation, reminder and verified WhatsApp cases passed. Backend Ruff and mypy (205 files) passed.
+- Chromium passed the web and WhatsApp browser recovery checks against the real backend. These were local browser runs with synthetic fixtures. The persistent integration suite covers signed WhatsApp ownership, expiry, staged photos, receipt and concurrent confirmation.
+- Frontend lint, TypeScript, **13 tests** and the production build (**17 routes**) passed. The organizer V2–V4 demo passed, including four invalid V3 rollbacks.
+- No migrations were added. The only head remains `0023_incident_community`. `git diff --check` passed. The migration-only lint findings from the earlier audit remain.
+- Next sequence: REC-01, SEC-01, SEC-02, QA-02, POL-03. QA-02 follows completion of the recurrence and work-order idempotency prerequisites.
+
+## Fresh-agent onboarding verification
+
+- The [onboarding guide](START_HERE.md), [original implementation brief](REQUIREMENTS.md), and [bundled policy lab files](../../datasets/policy_updates/README.txt) travel with the source. All 20 organizer files match the supplied originals byte for byte.
+- A source-only snapshot without project environment files or a sibling policy directory passed a clean frontend install, lint, TypeScript check, 13 tests and production build. In the same isolated source snapshot, the full backend suite passed 344 tests using the verified Python tooling.
+- A fresh CPython 3.11 environment installed all backend dependencies, passed pip dependency consistency, Ruff, mypy and nine focused tests. The bundled policy demo passed from that environment.
+- The isolated local setup migrated disposable PostgreSQL, loaded the base dataset, seeded the synthetic hierarchy, and passed readiness and development citizen login. The policy demo ran using its repository-local default fixtures.
+- This onboarding pass did not start REC-01, change the Alembic head, or publish the working tree.

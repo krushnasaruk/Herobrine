@@ -17,6 +17,7 @@ from app.models.execution import (
     MAX_EVIDENCE_FILES,
     DecideResolutionReview,
     EvidenceItem,
+    EvidenceRole,
     ExecutionWorkspace,
     PendingReviewPage,
     ResolutionReview,
@@ -27,6 +28,8 @@ from app.services.authorization_service import (
     HierarchicalAuthorizationService,
 )
 from app.services.complaint_workflow_service import ComplaintWorkflowService
+from app.services.evidence_assessment import assess, fingerprint
+from app.services.policy_service import PolicyService
 
 _FILE_SIGNATURES = {
     "image/jpeg": b"\xff\xd8\xff",
@@ -46,6 +49,7 @@ class ComplaintExecutionService:
         authorization: HierarchicalAuthorizationService,
         audit: AuditSink,
         clock: Clock,
+        policy_service: PolicyService,
     ) -> None:
         self._db = db
         self._repo = PostgreSQLExecutionRepository(db)
@@ -53,6 +57,7 @@ class ComplaintExecutionService:
         self._authorization = authorization
         self._audit = audit
         self._clock = clock
+        self._policy = policy_service
 
     async def authorize(
         self,
@@ -136,6 +141,7 @@ class ComplaintExecutionService:
         filename: str,
         media_type: str,
         content: bytes,
+        role: EvidenceRole = "general",
     ) -> EvidenceItem:
         if (
             not filename
@@ -149,17 +155,24 @@ class ComplaintExecutionService:
         if len(content) > MAX_EVIDENCE_BYTES:
             raise ValidationAppError("Evidence cannot exceed 5 MiB.")
 
+        if role in {"repair_before", "repair_after"} and media_type not in {
+            "image/jpeg",
+            "image/png",
+        }:
+            raise ValidationAppError("Before and after evidence must be photos.")
+        verification = fingerprint(content, media_type)
         async with self._db.transaction():
             await self._repo.lock_complaint(complaint_id)
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
             existing = await self._repo.read_evidence(complaint_id, evidence_id)
             if existing is not None:
                 item, prior_content, uploaded_by = existing
-                if (actor.actor_id, filename, media_type, content) == (
+                if (actor.actor_id, filename, media_type, content, role) == (
                     uploaded_by,
                     item.filename,
                     item.media_type,
                     prior_content,
+                    item.role,
                 ):
                     return item
                 raise ConflictError("This evidence ID is already in use.")
@@ -179,6 +192,8 @@ class ComplaintExecutionService:
                 media_type=media_type,
                 byte_count=len(content),
                 uploaded_at=self._clock.now_utc(),
+                role=role,
+                verification=verification,
             )
             await self._repo.save_evidence(complaint_id, item, content, actor.actor_id)
             await self._record(actor, complaint_id, "resolution_evidence_added", evidence_id)
@@ -210,6 +225,14 @@ class ComplaintExecutionService:
             items = await self._repo.list_evidence(complaint_id)
             if not items:
                 raise ConflictError("Upload at least one evidence file before requesting review.")
+            effective = await self._policy.case_runtime(complaint_id)
+            assessment = assess(items, effective.evidence_mode if effective else "existing")
+            if assessment.missing:
+                raise ValidationAppError(
+                    "Add the evidence required by the active policy.",
+                    code="policy_evidence_required",
+                    details={"missing": assessment.missing},
+                )
             review = ResolutionReview(
                 review_id=review_id,
                 resolution_summary=payload.resolution_summary,
@@ -221,6 +244,8 @@ class ComplaintExecutionService:
                 remarks=None,
                 reviewed_at=None,
                 reviewed_by=None,
+                policy_version=effective.version if effective else None,
+                assessment=assessment,
             )
             await self._repo.save_review(complaint_id, review)
             await self._record(actor, complaint_id, "resolution_review_requested", review_id)
@@ -251,9 +276,11 @@ class ComplaintExecutionService:
                 ):
                     return review
                 raise ConflictError("This review has already been decided.")
+            effective = await self._policy.case_runtime(complaint_id)
             if payload.decision == "approved" and (
                 record.status not in _OPEN_FOR_WORK
                 or record.updated_at != review.complaint_updated_at
+                or review.policy_version != (effective.version if effective else None)
             ):
                 raise ConflictError(
                     "The complaint changed after submission. Request a fresh review."

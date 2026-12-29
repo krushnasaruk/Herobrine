@@ -28,6 +28,8 @@ class Settings(BaseSettings):
 
     app_name: str = "TakrarSetu Grievance Redressal API"
     app_version: str = "0.1.0"
+    demo_clock_file: str | None = None
+
     environment: Environment = Field(
         default=Environment.DEVELOPMENT,
         validation_alias=AliasChoices("ENVIRONMENT", "APP_ENV"),
@@ -162,9 +164,11 @@ class Settings(BaseSettings):
     whatsapp_max_retries: int = Field(default=2, ge=0, le=5)
     whatsapp_conversation_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
     whatsapp_webhook_signature_required: bool = True
+    whatsapp_evidence_origin: str | None = Field(default=None, max_length=255)
 
     notifications_enabled: bool = True
     notification_max_retries: int = Field(default=2, ge=0, le=5)
+    citizen_reminder_interval_hours: int = Field(default=24, ge=1, le=168)
 
     rate_limit_enabled: bool = True
     rate_limit_requests_per_minute: int = Field(default=120, ge=5, le=10000)
@@ -354,6 +358,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_bounds_and_production_safety(self) -> Settings:
+        if self.whatsapp_evidence_origin is not None:
+            target = urlparse(self.whatsapp_evidence_origin)
+            local = target.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                not target.hostname or target.username or target.password or target.query
+                or target.fragment or target.path not in {"", "/"}
+                or (target.scheme != "https" and not (
+                    target.scheme == "http" and local and self.environment != Environment.PRODUCTION
+                ))
+            ):
+                raise ValueError("WHATSAPP_EVIDENCE_ORIGIN must be a trusted frontend origin.")
+        if self.demo_clock_file is not None and self.environment is not Environment.DEVELOPMENT:
+            raise ValueError("DEMO_CLOCK_FILE is only available in development.")
         if self.complaint_description_min_length >= self.complaint_description_max_length:
             raise ValueError(
                 "complaint_description_min_length must be less than "

@@ -1,5 +1,7 @@
 # Documentation Index
 
+For a fresh coding session, start at [implementation/START_HERE.md](implementation/START_HERE.md). Use the [extension brief](implementation/REQUIREMENTS.md), [current status](implementation/STATUS.md), [backlog](implementation/TASKS.md), and [handoff](implementation/HANDOFF.md) for design and implementation decisions.
+
 | Document | Read it for |
 |---|---|
 | [PRD.md](PRD.md) | What we build, for whom, and what is done or planned |
@@ -17,7 +19,7 @@ In the project root:
 | Document | Read it for |
 |---|---|
 | [README.md](../README.md) | Quick start and mock APIs |
-| [progress.md](../progress.md) | Current status and next steps |
+| [progress.md](../progress.md) | Earlier milestones |
 | [MEMORY.md](../MEMORY.md) | Lasting decisions and known traps |
 | [AGENTS.md](../AGENTS.md) | Rules for AI agents and contributors |
 | [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md) | Release security checks |

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Field, KpiRow, KpiSkeleton, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
+import { RuntimePolicyAdmin } from "@/components/RuntimePolicyAdmin";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDate, humanize, plural } from "@/lib/format";
@@ -142,6 +143,8 @@ export default function AdminConsolePage() {
           {error}
         </Notice>
       )}
+
+      <RuntimePolicyAdmin onActivated={loadMasterData} />
 
       {!loaded ? (
         !error && (

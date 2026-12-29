@@ -231,6 +231,7 @@ class InMemoryPredictionRepository:
                 resolved_at=c.resolved_at,
                 resolution_status=c.resolution_status,
                 is_synthetic=c.is_synthetic,
+                is_sensitive=c.is_sensitive,
             )
             for c in cases
         )

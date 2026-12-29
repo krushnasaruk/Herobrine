@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -101,6 +101,7 @@ class UnifiedNotificationService:
         force_sensitive_redaction: bool = False,
         known_sensitive: bool | None = None,
         request_id: str | None = None,
+        queue_only: bool = False,
     ) -> tuple[NotificationRecord, ...]:
         """Render, check preferences/sensitivity, dispatch with retry, audit, and stream."""
         if not self._settings.notifications_enabled:
@@ -175,7 +176,7 @@ class UnifiedNotificationService:
                 updated_at=now,
             )
             persisted = await self._repo.create(record)
-            if persisted.delivery_status not in {
+            if queue_only or persisted.delivery_status not in {
                 NotificationDeliveryStatus.PENDING,
                 NotificationDeliveryStatus.FAILED,
             }:
@@ -285,12 +286,29 @@ class UnifiedNotificationService:
         await self._audit_delivery(current, request_id=request_id)
         return current
 
-    async def retry_pending_notifications(self, *, limit: int = 50) -> int:
+    async def retry_pending_notifications(
+        self,
+        *,
+        limit: int = 50,
+        still_relevant: Callable[[NotificationRecord], Awaitable[bool]] | None = None,
+    ) -> int:
         """Retry eligible due pending or failed notifications in background sweep."""
         now = self._clock.now_utc()
         candidates = await self._repo.list_retryable(limit=limit, due_before=now)
         retried = 0
         for rec in candidates:
+            if still_relevant is not None and not await still_relevant(rec):
+                await self._repo.update_delivery(
+                    notification_id=rec.notification_id,
+                    status=NotificationDeliveryStatus.SKIPPED,
+                    attempt_count=rec.attempt_count,
+                    provider_message_id=None,
+                    last_error_code="response_already_recorded",
+                    last_error_detail=None,
+                    sent_at=None,
+                    updated_at=now,
+                )
+                continue
             updated = await self._deliver_with_retries(rec, max_inline_attempts=1)
             if (
                 updated.attempt_count > rec.attempt_count

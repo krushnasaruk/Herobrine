@@ -38,9 +38,12 @@ class WhatsAppCloudAdapter:
         *,
         request_id: str | None = None,
         deliver_replies: bool = True,
+        signed_sender: bool = False,
     ) -> WhatsAppWebhookProcessSummary:
         """Process inbound webhook payload and dispatch replies via configured transport."""
-        summary = await self._handler.process_webhook_payload(payload, request_id=request_id)
+        summary = await self._handler.process_webhook_payload(
+            payload, request_id=request_id, signed_sender=signed_sender,
+        )
         if deliver_replies and self._transport is not None:
             for action in summary.actions:
                 try:

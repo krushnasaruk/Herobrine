@@ -117,6 +117,7 @@ def build_whatsapp_webhook_router() -> APIRouter:
             payload,
             request_id=req_id,
             deliver_replies=True,
+            signed_sender=settings.whatsapp_webhook_signature_required,
         )
         if (
             summary.stale_events > 0

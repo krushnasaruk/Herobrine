@@ -18,6 +18,7 @@ from app.channels.whatsapp.client import (
     WhatsAppCloudTransport,
 )
 from app.channels.whatsapp.handlers import WhatsAppUpdateHandler
+from app.channels.whatsapp.verified_drafts import VerifiedWhatsAppDrafts
 from app.core.config import Settings
 from app.database.engine import (
     DatabaseManager,
@@ -36,7 +37,7 @@ from app.historical.services.incident_service import IncidentService
 from app.historical.services.retrieval_service import HistoricalRetrievalService
 from app.infrastructure.audit import InMemoryAuditSink
 from app.infrastructure.auth import build_auth_verifier
-from app.infrastructure.clock import SystemClock
+from app.infrastructure.clock import SharedDemoClock, SystemClock
 from app.infrastructure.complaint_repository import (
     InMemoryCategoryRepository,
     InMemoryComplaintRepository,
@@ -72,6 +73,7 @@ from app.infrastructure.postgres_repositories import (
     PostgreSQLComplaintRepository,
     PostgreSQLConversationStore,
 )
+from app.infrastructure.postgres_runtime_policy_repository import PostgreSQLRuntimePolicyRepository
 from app.infrastructure.prediction_repository import InMemoryPredictionRepository
 from app.infrastructure.telemetry_repository import (
     InMemoryTelemetryRepository,
@@ -113,12 +115,14 @@ from app.prediction.services.recurrence_prediction_service import RecurrencePred
 from app.prediction.services.sla_prediction_service import SLAPredictionService
 from app.realtime.broker import RealtimeEventBroker
 from app.services.authorization_service import HierarchicalAuthorizationService
+from app.services.complaint_escalation import ComplaintEscalation
 from app.services.complaint_service import ComplaintService, resolve_category_catalogue
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 from app.services.master_data_service import MasterDataService
 from app.services.observability_service import ObservabilityService
 from app.services.policy_service import PolicyService
 from app.services.routing_service import JurisdictionRoutingService
+from app.services.work_order_workflow import WorkOrderWorkflow
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +180,7 @@ class ServiceContainer:
     whatsapp_handler: WhatsAppUpdateHandler
     whatsapp_adapter: WhatsAppCloudAdapter
     web_conversation_store: ConversationStore | None = None
+    verified_whatsapp_drafts: VerifiedWhatsAppDrafts | None = None
 
     async def aclose(self) -> None:
         """Release managed database connection pools on shutdown."""
@@ -236,7 +241,9 @@ def _build_telegram_notification_dispatcher(
 
 def build_default_container(settings: Settings) -> ServiceContainer:
     """Wire persistence adapters explicitly according to Settings.resolved_persistence_backend."""
-    clock = SystemClock()
+    clock: Clock = (
+        SharedDemoClock(settings.demo_clock_file) if settings.demo_clock_file else SystemClock()
+    )
     backend = settings.resolved_persistence_backend
     ops_tracker = OperationalMetricsTracker()
 
@@ -419,6 +426,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         clock=clock,
         settings=settings,
         transaction_manager=transaction_manager,
+        runtime_repo=(
+            PostgreSQLRuntimePolicyRepository(database_manager) if database_manager else None
+        ),
     )
     historical_import_service = HistoricalImportService(
         historical_repo=historical_repository,
@@ -473,6 +483,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         settings=settings,
         master_repo=master_data_repository,
         transaction_manager=transaction_manager,
+        hierarchy_repo=hierarchy_repository,
     )
     prioritization_service = PrioritizationService(
         prediction_repo=prediction_repository,
@@ -510,6 +521,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         observability_service=observability_service,
+        duplicate_service=duplicate_detection_service,
     )
     complaint_workflow_service = ComplaintWorkflowService(
         complaint_repository=complaint_repository,
@@ -527,6 +539,21 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         transaction_manager=transaction_manager,
+        work_tasks=WorkOrderWorkflow(database_manager, clock) if database_manager else None,
+        policy_service=policy_service,
+        escalation=(
+            ComplaintEscalation(
+                database_manager,
+                complaint_repository,
+                policy_service,
+                authorization_service,
+                notification_service,
+                audit_sink,
+                clock,
+            )
+            if database_manager
+            else None
+        ),
         execution_repository=(
             PostgreSQLExecutionRepository(database_manager) if database_manager else None
         ),
@@ -536,6 +563,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         clock=clock,
         settings=settings,
         ai_triage_service=ai_triage_service,
+        duplicate_service=duplicate_detection_service,
     )
     telegram_handler = TelegramUpdateHandler(
         complaint_service=complaint_service,
@@ -560,6 +588,10 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         reply_sender=telegram_reply_sender,
         settings=settings,
     )
+    verified_whatsapp_drafts = (
+        VerifiedWhatsAppDrafts(database_manager, clock, complaint_service)
+        if database_manager and settings.whatsapp_evidence_origin else None
+    )
     whatsapp_handler = WhatsAppUpdateHandler(
         intake_service=intake_service,
         conversation_store=whatsapp_conversation_store,
@@ -567,6 +599,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         notification_repo=notification_repository,
         clock=clock,
         settings=settings,
+        verified_drafts=verified_whatsapp_drafts,
     )
     whatsapp_adapter = WhatsAppCloudAdapter(
         handler=whatsapp_handler,
@@ -624,4 +657,5 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         whatsapp_transport=whatsapp_transport,
         whatsapp_handler=whatsapp_handler,
         whatsapp_adapter=whatsapp_adapter,
+        verified_whatsapp_drafts=verified_whatsapp_drafts,
     )

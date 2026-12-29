@@ -8,11 +8,13 @@ ComplaintService and AITriageService so there is never duplicate business logic.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from uuid import UUID
 
 from app.ai.models import AITriageResult
 from app.ai.services.ai_triage_service import AITriageService
 from app.core.config import Settings
 from app.core.security import mask_identifier
+from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.interfaces.clock import Clock
 from app.models.complaint import CategoryOption, ComplaintRecord
 from app.models.enums import Channel, Language, UrgencyLevel
@@ -30,11 +32,13 @@ class UnifiedChannelIntakeService:
         clock: Clock,
         settings: Settings,
         ai_triage_service: AITriageService | None = None,
+        duplicate_service: DuplicateDetectionService | None = None,
     ) -> None:
         self._complaint_service = complaint_service
         self._clock = clock
         self._settings = settings
         self._ai_triage_service = ai_triage_service
+        self._duplicate_service = duplicate_service
 
     @property
     def has_ai_triage(self) -> bool:
@@ -64,6 +68,14 @@ class UnifiedChannelIntakeService:
     def validate_location(self, raw_text: str) -> str:
         """Validate grievance location via authoritative ComplaintService rules."""
         return self._complaint_service.validate_location(raw_text)
+
+    async def preview_verified_draft(
+        self, description: str, category_code: str, unit_id: UUID,
+    ) -> dict[str, object]:
+        await self._complaint_service.validate_administrative_unit(unit_id)
+        if self._duplicate_service is None:
+            return {"candidates": [], "embedding_calls": 0}
+        return await self._duplicate_service.preview_draft(description, category_code, unit_id)
 
     async def run_channel_ai_triage(
         self,

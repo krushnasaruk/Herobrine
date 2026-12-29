@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import math
 import re
-from uuid import uuid4
+from datetime import timedelta
+from uuid import UUID, uuid4
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError
@@ -260,21 +261,81 @@ class DuplicateDetectionService:
         )
         return gen.vector
 
-    async def _sync_unindexed_complaints(self, *, actor_id: str, request_id: str | None) -> None:
-        batch: list[ComplaintRecord] = []
-        offset = 0
-        page_size = 200
-        while True:
-            page = await self._hist_repo.list_complaints_for_indexing(
-                limit=page_size,
-                offset=offset,
+    async def index_complaint(self, complaint: ComplaintRecord) -> None:
+        if self._settings.duplicate_detection_enabled:
+            await self._ensure_complaint_embedding(
+                complaint,
+                actor_id="system:complaint_index",
+                request_id=None,
             )
-            if not page:
-                break
-            batch.extend(page)
-            if len(page) < page_size:
-                break
-            offset += page_size
+
+    async def preview_draft(
+        self,
+        description: str,
+        category_code: str,
+        unit_id: UUID,
+    ) -> dict[str, object]:
+        """Look for an existing physical episode only within confirmed intake geography."""
+        loader = getattr(self._hist_repo, "draft_incident_candidates", None)
+        if loader is None or not self._settings.duplicate_detection_enabled:
+            return {"candidates": [], "embedding_calls": 0, "exact_text_match": False}
+        rows = await loader(
+            category_code=category_code.strip().lower(),
+            unit_id=unit_id,
+            earliest=self._clock.now_utc()
+            - timedelta(hours=self._settings.duplicate_temporal_window_hours),
+        )
+        normalized = " ".join(description.casefold().split())
+        digest = compute_content_hash(normalized)
+        exact = [
+            {"incident_id": str(incident), "reference": reference, "reason": "exact_confirmed_area"}
+            for record, incident, reference in rows
+            if compute_content_hash(" ".join(record.description.casefold().split())) == digest
+        ]
+        if exact or not rows:
+            return {
+                "candidates": list({item["incident_id"]: item for item in exact}.values())[:5],
+                "embedding_calls": 0,
+                "exact_text_match": bool(exact),
+            }
+        known = {record.complaint_id: (incident, reference) for record, incident, reference in rows}
+        generated = await self._embedding_service.generate_single(
+            description,
+            actor_id="system:draft_duplicate_preview",
+            record_audit=False,
+        )
+        matches = await self._hist_repo.search_similar_complaints(
+            generated.vector,
+            min_similarity=0.65,
+            limit=50,
+        )
+        semantic: dict[str, dict[str, object]] = {}
+        for match in matches:
+            candidate = known.get(match.complaint.complaint_id)
+            if candidate is not None:
+                incident, reference = candidate
+                semantic.setdefault(
+                    str(incident),
+                    {
+                        "incident_id": str(incident),
+                        "reference": reference,
+                        "reason": "semantic_match_within_confirmed_area",
+                        "similarity": match.similarity_score,
+                    },
+                )
+        return {
+            "candidates": list(semantic.values())[:5],
+            "embedding_calls": 1,
+            "exact_text_match": False,
+        }
+
+    async def index_backlog(self, *, actor_id: str, request_id: str | None = None) -> None:
+        loader = getattr(self._hist_repo, "list_unindexed_complaints", None)
+        batch = (
+            await loader(model_name=self._embedding_service.model_name, limit=50)
+            if loader is not None
+            else await self._hist_repo.list_complaints_for_indexing(limit=50)
+        )
         if not batch:
             return
         expected_model = self._embedding_service.model_name
@@ -344,7 +405,8 @@ class DuplicateDetectionService:
                 checked_at=now,
             )
 
-        await self._sync_unindexed_complaints(actor_id=actor_id, request_id=request_id)
+        if getattr(self._hist_repo, "list_unindexed_complaints", None) is None:
+            await self.index_backlog(actor_id=actor_id, request_id=request_id)
         target_vec = await self._ensure_complaint_embedding(
             target,
             actor_id=actor_id,

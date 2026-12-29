@@ -131,6 +131,13 @@ def test_voice_transcribe_and_web_chat_intake_flow() -> None:
         assert trace_data["complaint_id"] == cid
         assert trace_data["redacted_for_privacy"] is True
         assert len(trace_data["ai_audit_events"]) >= 1
+        assert all(
+            set(item) == {"actor_type", "action", "timestamp", "reason_code"}
+            for item in trace_data["ai_audit_events"]
+        )
+        assert all(
+            set(item) == {"status", "span_count", "started_at"} for item in trace_data["executions"]
+        )
 
 
 def test_work_orders_mock_webhook_and_ai_resolution_draft() -> None:
@@ -208,12 +215,21 @@ def test_work_orders_mock_webhook_and_ai_resolution_draft() -> None:
         assert sink.status_code == 200
         assert sink.json()["received"] is True
 
-        # AI resolution draft returns labelled AI draft and does NOT close complaint
+        changed = client.post(
+            f"/api/v1/staff/complaints/{cid}/work-orders",
+            json={**wo_req, "instructions": "Different task with the same key."},
+            headers=headers,
+        )
+        assert changed.status_code == 409
+
+        # The resolution checklist must not claim an inspection occurred.
         draft = client.post(
             f"/api/v1/staff/complaints/{cid}/ai-resolution-draft",
             headers=headers,
         )
         assert draft.status_code == 200
         d_data = draft.json()
-        assert d_data["is_ai_generated"] is True
-        assert "[AI-Generated Draft]" in d_data["proposed_summary"]
+        assert d_data["is_ai_generated"] is False
+        assert d_data["source"] == "deterministic_template"
+        assert d_data["confidence"] is None
+        assert "Inspected" not in d_data["proposed_summary"]

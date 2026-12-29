@@ -162,6 +162,26 @@ export interface CitizenComplaintSummary {
   updated_at: string;
 }
 
+export type PolicyAnswer = string | number | boolean | null;
+
+export interface RuntimePolicyField {
+  field_id: string;
+  prompt: string;
+  kind: "text" | "integer" | "boolean" | "enum";
+  choices: string[];
+  minimum: number | null;
+  maximum: number | null;
+}
+
+export interface EffectivePolicy {
+  version: string;
+  department: string;
+  due_at: string;
+  fields: RuntimePolicyField[];
+  missing: string[];
+  invalid: string[];
+}
+
 export interface CitizenComplaintDetail {
   complaint_id: string;
   originating_channel: Channel;
@@ -181,6 +201,7 @@ export interface CitizenComplaintDetail {
   assigned_department_code?: string | null;
   assigned_department_name?: string | null;
   sla_hours?: number | null;
+  effective_policy?: EffectivePolicy | null;
   sla_due_at?: string | null;
   created_at: string;
   updated_at: string;
@@ -487,6 +508,9 @@ export interface TrendItem {
   recent_count: number;
   previous_count: number;
   post_resolution_repeat_count: number;
+  recent_episode_count?: number;
+  previous_episode_count?: number;
+  preventive_inspection?: string | null;
   growth_ratio: number | null;
   sufficient_evidence: boolean;
   summary: string;
@@ -736,6 +760,13 @@ export interface WorkOrderItem {
   created_by: string;
   is_mock_dispatch: boolean;
   dispatched_at: string | null;
+  task_state?: {
+    status: string;
+    blocked_by: string[];
+    mandatory: boolean;
+    due_at: string | null;
+    transfer_frozen: boolean;
+  } | null;
   created_at: string;
 }
 
@@ -757,8 +788,9 @@ export interface WebhookDeliveryItem {
 export interface AIResolutionDraft {
   complaint_id: string;
   is_ai_generated: boolean;
-  model: string;
-  confidence: number;
+  model: string | null;
+  confidence: number | null;
+  source: string;
   proposed_summary: string;
   recommended_steps: string[];
   precedent_refs: string[];
@@ -795,16 +827,18 @@ export interface PublicComplaintTraceResponse {
     identity_hiding_required: boolean;
     requires_human_review: boolean;
     route_type: string;
-    reason: string | null;
+    reason_code: string;
     policy_version: string | null;
   } | null;
   ai_audit_events: Array<{
     actor_type: string;
-    actor_id: string;
     action: string;
     timestamp: string;
-    confidence: number | null;
-    reason: string | null;
+    reason_code: string;
   }>;
-  executions: ExecutionSummaryItem[];
+  executions: Array<{
+    status: "completed" | "failed" | "running" | "recorded";
+    span_count: number;
+    started_at: string;
+  }>;
 }

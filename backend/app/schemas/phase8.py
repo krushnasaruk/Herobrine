@@ -29,6 +29,7 @@ from app.models.phase8 import (
     NotificationPreferenceRecord,
     NotificationRecord,
 )
+from app.policy.runtime import PolicyAnswer, RuntimeDecision
 from app.schemas.historical import (
     DuplicateCheckResponse,
     HistoricalEvidenceResponse,
@@ -302,6 +303,7 @@ class StaffComplaintDetailResponse(BaseModel):
     @classmethod
     def from_detail(cls, detail: StaffComplaintDetail) -> StaffComplaintDetailResponse:
         rec = detail.record
+        protected = any(d.sensitive or d.identity_hiding_required for d in detail.policy_decisions)
         hist_ev = None
         if detail.historical_evidence is not None:
             hist_ev = HistoricalEvidenceResponse.from_package(detail.historical_evidence)
@@ -312,8 +314,8 @@ class StaffComplaintDetailResponse(BaseModel):
             language=rec.language,
             category_code=rec.category_code,
             category_label=rec.category_label,
-            description=rec.description,
-            location=rec.location,
+            description="Protected complaint details." if protected else rec.description,
+            location="Restricted location" if protected else rec.location,
             urgency=rec.urgency,
             status=rec.status,
             assigned_department_code=rec.assigned_department_code,
@@ -321,13 +323,13 @@ class StaffComplaintDetailResponse(BaseModel):
             assigned_at=rec.assigned_at,
             administrative_unit_id=rec.administrative_unit_id,
             assigned_office_id=rec.assigned_office_id,
-            resolution_summary=rec.resolution_summary,
+            resolution_summary=None if protected else rec.resolution_summary,
             resolution_proposed_by=rec.resolution_proposed_by,
             resolution_proposed_at=rec.resolution_proposed_at,
             citizen_resolution_confirmed_at=rec.citizen_resolution_confirmed_at,
             dispute_count=rec.dispute_count,
             last_disputed_at=rec.last_disputed_at,
-            last_dispute_reason=rec.last_dispute_reason,
+            last_dispute_reason=None if protected else rec.last_dispute_reason,
             created_at=rec.created_at,
             updated_at=rec.updated_at,
             policy_decisions=[
@@ -335,15 +337,27 @@ class StaffComplaintDetailResponse(BaseModel):
                     d.model_copy(
                         update={"requested_by_actor_id": mask_identifier(d.requested_by_actor_id)}
                     )
-                    if d.identity_hiding_required
+                    if protected
                     else d
                 )
                 for d in detail.policy_decisions
             ],
             communications=[
-                ComplaintCommunicationResponse.from_record(c) for c in detail.communications
+                ComplaintCommunicationResponse.from_record(c).model_copy(
+                    update={"body": "Protected communication.", "author_actor_id": "protected"}
+                )
+                if protected
+                else ComplaintCommunicationResponse.from_record(c)
+                for c in detail.communications
             ],
-            audit_entries=[AuditEntryResponse.from_entry(a) for a in detail.audit_entries],
+            audit_entries=[
+                AuditEntryResponse.from_entry(a).model_copy(
+                    update={"actor_id": "protected", "reason": None, "metadata": {}}
+                )
+                if protected
+                else AuditEntryResponse.from_entry(a)
+                for a in detail.audit_entries
+            ],
             sla_prediction=(
                 SLAPredictionResponse.from_record(detail.sla_prediction)
                 if detail.sla_prediction is not None
@@ -449,6 +463,12 @@ class CitizenComplaintListResponse(BaseModel):
     items: list[CitizenComplaintSummaryItem]
 
 
+class CitizenPolicyAnswersRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answers: dict[str, PolicyAnswer] = Field(min_length=1, max_length=16)
+
+
 class CitizenComplaintDetailResponse(BaseModel):
     """Strict citizen view exposing permitted updates and citizen_visible communications only."""
 
@@ -471,6 +491,7 @@ class CitizenComplaintDetailResponse(BaseModel):
     assigned_department_name: str | None = None
     sla_hours: int | None = None
     sla_due_at: datetime | None = None
+    effective_policy: RuntimeDecision | None = None
     created_at: datetime
     updated_at: datetime
     updates: list[ComplaintCommunicationResponse] = Field(default_factory=list)

@@ -1,5 +1,7 @@
 # Progress
 
+This file records the earlier rebuild milestones. The active extension checkpoint is in [HANDOFF.md](docs/implementation/HANDOFF.md), with verification in [STATUS.md](docs/implementation/STATUS.md) and remaining work in [TASKS.md](docs/implementation/TASKS.md).
+
 Updated: 2026-12-29
 
 ## Objective
@@ -36,3 +38,13 @@ Complete the TakrarSetu rebuild (`PLAN (1).md`) and the new feature extensions (
 
 - Backend: `ruff` clean, `mypy` clean (`191` source files), `pytest -q` (`325 passed`).
 - Frontend: `eslint --max-warnings=0`, `tsc --noEmit`, `12` unit tests, and `next build` (`15` routes) passed.
+
+## HackFusion 4.0 extensions
+
+- Security foundation verified on 30 December 2026. Public trace uses explicit
+  public fields. Nearby aggregates require verified channel identity, confirmed
+  administrative geography and a non-protected policy record. Case policy
+  lookup checks stored facts. Work-order creation binds retry keys to complaint
+  and request data. The resolution helper returns a deterministic checklist.
+- Phase 1 checks passed. Ruff, mypy, 327 backend tests with PostgreSQL integration,
+  frontend lint and typecheck, 13 frontend tests and the production build.

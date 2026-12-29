@@ -8,6 +8,7 @@ interface EvidenceItem {
   evidence_id: string;
   filename: string;
   byte_count: number;
+  role?: string;
 }
 
 export interface ExecutionWorkspace {
@@ -20,6 +21,12 @@ export interface ExecutionWorkspace {
     evidence_ids: string[];
     decision: "approved" | "changes_requested" | null;
     remarks: string | null;
+    assessment?: {
+      observation: string;
+      inconsistencies: string[];
+      matching_evidence: string[];
+      uncertainty: string;
+    } | null;
   } | null;
 }
 
@@ -35,6 +42,7 @@ export default function ExecutionReview({
   onChange: () => Promise<void>;
   onUnauthorized: () => void;
 }) {
+  const [role, setRole] = useState("general");
   const [file, setFile] = useState<File | null>(null);
   const uploadId = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -70,7 +78,7 @@ export default function ExecutionReview({
           {workspace.evidence.map((item) => (
             <li key={item.evidence_id} className="flex items-center justify-between gap-4 py-2">
               <span className="min-w-0 break-all">
-                {item.filename} ({Math.ceil(item.byte_count / 1024)} KB)
+                {item.filename} ({Math.ceil(item.byte_count / 1024)} KB) {item.role?.replaceAll("_", " ")}
               </span>
               <button
                 type="button"
@@ -107,7 +115,7 @@ export default function ExecutionReview({
                 setError("Evidence cannot exceed 5 MiB.");
                 return;
               }
-              await apiFetch(`${path}/evidence/${id}`, {
+              await apiFetch(`${path}/evidence/${id}?role=${encodeURIComponent(role)}`, {
                 method: "PUT",
                 token,
                 body: file,
@@ -123,6 +131,18 @@ export default function ExecutionReview({
             });
           }}
         >
+          <label className="block font-semibold">
+            Evidence role
+            <select className="input" value={role} onChange={(event) => {
+              setRole(event.target.value);
+              uploadId.current = crypto.randomUUID();
+            }}>
+              <option value="general">General evidence</option>
+              <option value="repair_before">Before repair photo</option>
+              <option value="repair_after">After repair photo</option>
+              <option value="officer_note">Officer note</option>
+            </select>
+          </label>
           <label className="block font-semibold" htmlFor="execution-file">Add a JPEG, PNG, or PDF</label>
           <input
             id="execution-file"
@@ -154,6 +174,15 @@ export default function ExecutionReview({
           <p className="text-sm text-iron">
             {review.evidence_ids.length} evidence {review.evidence_ids.length === 1 ? "file" : "files"} submitted.
           </p>
+          {review.assessment && (
+            <div className="space-y-1 text-sm">
+              <p>{review.assessment.observation}</p>
+              {[...review.assessment.inconsistencies, ...review.assessment.matching_evidence].map(
+                (issue) => <p key={issue}>{issue.replaceAll("_", " ")}</p>,
+              )}
+              <p>{review.assessment.uncertainty}</p>
+            </div>
+          )}
           {review.remarks && <p className="whitespace-pre-wrap">{review.remarks}</p>}
           {pending && canReview && review.submitted_by !== actorId && (
             <form

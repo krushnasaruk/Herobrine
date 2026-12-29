@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from app.api.v1.ai import router as ai_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.community import router as community_router
 from app.api.v1.complaints import router as complaints_router
 from app.api.v1.execution import router as execution_router
 from app.api.v1.health import router as health_router
@@ -29,6 +30,7 @@ from app.api.v1.ops import router as ops_router
 from app.api.v1.policy import router as policy_router
 from app.api.v1.prediction import analytics_router, recommendations_router
 from app.api.v1.realtime import router as realtime_router
+from app.api.v1.verified_whatsapp import router as verified_whatsapp_router
 from app.api.v1.web_intake import router as web_intake_router
 from app.api.v1.work_orders_webhooks import router as work_orders_router
 from app.api.v1.workflows import citizen_router, staff_router
@@ -41,6 +43,7 @@ router.include_router(meta_router)
 router.include_router(auth_router)
 router.include_router(ai_router)
 router.include_router(complaints_router)
+router.include_router(community_router)
 router.include_router(staff_router)
 router.include_router(execution_router)
 router.include_router(citizen_router)
@@ -58,6 +61,7 @@ router.include_router(recommendations_router)
 router.include_router(notifications_router)
 router.include_router(realtime_router)
 router.include_router(web_intake_router)
+router.include_router(verified_whatsapp_router)
 router.include_router(work_orders_router)
 router.include_router(new_features_router)
 router.include_router(ops_router)

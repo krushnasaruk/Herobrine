@@ -22,6 +22,7 @@ from app.core.config import Settings
 from app.core.errors import ServiceUnavailableError, ValidationAppError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
+from app.core.untrusted_report import advisory_report_text
 from app.embeddings.providers.base import EmbeddingProviderError
 from app.historical.services.retrieval_service import HistoricalRetrievalService
 from app.interfaces.audit import AuditSink
@@ -136,6 +137,21 @@ class AITriageService:
         now = self._clock.now_utc()
         execution_id = uuid4()
         trace_id = f"trace-{execution_id.hex}"
+        advisory_message, ignored_instruction = advisory_report_text(cleaned_message)
+        if ignored_instruction:
+            await self._audit_sink.record(
+                AuditEntry(
+                    complaint_id=complaint_id,
+                    actor_type=ActorType.SYSTEM,
+                    actor_id="system:advisory_input",
+                    action="untrusted_instruction_ignored",
+                    timestamp=now,
+                    reason="Non-grievance action request ignored at the advisory input boundary.",
+                    request_id=request_id,
+                    metadata={"source": "citizen_report", "reason_code": "unauthorized_action"},
+                )
+            )
+        advisory_message = advisory_message or "Please describe the civic issue."
         detected_hint, hint_uncertain = detect_language_heuristic(
             cleaned_message,
             fallback_hint=language_hint,
@@ -178,7 +194,7 @@ class AITriageService:
         initial_state: TriageGraphState = {
             "execution_id": execution_id,
             "trace_id": trace_id,
-            "original_message": cleaned_message,
+            "original_message": advisory_message,
             "language_hint": language_hint,
             "categories": categories,
             "prior_context": {
@@ -298,7 +314,7 @@ class AITriageService:
                 loc_hint = extraction.location.locality or extraction.location.landmark
             try:
                 evidence_pkg = await self._historical_retrieval.retrieve_evidence(
-                    query_text=cleaned_message,
+                    query_text=advisory_message,
                     actor_id=actor_id,
                     category_code=(
                         classification.category_code

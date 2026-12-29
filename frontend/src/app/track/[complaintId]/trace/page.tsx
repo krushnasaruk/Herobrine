@@ -116,9 +116,9 @@ export default function PublicComplaintTracePage() {
                     </div>
                   </div>
                 </div>
-                {trace.policy_summary.reason && (
+                {trace.policy_summary.reason_code && (
                   <p className="mt-4 text-[15px] text-iron">
-                    Reason: {trace.policy_summary.reason}
+                    {humanize(trace.policy_summary.reason_code)}
                   </p>
                 )}
               </section>
@@ -137,14 +137,9 @@ export default function PublicComplaintTracePage() {
                         <span className="rounded bg-brand-50 px-2 py-0.5 text-[13px] font-medium text-brand-700">
                           {ev.actor_type.toUpperCase()}
                         </span>
-                        {ev.confidence !== null && (
-                          <span className="text-[13px] text-iron">
-                            Confidence: {(ev.confidence * 100).toFixed(0)}%
-                          </span>
-                        )}
                       </div>
                       <div className="text-[13px] text-iron">{formatDateTime(ev.timestamp)}</div>
-                      {ev.reason && <p className="mt-1 text-[15px]">{ev.reason}</p>}
+                      <p className="mt-1 text-[15px]">{humanize(ev.reason_code)}</p>
                     </li>
                   ))}
                 </ol>
@@ -161,26 +156,19 @@ export default function PublicComplaintTracePage() {
                 </p>
               ) : (
                 <div className="mt-4 space-y-3">
-                  {trace.executions.map((ex) => (
+                  {trace.executions.map((ex, index) => (
                     <div
-                      key={ex.execution_id}
+                      key={`${ex.started_at}-${index}`}
                       className="flex flex-wrap items-center justify-between gap-3 rounded border border-brand-100 p-3 text-[14px]"
                     >
                       <div>
-                        <div className="font-mono font-semibold">{ex.execution_id}</div>
-                        <div className="text-iron">
-                          Components: {ex.components.join(" → ") || "N/A"}
-                        </div>
+                        <div className="font-semibold">{formatDateTime(ex.started_at)}</div>
+                        <div className="text-iron">{ex.span_count} recorded steps</div>
                       </div>
                       <div className="text-right">
                         <span className="rounded bg-brand-50 px-2 py-0.5 font-semibold">
                           {humanize(ex.status)}
                         </span>
-                        {ex.total_latency_ms !== null && (
-                          <div className="mt-1 text-iron">
-                            {Math.round(ex.total_latency_ms)} ms
-                          </div>
-                        )}
                       </div>
                     </div>
                   ))}

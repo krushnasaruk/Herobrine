@@ -223,8 +223,7 @@ async def test_closure_authorization_and_citizen_confirmation_lifecycle() -> Non
 
         # 6. Unauthorized citizen confirmation attempts (unauthenticated, staff role, wrong citizen)
         assert (
-            client.post(f"/api/v1/citizen/complaints/{cid}/resolution/confirm").status_code
-            == 401
+            client.post(f"/api/v1/citizen/complaints/{cid}/resolution/confirm").status_code == 401
         )
         assert (
             client.post(
@@ -427,7 +426,7 @@ async def test_closure_authorization_and_citizen_confirmation_lifecycle() -> Non
                         "classification_confidence": 0.99,
                     },
                 ).status_code
-                == 200
+                == 403
             )
         assert (
             client.post(

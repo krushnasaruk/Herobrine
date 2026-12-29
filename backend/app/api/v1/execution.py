@@ -15,6 +15,7 @@ from app.models.execution import (
     MAX_EVIDENCE_BYTES,
     DecideResolutionReview,
     EvidenceItem,
+    EvidenceRole,
     ExecutionWorkspace,
     PendingReviewPage,
     ResolutionReview,
@@ -53,6 +54,7 @@ def get_execution_service(container: Container) -> ComplaintExecutionService:
         container.authorization_service,
         container.audit_sink,
         container.clock,
+        container.policy_service,
     )
 
 
@@ -89,6 +91,7 @@ async def upload_evidence(
     request: Request,
     actor: StaffActor,
     service: ExecutionService,
+    role: Annotated[EvidenceRole, Query()] = "general",
 ) -> EvidenceItem:
     cid = complaint_id.strip().upper()
     await service.authorize(actor, cid, action=ComplaintAccessAction.MANAGE)
@@ -106,6 +109,7 @@ async def upload_evidence(
         unquote(filename).strip(),
         request.headers.get("content-type", "").split(";")[0].strip().lower(),
         bytes(content),
+        role,
     )
 
 

@@ -233,6 +233,11 @@ class HistoricalRetrievalService:
             )
             sanitized_excerpt, had_inj = sanitize_untrusted_historical_text(raw_excerpt)
             raw_summary = "[Confidential historical record]" if must_redact else rec.summary
+            safe_summary, summary_injection = sanitize_untrusted_historical_text(
+                raw_summary,
+                max_length=180,
+            )
+            had_inj = had_inj or summary_injection
             sanitized_res_sum: str | None = None
             if rec.resolution_summary:
                 if must_redact:
@@ -249,7 +254,7 @@ class HistoricalRetrievalService:
                     historical_case_id=rec.historical_case_id,
                     category_code=rec.category_code,
                     subcategory_code=rec.subcategory_code,
-                    summary=sanitize_untrusted_historical_text(raw_summary, max_length=180)[0],
+                    summary=safe_summary,
                     sanitized_excerpt=sanitized_excerpt,
                     locality="[REDACTED]" if must_redact else rec.locality,
                     landmark=None if must_redact else rec.landmark,

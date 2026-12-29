@@ -11,6 +11,7 @@ from app.api.dependencies import get_complaint_workflow_service, get_container, 
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
 from app.models.enums import Channel, ComplaintStatus, Role
+from app.policy.runtime import RuntimeDecision
 from app.schemas.phase8 import (
     AssignComplaintRequest,
     ChangeComplaintStatusRequest,
@@ -19,6 +20,7 @@ from app.schemas.phase8 import (
     CitizenComplaintListResponse,
     CitizenComplaintSummaryItem,
     CitizenDisputeResolutionRequest,
+    CitizenPolicyAnswersRequest,
     ComplaintCommunicationResponse,
     EscalateComplaintRequest,
     InternalNoteRequest,
@@ -303,19 +305,48 @@ async def get_citizen_complaint_detail(
         dept = await container.master_data_repository.get_department(rec.assigned_department_code)
         if dept is not None:
             dept_name = dept.department_name
-    sla_hours = 168
-    cats = await container.master_data_repository.list_by_category_code(
-        rec.category_code, active_only=True
+    effective = await container.policy_service.case_runtime(rec.complaint_id)
+    sla_hours = effective.sla_days * 24 if effective is not None else 168
+    if effective is None:
+        cats = await container.master_data_repository.list_by_category_code(
+            rec.category_code,
+            active_only=True,
+        )
+        if cats and cats[0].default_sla_days:
+            sla_hours = cats[0].default_sla_days * 24
+    sla_due_at = (
+        effective.due_at
+        if effective is not None
+        else rec.created_at
+        + timedelta(
+            hours=sla_hours,
+        )
     )
-    if cats and cats[0].default_sla_days:
-        sla_hours = cats[0].default_sla_days * 24
-    sla_due_at = rec.created_at + timedelta(hours=sla_hours)
     return CitizenComplaintDetailResponse.from_pair(
         rec,
         updates,
         assigned_department_name=dept_name,
         sla_hours=sla_hours,
         sla_due_at=sla_due_at,
+    ).model_copy(update={"effective_policy": effective})
+
+
+@citizen_router.patch(
+    "/complaints/{complaint_id}/policy-answers",
+    response_model=RuntimeDecision,
+)
+async def save_policy_answers(
+    complaint_id: str,
+    payload: CitizenPolicyAnswersRequest,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(require_roles(Role.STUDENT))],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
+) -> RuntimeDecision:
+    record, _ = await workflow_service.get_citizen_complaint_detail(actor, complaint_id)
+    return await get_container(request).policy_service.save_runtime_answers(
+        record,
+        payload.answers,
+        actor_id=actor.actor_id,
     )
 
 

@@ -7,19 +7,45 @@ import contextlib
 import logging
 import signal
 import sys
+from datetime import timedelta
 
 from app.api.container import ServiceContainer, build_default_container
 from app.core.config import get_settings
+from app.core.errors import ServiceUnavailableError
 from app.core.logging import APP_LOGGER_NAME, configure_logging
+from app.embeddings.providers.base import EmbeddingProviderError
 from app.infrastructure.observability import LangfuseCompatibleTracer
 from app.models.phase8 import WorkerHeartbeatRecord
+from app.services.citizen_reminders import CitizenReminders
 
 _worker_logger = logging.getLogger(f"{APP_LOGGER_NAME}.worker")
 
 
 async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
     """Execute one deterministic background sweep iteration (reusable in tests and daemon)."""
-    retried = await container.notification_service.retry_pending_notifications(limit=50)
+    reminders = 0
+    still_relevant = None
+    if container.database_manager is not None and container.settings.notifications_enabled:
+        scheduler = CitizenReminders(
+            db=container.database_manager,
+            clock=container.clock,
+            cadence=timedelta(hours=container.settings.citizen_reminder_interval_hours),
+            policy=container.policy_service,
+            notifications=container.notification_service,
+            audit=container.audit_sink,
+        )
+        reminders = await scheduler.sweep()
+        still_relevant = scheduler.still_relevant
+    retried = await container.notification_service.retry_pending_notifications(
+        limit=50,
+        still_relevant=still_relevant,
+    )
+    if container.settings.duplicate_detection_enabled:
+        try:
+            await container.duplicate_detection_service.index_backlog(actor_id="background_worker")
+        except (EmbeddingProviderError, ServiceUnavailableError):
+            _worker_logger.warning("Complaint embedding backfill deferred")
+    escalated = await container.complaint_workflow_service.sweep_escalations()
     refreshed_recs = await container.prioritization_service.refresh_recommendations(
         actor_id="background_worker",
     )
@@ -48,6 +74,8 @@ async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
         "notifications_retried": retried,
         "recommendations_refreshed": len(refreshed_recs),
         "traces_flushed": flushed_traces,
+        "complaints_escalated": escalated,
+        "citizen_reminders_queued": reminders,
     }
 
 

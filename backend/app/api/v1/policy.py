@@ -6,17 +6,21 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel
 
 from app.api.dependencies import (
     get_complaint_workflow_service,
+    get_container,
     get_policy_service,
     require_roles,
 )
-from app.core.errors import AuthorizationError
+from app.core.errors import AuthorizationError, ValidationAppError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext, mask_identifier
 from app.models.enums import ActorType, Role
+from app.models.hierarchy import AdministrativeUnitType
 from app.policy.models import PolicyEvaluationInput
+from app.policy.runtime import PolicyBundleInput, RuntimeField
 from app.schemas.policy import (
     PolicyDecisionResponse,
     PolicyEvaluateRequest,
@@ -28,6 +32,80 @@ from app.services.complaint_workflow_service import ComplaintWorkflowService
 from app.services.policy_service import PolicyService
 
 router = APIRouter(prefix="/policy", tags=["policy"])
+
+
+class PolicyBundleResult(BaseModel):
+    version: str
+    digest: str | None = None
+    department_count: int = 0
+    category_count: int = 0
+    local_rule_count: int = 0
+    field_count: int = 0
+    active: bool = False
+    reconciled_cases: int = 0
+
+
+@router.get("/bundles/active", response_model=PolicyBundleResult)
+async def active_bundle(
+    request: Request,
+    actor: Annotated[ActorContext, Depends(require_roles(Role.ADMIN))],
+) -> PolicyBundleResult:
+    bundle = await get_container(request).policy_service.runtime_bundle()
+    if bundle is None:
+        return PolicyBundleResult(version="V1", active=True)
+    return PolicyBundleResult(
+        version=bundle.version,
+        digest=bundle.digest,
+        active=True,
+        department_count=len(bundle.departments),
+        category_count=len(bundle.categories),
+        local_rule_count=sum(map(len, bundle.local_rules.values())),
+        field_count=len(bundle.fields),
+    )
+
+
+@router.post("/bundles", response_model=PolicyBundleResult)
+async def apply_bundle(
+    payload: PolicyBundleInput,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(require_roles(Role.ADMIN))],
+) -> PolicyBundleResult:
+    container = get_container(request)
+    bundle, active, count = await container.policy_service.apply_runtime_bundle(
+        payload,
+        master=container.master_data_service,
+        complaints=container.complaint_repository,
+        routing=container.routing_service,
+        actor_id=actor.actor_id,
+    )
+    return PolicyBundleResult(
+        version=bundle.version,
+        digest=bundle.digest,
+        active=active,
+        reconciled_cases=count,
+        department_count=len(bundle.departments),
+        category_count=len(bundle.categories),
+        local_rule_count=sum(map(len, bundle.local_rules.values())),
+        field_count=len(bundle.fields),
+    )
+
+
+class PublicTaluka(BaseModel):
+    id: UUID
+    name: str
+
+
+@router.get("/public-talukas")
+async def policy_public_talukas(request: Request) -> dict[str, list[PublicTaluka]]:
+    units = await get_container(request).hierarchy_repository.list_units(
+        unit_type=AdministrativeUnitType.TALUKA, active_only=True,
+    )
+    return {"items": [PublicTaluka(id=unit.id, name=unit.name) for unit in units]}
+
+
+@router.get("/questions/{category_code}", response_model=tuple[RuntimeField, ...])
+async def policy_questions(category_code: str, request: Request) -> tuple[RuntimeField, ...]:
+    return await get_container(request).policy_service.runtime_fields(category_code)
 
 
 @router.post("/evaluate", response_model=PolicyDecisionResponse)
@@ -42,12 +120,33 @@ async def evaluate_policy(
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> PolicyDecisionResponse:
     """Deterministically evaluate policy rules and record an immutable audit trail."""
-    if payload.complaint_id is not None and actor.role == Role.OFFICER:
-        raise AuthorizationError(
-            "Officers cannot re-evaluate policy decisions for existing complaints."
+    if payload.complaint_id is not None:
+        if actor.role not in {Role.SUPERVISOR, Role.ADMIN}:
+            raise AuthorizationError("Only supervisors and administrators can inspect case policy.")
+        record = await workflow_service.enforce_complaint_department_scope(
+            actor, payload.complaint_id
         )
-    if payload.complaint_id is not None and actor.department_code:
-        await workflow_service.enforce_complaint_department_scope(actor, payload.complaint_id)
+        recorded = await policy_service.case_decision(record.complaint_id)
+        supplied = (
+            (payload.category_code, record.category_code),
+            (payload.subcategory_code, recorded.subcategory_code),
+            (payload.jurisdiction, recorded.jurisdiction),
+            (payload.taluka, recorded.taluka),
+        )
+        if any(
+            value is not None and value.strip().casefold() != (expected or "").strip().casefold()
+            for value, expected in supplied
+        ) or (
+            payload.classification_confidence is not None
+            and payload.classification_confidence != recorded.confidence_input
+        ):
+            raise ValidationAppError(
+                "The request does not match the recorded case facts.",
+                code="policy_case_facts_mismatch",
+            )
+        return PolicyDecisionResponse.from_decision(recorded).model_copy(
+            update={"requested_by_actor_id": mask_identifier(recorded.requested_by_actor_id)}
+        )
     req_id = getattr(request.state, "request_id", None) or request_id_var.get()
     req_actor_type = ActorType.AI_SYSTEM if actor.role == Role.AI_SYSTEM else ActorType.USER
     comp_id = (

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, desc, func, select, update
+from sqlalchemy import and_, delete, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -31,6 +31,7 @@ from app.database.tables import (
     historical_imports_table,
     incident_complaints_table,
     incidents_table,
+    policy_decisions_table,
 )
 from app.infrastructure.postgres_repositories import _row_to_complaint
 from app.interfaces.historical import (
@@ -723,6 +724,85 @@ class PostgreSQLHistoricalRepository:
                 "pgvector complaint similarity query failed.",
                 code="database_unavailable",
             ) from exc
+
+    async def list_unindexed_complaints(
+        self,
+        *,
+        model_name: str,
+        limit: int,
+    ) -> Sequence[ComplaintRecord]:
+        embedding = complaint_embeddings_table
+        indexed = (
+            select(embedding.c.complaint_id)
+            .where(
+                embedding.c.complaint_id == complaints_table.c.complaint_id,
+                embedding.c.embedding_model == model_name,
+            )
+            .exists()
+        )
+        query = (
+            select(complaints_table)
+            .where(~indexed)
+            .order_by(
+                complaints_table.c.created_at,
+                complaints_table.c.complaint_id,
+            )
+            .limit(limit)
+        )
+        async with self._db.session_scope() as (session, _):
+            return tuple(
+                _row_to_complaint(row) for row in (await session.execute(query)).mappings()
+            )
+
+    async def draft_incident_candidates(
+        self,
+        *,
+        category_code: str,
+        unit_id: UUID,
+        earliest: datetime,
+    ) -> list[tuple[ComplaintRecord, UUID, str]]:
+        complaint = complaints_table
+        link = incident_complaints_table
+        incident = incidents_table
+        policy = policy_decisions_table
+        protected = (
+            select(policy.c.decision_id)
+            .where(
+                policy.c.complaint_id == complaint.c.complaint_id,
+                or_(policy.c.sensitive.is_(True), policy.c.identity_hiding_required.is_(True)),
+            )
+            .correlate(complaint)
+            .exists()
+        )
+        confirmed = (
+            select(policy.c.decision_id)
+            .where(
+                policy.c.complaint_id == complaint.c.complaint_id,
+            )
+            .correlate(complaint)
+            .exists()
+        )
+        query = (
+            select(complaint, incident.c.incident_id, incident.c.incident_reference)
+            .join(link, link.c.complaint_id == complaint.c.complaint_id)
+            .join(incident, incident.c.incident_id == link.c.incident_id)
+            .where(
+                complaint.c.category_code == category_code,
+                complaint.c.administrative_unit_id == unit_id,
+                complaint.c.created_at >= earliest,
+                incident.c.status.in_(["open", "monitoring"]),
+                ~protected,
+                confirmed,
+            )
+            .order_by(complaint.c.created_at.desc())
+            .limit(32)
+        )
+        async with self._db.session_scope() as (session, _):
+            rows = (await session.execute(query)).mappings()
+            return [
+                (_row_to_complaint(row), row["incident_id"], str(row["incident_reference"]))
+                for row in rows
+            ]
 
     async def list_complaints_for_indexing(
         self, *, limit: int = 500, offset: int = 0

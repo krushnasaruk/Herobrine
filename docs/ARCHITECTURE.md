@@ -118,3 +118,12 @@ Run one API process for now. Live-update events and rate limits are kept in its 
 | [04-deterministic-policy](diagrams/04-deterministic-policy.mmd) | Policy checks |
 | [05-department-routing](diagrams/05-department-routing.mmd) | Routing |
 | [06-resolution-confirmation-lifecycle](diagrams/06-resolution-confirmation-lifecycle.mmd) | Complaint states |
+
+## 10. HackFusion 4.0 trust boundary changes
+
+The public trace projects allowlisted lifecycle events and execution states.
+Sensitive and identity-hidden cases have no public trace. Nearby aggregates use
+active administrative records and omit unidentified and protected cases.
+Existing-complaint policy requests return the recorded decision after case
+authorization and fact matching. Intake and authorized backend operations
+write authoritative decisions.

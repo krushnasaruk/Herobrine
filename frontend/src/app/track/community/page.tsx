@@ -1,0 +1,143 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { Notice } from "@/components/ui";
+import { apiFetch } from "@/lib/api";
+import { formatDateTime, humanize } from "@/lib/format";
+
+type Incident = {
+  incident_id: string; reference: string; category: string; area: string;
+  status: string; department: string | null; last_reported_at: string;
+  reports: number; votes: number; confirmations: number;
+};
+type Comment = { id: string; participant: string; text: string; created_at: string };
+
+function IncidentThread({ issue, token, onChange }: {
+  issue: Incident; token: string | null; onChange: () => Promise<void>;
+}) {
+  const [comments, setComments] = useState<Comment[] | null>(null);
+  const [text, setText] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const endpoint = `/community/incidents/${issue.incident_id}`;
+
+  async function interact(kind: "vote" | "confirm" | "follow" | "flag" | "comment", active = true) {
+    if (!token || busy) return;
+    setBusy(true);
+    setError("");
+    setFeedback("");
+    try {
+      await apiFetch(`${endpoint}/interactions`, {
+        method: "POST", token, body: {
+          kind, active, text: kind === "comment" ? text : undefined,
+          operation_id: kind === "comment" ? crypto.randomUUID() : undefined,
+        },
+      });
+      if (kind === "comment") setText("");
+      setFeedback(kind === "comment" || kind === "flag" ? "Sent for moderation." : "Saved.");
+      await onChange();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your response.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article className="space-y-3 rounded border border-brand-100 bg-white p-5">
+      <div className="flex flex-wrap justify-between gap-2">
+        <h2 className="text-xl font-semibold">{issue.category}</h2>
+        <span>{humanize(issue.status)}</span>
+      </div>
+      <p>{issue.area} · {issue.reference} · {issue.department?.toUpperCase() || "Routing pending"}</p>
+      <p className="text-sm text-iron">Last report {formatDateTime(issue.last_reported_at)}</p>
+      <p>{issue.reports} reports · {issue.votes} votes · {issue.confirmations} independent confirmations</p>
+      {token && (
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void interact("vote")}>Upvote</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void interact("confirm")}>
+            Confirm issue
+          </button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void interact("follow")}>Follow</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void interact("follow", false)}>
+            Unfollow
+          </button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void interact("flag")}>Flag for review</button>
+        </div>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {feedback && <Notice tone="success">{feedback}</Notice>}
+      <button className="btn btn-ghost" onClick={async () => {
+        try {
+          setComments(await apiFetch<Comment[]>(`${endpoint}/comments`));
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not load comments.");
+        }
+      }}>Read comments</button>
+      {comments && (
+        <ul className="space-y-2">
+          {comments.map((comment) => <li key={comment.id}>
+            <span className="font-semibold">{comment.participant}</span> {comment.text}
+          </li>)}
+          {comments.length === 0 && <li>No published comments.</li>}
+        </ul>
+      )}
+      {token && <form className="space-y-2" onSubmit={(event) => {
+        event.preventDefault();
+        void interact("comment");
+      }}>
+        <label className="block">
+          Add a comment
+          <textarea className="input" maxLength={500} required value={text}
+            onChange={(event) => setText(event.target.value)} />
+        </label>
+        <button type="submit" className="btn btn-ghost" disabled={busy}>Send comment</button>
+      </form>}
+    </article>
+  );
+}
+
+export default function CivicCommunityPage() {
+  const [issues, setIssues] = useState<Incident[]>([]);
+  const [view, setView] = useState("nearby");
+  const [area, setArea] = useState("");
+  const [category, setCategory] = useState("");
+  const [token, setToken] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setToken(sessionStorage.getItem("takrarsetu.community.token")); }, []);
+  const load = useCallback(async () => {
+    try {
+      setIssues(await apiFetch<Incident[]>(`/community/feed?${new URLSearchParams({ view, area, category })}`));
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load civic incidents.");
+    } finally {
+      setLoaded(true);
+    }
+  }, [view, area, category]);
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <main className="page-width space-y-6 py-10">
+      <Link href="/track/explore" className="text-link">Nearby issues</Link>
+      <h1 className="text-3xl font-bold">Civic community</h1>
+      {!token && <p>Open a verified WhatsApp evidence link to comment, vote, or confirm an issue.</p>}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label>Show
+          <select className="input" value={view} onChange={(event) => setView(event.target.value)}>
+            <option value="nearby">Nearby</option><option value="trending">Trending</option>
+            <option value="unresolved">Unresolved</option><option value="resolved">Recently resolved</option>
+          </select>
+        </label>
+        <label>Area<input className="input" value={area} onChange={(event) => setArea(event.target.value)} /></label>
+        <label>Category<input className="input" value={category} onChange={(event) => setCategory(event.target.value)} /></label>
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {loaded && !error && !issues.length && <p>No public incidents match these filters.</p>}
+      {issues.map((issue) => <IncidentThread key={issue.incident_id} issue={issue} token={token} onChange={load} />)}
+    </main>
+  );
+}
