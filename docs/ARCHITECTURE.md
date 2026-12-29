@@ -3,7 +3,7 @@
 ## 1. Overview
 
 ```text
-Citizen: web, Telegram, WhatsApp        Staff: officer, supervisor, admin
+Citizen: web, app, WhatsApp, phone       Staff: officer, supervisor, admin
               |                                       |
               v                                       v
         Channel adapters                      Next.js portal
@@ -17,7 +17,7 @@ Citizen: web, Telegram, WhatsApp        Staff: officer, supervisor, admin
       |  Case memory, duplicates, SLA prediction        |
       +--------------------------------------------------+
                               |
-              PostgreSQL + pgvector  <---  Worker
+         Supabase PostgreSQL + pgvector  <---  Worker
 ```
 
 One backend serves all channels. The worker is a second process on the same code.
@@ -39,14 +39,15 @@ One backend serves all channels. The worker is a second process on the same code
 | Master data | `master_data/`, `services/master_data_service.py` | Official file adapter, CSV checks, import |
 | Case memory | `historical/`, `embeddings/` | Past cases, vectors, duplicates, incidents |
 | Prediction | `prediction/` | SLA risk, trends, workload, recommendations |
-| Notifications | `notifications/` | In-app, Telegram, WhatsApp; retries |
+| Notifications | `notifications/` | In-app, Telegram, WhatsApp, SMS; retries |
+| Citizen app | `api/v1/citizen_community.py`, `infrastructure/postgres_community_repository.py`, `core/photos.py` | Area feed, votes, photos, staff ranking. PostgreSQL only |
 | Live updates | `realtime/` | Server-sent events and WebSocket |
 | Observability | `services/observability_service.py`, `infrastructure/observability.py` | Step records, optional Langfuse export |
 | Worker | `worker.py` | Retries, recommendation refresh, heartbeat |
 
 Dependencies point inward: `api` and `channels` use services, services use `interfaces`, and `infrastructure` implements them with PostgreSQL or memory.
 
-The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `components/`, and the API client, session and live updates in `lib/`.
+The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `components/`, and the API client, session and live updates in `lib/`. The Flutter app (`mobile/lib/`) uses the same API; see [COMMUNITY.md](COMMUNITY.md).
 
 ## 4. Main flows
 
@@ -73,13 +74,14 @@ The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `compone
 | Boundary | Control |
 |---|---|
 | Browser to API | Signed token, role check, department or owner check |
-| Chat provider to API | Secret header (Telegram) or HMAC signature (WhatsApp), repeat check |
+| Chat provider to API | Secret header (Telegram) or HMAC signature (WhatsApp, Twilio), repeat check |
 | API to AI provider | Text only, timeout, limited retries, output checked before use |
 | Past cases into AI or staff views | Treated as data, cleaned, sensitive text hidden |
 | Model files | Checksum before loading |
 | Application to audit tables | Insert only; triggers refuse changes |
+| Internet to Supabase | Only the API and worker connect, over TLS. The Data API stays off |
 
-Citizens authenticate with a one-time code tied to one complaint. Staff use demo login in development and an external token in production. Details are in [SECURITY.md](SECURITY.md).
+Citizens authenticate with a one-time code tied to one complaint, or in the app with phone and password. Staff use demo login in development and an external token in production. Details are in [SECURITY.md](SECURITY.md).
 
 ## 6. Data
 
@@ -98,13 +100,22 @@ Tables are in [DB-SCHEMA.md](DB-SCHEMA.md). Points that shape the design:
 | Embedding model | Code ready, needs a key and 384 dimensions |
 | Telegram | Code ready, not registered; WhatsApp replaces it |
 | WhatsApp Cloud API | Code ready, needs a number and Meta credentials |
+| Twilio voice and SMS | Code ready, needs a paid account and a live test |
 | Langfuse | Code ready, off |
 | Department webhooks | Address stored, no sender |
-| Email, SMS | Not built |
+| Email | Not built |
 
 ## 8. Deployment shape
 
-Four services: PostgreSQL, backend, worker, frontend. `docker-compose.yml` describes them, but the images have not been built or started yet. The backend needs a normal server or container host. It cannot run on Cloudflare Workers because of native ML libraries and long connections. See [DEPLOYMENT.md](DEPLOYMENT.md).
+| Part | Runs on |
+|---|---|
+| PostgreSQL with `pgvector` | Supabase |
+| Backend and worker | Two Cloudflare Containers behind a small Worker (`cloudflare/`) |
+| Frontend | Cloudflare Workers, through OpenNext |
+
+The backend cannot run on Supabase Edge Functions or as a plain Cloudflare Worker because of Python, native ML libraries and long connections. `docker-compose.yml` runs all four parts with a local database, but the images have not been built or started yet. See [DEPLOYMENT.md](DEPLOYMENT.md).
+
+Host the backend in or near the Supabase region. From a distant machine each query took about 400 to 650 ms.
 
 Run one API process for now. Live-update events and rate limits are kept in its memory.
 

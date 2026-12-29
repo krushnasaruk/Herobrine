@@ -29,6 +29,7 @@ class Channel(StrEnum):
     WHATSAPP = "whatsapp"
     WEB = "web"
     API = "api"
+    VOICE = "voice"
 
 
 class Role(StrEnum):

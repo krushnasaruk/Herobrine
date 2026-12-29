@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
+import { CommunityPanel } from "@/components/CommunityPanel";
 import ExecutionReview, { type ExecutionWorkspace } from "@/components/ExecutionReview";
 import { MasterSelect } from "@/components/MasterSelect";
 import { Disclosure, Facts, Field, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
@@ -262,6 +263,8 @@ export default function ComplaintDetailWorkspacePage() {
                 </div>
               )}
             </section>
+
+            <CommunityPanel complaintId={complaintId} />
 
             <section>
               <SectionTitle>What the rules decided</SectionTitle>

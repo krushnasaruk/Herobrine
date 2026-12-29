@@ -24,6 +24,7 @@ const CITIZEN_NAV = [
 const OFFICER_NAV = [
   { href: "/dashboard", label: "Overview" },
   { href: "/dashboard/complaints", label: "Complaints" },
+  { href: "/dashboard/community", label: "Top voted" },
   { href: "/dashboard/incidents", label: "Incidents" },
 ];
 const SUPERVISOR_NAV = [

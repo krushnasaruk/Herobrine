@@ -347,6 +347,17 @@ async def web_chat_intake(
         if not raw_msg:
             raise ValidationAppError("Message cannot be empty.", code="empty_message")
 
+        if session.state != ConversationState.CLARIFICATION:
+            # The text is a full complaint, so nothing from an earlier draft may survive, such as
+            # a corrected place. The key stays, so that a retry cannot file the complaint twice.
+            session = session.clear_draft(
+                now=now,
+                next_state=session.state,
+                completed_complaint_id=session.completed_complaint_id,
+            ).model_copy(
+                update={"submission_idempotency_key": session.submission_idempotency_key}
+            )
+
         combined_msg = (
             f"{session.original_message}\n{raw_msg}".strip()
             if session.original_message and session.state == ConversationState.CLARIFICATION

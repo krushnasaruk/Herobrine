@@ -297,6 +297,26 @@ _TALUKAS: dict[str, tuple[str, ...]] = {
 _PLACE_REGEX = re.compile(
     r"\b(?:near|at|in|around|from)\s+(?:the\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})"
 )
+# "Vazirabad, Nanded" names a place without a preposition, in either script.
+_TALUKA_SPELLINGS = "|".join(spelling for names in _TALUKAS.values() for spelling in names)
+_PLACE_BEFORE_TALUKA_REGEXES: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?!(?:Near|At|In|Around|From|The)\b)([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})"
+        rf"\s*,\s*(?i:{_TALUKA_SPELLINGS})\b"
+    ),
+    # Devanagari has no capitals, so the name must start a sentence or follow a comma.
+    re.compile(
+        r"(?:^|[.,:?!\u0964])\s*"
+        r"([\u0900-\u0963\u0970-\u097f]+(?:\s+[\u0900-\u0963\u0970-\u097f]+)?)"
+        rf"\s*,\s*(?:{_TALUKA_SPELLINGS})"
+    ),
+)
+# A building named after a person or god ("Ganesh temple") is a landmark, not a locality.
+_LANDMARK_WORD_REGEX = re.compile(
+    r"\s*\b(?:temple|mandir|masjid|mosque|church|gurudwara|dargah|school|college|hospital|clinic|"
+    r"station|stand|depot|market|office|bank|theatre|petrol pump)\b",
+    re.IGNORECASE,
+)
 
 _LOCATION_REGEXES: tuple[re.Pattern[str], ...] = (
     re.compile(
@@ -397,10 +417,32 @@ def _extract_location_slots(
                 break
 
     if landmark is None and locality is None:
-        place = _PLACE_REGEX.search(cleaned)
-        locality = place.group(1) if place else None
+        landmark, locality = _find_named_place(cleaned)
 
     return ExtractedLocation(locality=locality, landmark=landmark, taluka=_find_taluka(lower))
+
+
+def _find_named_place(text: str) -> tuple[str | None, str | None]:
+    """Return the first named landmark and the first named locality."""
+    landmark: str | None = None
+    locality: str | None = None
+    for place in _PLACE_REGEX.finditer(text):
+        name = place.group(1)
+        next_word = _LANDMARK_WORD_REGEX.match(text, place.end())
+        if next_word or _LANDMARK_WORD_REGEX.search(name):
+            landmark = landmark or name + (next_word.group(0) if next_word else "")
+        else:
+            locality = locality or name
+    if locality is None:
+        for pattern in _PLACE_BEFORE_TALUKA_REGEXES:
+            match = pattern.search(text)
+            if match and not _LANDMARK_WORD_REGEX.search(match.group(1)):
+                locality = match.group(1)
+                break
+    if landmark and locality and re.fullmatch(_TALUKA_SPELLINGS, locality.lower()):
+        # "City Hospital in Loha": the taluka is stored separately, so the landmark is the place.
+        locality = None
+    return landmark, locality
 
 
 def _find_taluka(lower: str) -> str | None:

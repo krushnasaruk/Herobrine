@@ -12,7 +12,7 @@
 TakrarSetu is an AI-assisted citizen grievance system for Nanded district, built for the official brief (https://hackfusion.in/problem-statement). It is not a college or hostel system. Requirements are in `docs/PRD.md`:
 - **Backend**: FastAPI, Python 3.11+, LangGraph (`backend/app/`)
 - **Frontend**: Next.js 15, React, TypeScript, Tailwind CSS (`frontend/src/`)
-- **Database**: PostgreSQL 16 with `pgvector`, SQLAlchemy async, Alembic (`backend/alembic/versions/`, `backend/app/models/`, `backend/app/database/`)
+- **Database**: Supabase PostgreSQL with `pgvector` (local Docker PostgreSQL 16 for development), SQLAlchemy async, Alembic (`backend/alembic/versions/`, `backend/app/models/`, `backend/app/database/`)
 - **Channels & Workers**: Telegram & WhatsApp (`backend/app/channels/`), background notifications (`backend/app/notifications/`)
 
 Authoritative shared services:

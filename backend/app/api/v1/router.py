@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from app.api.v1.ai import router as ai_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.citizen_community import router as citizen_community_router
 from app.api.v1.community import router as community_router
 from app.api.v1.complaints import router as complaints_router
 from app.api.v1.execution import router as execution_router
@@ -35,6 +36,7 @@ from app.api.v1.web_intake import router as web_intake_router
 from app.api.v1.work_orders_webhooks import router as work_orders_router
 from app.api.v1.workflows import citizen_router, staff_router
 from app.channels.telegram.router import build_telegram_webhook_router
+from app.channels.voice.router import build_voice_webhook_router
 from app.channels.whatsapp.router import build_whatsapp_webhook_router
 
 router = APIRouter()
@@ -47,6 +49,7 @@ router.include_router(community_router)
 router.include_router(staff_router)
 router.include_router(execution_router)
 router.include_router(citizen_router)
+router.include_router(citizen_community_router)
 router.include_router(categories_router)
 router.include_router(departments_router)
 router.include_router(hierarchy_router)
@@ -68,3 +71,4 @@ router.include_router(ops_router)
 router.include_router(observability_router)
 router.include_router(build_telegram_webhook_router())
 router.include_router(build_whatsapp_webhook_router())
+router.include_router(build_voice_webhook_router())

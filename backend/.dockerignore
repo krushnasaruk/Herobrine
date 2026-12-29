@@ -1,0 +1,7 @@
+# The image needs only these. Keeps .env and .venv out of the build.
+*
+!requirements.txt
+!alembic.ini
+!alembic
+!app
+**/__pycache__

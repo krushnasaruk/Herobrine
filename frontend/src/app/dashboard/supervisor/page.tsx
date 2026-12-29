@@ -430,6 +430,13 @@ export default function SupervisorCommandPage() {
                       ? "Connected"
                       : "Practice mode. No real messages are sent"}
                   </Check>
+                  <Check name="Phone calls" state={ops.voice_configured && ops.sms_configured ? "good" : "note"}>
+                    {!ops.voice_configured
+                      ? "Not connected"
+                      : ops.sms_configured
+                        ? "Connected"
+                        : "Connected, but callers get no SMS"}
+                  </Check>
                   <Check name="AI model" state={ops.ai_provider === "mock" ? "note" : "good"}>
                     {ops.ai_provider === "mock"
                       ? "Practice mode. No real model is connected"

@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     MetaData,
+    SmallInteger,
     String,
     Table,
     Text,
@@ -117,12 +118,14 @@ complaints_table = Table(
     Column("sentiment_confidence", Float, nullable=True),
     Column("sentiment_provider", String(64), nullable=True),
     Column("sentiment_analyzed_at", DateTime(timezone=True), nullable=True),
+    # Shown to neighbours in the area feed, unless a policy decision marks it sensitive.
+    Column("is_public", Boolean, nullable=False, server_default=text("false")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("complaint_id", name="uq_complaints_complaint_id"),
     CheckConstraint("confirmed_by_submitter IS TRUE", name="confirmed_true"),
     CheckConstraint(
-        "channel IN ('telegram', 'whatsapp', 'web', 'api')",
+        "channel IN ('telegram', 'whatsapp', 'web', 'api', 'voice')",
         name="valid_channel",
     ),
     CheckConstraint("language IN ('en', 'hi', 'mr')", name="valid_language"),
@@ -161,6 +164,12 @@ Index(
 Index("ix_complaints_status", complaints_table.c.status)
 Index("ix_complaints_created_at", complaints_table.c.created_at)
 Index("ix_complaints_assigned_department", complaints_table.c.assigned_department_code)
+Index(
+    "ix_complaints_public_area",
+    complaints_table.c.administrative_unit_id,
+    complaints_table.c.created_at,
+    postgresql_where=text("is_public"),
+)
 
 conversation_sessions_table = Table(
     "conversation_sessions",
@@ -177,7 +186,7 @@ conversation_sessions_table = Table(
     Column("expires_at", DateTime(timezone=True), nullable=True),
     UniqueConstraint("channel", "channel_user_key", name="uq_conversation_sessions_channel_user"),
     CheckConstraint(
-        "channel IN ('telegram', 'whatsapp', 'web', 'api')",
+        "channel IN ('telegram', 'whatsapp', 'web', 'api', 'voice')",
         name="valid_channel",
     ),
     CheckConstraint(
@@ -1010,7 +1019,7 @@ webhook_events_table = Table(
         name="uq_webhook_events_dedupe",
     ),
     CheckConstraint(
-        "channel IN ('telegram', 'whatsapp', 'web', 'api')",
+        "channel IN ('telegram', 'whatsapp', 'web', 'api', 'voice')",
         name="valid_channel",
     ),
     CheckConstraint(
@@ -1127,7 +1136,7 @@ notification_preferences_table = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("channel", "user_ref", name="uq_notification_prefs_channel_user"),
     CheckConstraint(
-        "channel IN ('telegram', 'whatsapp', 'web', 'api')",
+        "channel IN ('telegram', 'whatsapp', 'web', 'api', 'voice')",
         name="valid_channel",
     ),
     CheckConstraint("preferred_language IN ('en', 'hi', 'mr')", name="valid_language"),
@@ -1160,7 +1169,7 @@ citizen_verification_challenges_table = Table(
     Column("invalidated_at", DateTime(timezone=True), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint(
-        "originating_channel IN ('telegram', 'whatsapp', 'web', 'api')",
+        "originating_channel IN ('telegram', 'whatsapp', 'web', 'api', 'voice')",
         name="valid_channel",
     ),
     CheckConstraint("char_length(btrim(channel_user_ref)) > 0", name="user_ref_nonempty"),
@@ -1682,6 +1691,100 @@ realtime_events_table = Table(
 
 Index("ix_realtime_events_created_at", realtime_events_table.c.created_at)
 
+citizen_accounts_table = Table(
+    "citizen_accounts",
+    metadata,
+    Column("id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
+    Column("phone", String(16), nullable=False),
+    Column("password_hash", String(255), nullable=False),
+    Column(
+        "home_unit_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "administrative_units.id",
+            name="fk_citizen_accounts_home_unit_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    ),
+    Column("failed_logins", Integer, nullable=False, server_default=text("0")),
+    Column("locked_until", DateTime(timezone=True), nullable=True),
+    Column("is_active", Boolean, nullable=False, server_default=text("true")),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("phone", name="uq_citizen_accounts_phone"),
+    CheckConstraint("phone ~ '^\\+91[6-9][0-9]{9}$'", name="valid_phone"),
+)
+
+complaint_votes_table = Table(
+    "complaint_votes",
+    metadata,
+    Column(
+        "complaint_id",
+        PGUUID(as_uuid=True),
+        ForeignKey("complaints.id", name="fk_complaint_votes_complaint_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "citizen_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "citizen_accounts.id", name="fk_complaint_votes_citizen_id", ondelete="CASCADE"
+        ),
+        primary_key=True,
+    ),
+    Column("value", SmallInteger, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("value IN (-1, 1)", name="valid_value"),
+)
+
+# shortcut: photos live in PostgreSQL, move them to object storage when the table passes a few GB.
+complaint_photos_table = Table(
+    "complaint_photos",
+    metadata,
+    Column(
+        "complaint_id",
+        PGUUID(as_uuid=True),
+        ForeignKey("complaints.id", name="fk_complaint_photos_complaint_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("image", LargeBinary, nullable=False),
+    Column("latitude", Float, nullable=False),
+    Column("longitude", Float, nullable=False),
+    Column("accuracy_m", Float, nullable=False),
+    Column("captured_at", DateTime(timezone=True), nullable=False),
+    Column("received_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("hidden_at", DateTime(timezone=True), nullable=True),
+    Column("hidden_by", String(128), nullable=True),
+    CheckConstraint("latitude BETWEEN -90 AND 90", name="valid_latitude"),
+    CheckConstraint("longitude BETWEEN -180 AND 180", name="valid_longitude"),
+    CheckConstraint("accuracy_m >= 0", name="valid_accuracy"),
+)
+
+complaint_photo_flags_table = Table(
+    "complaint_photo_flags",
+    metadata,
+    Column(
+        "complaint_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "complaints.id", name="fk_complaint_photo_flags_complaint_id", ondelete="CASCADE"
+        ),
+        primary_key=True,
+    ),
+    Column(
+        "citizen_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "citizen_accounts.id",
+            name="fk_complaint_photo_flags_citizen_id",
+            ondelete="CASCADE",
+        ),
+        primary_key=True,
+    ),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
 
 complaint_execution_evidence_table = Table(
     "complaint_execution_evidence",

@@ -9,19 +9,22 @@ Read with [PRD.md](PRD.md) (what and why), [ARCHITECTURE.md](ARCHITECTURE.md) (c
 | Backend | Python 3.11+, FastAPI, Pydantic 2, SQLAlchemy 2 async, asyncpg |
 | AI workflow | LangGraph |
 | Prediction | scikit-learn, XGBoost |
-| Database | PostgreSQL 16 or newer with `pgvector` |
+| Database | Supabase PostgreSQL (16 or newer) with `pgvector` |
 | Frontend | Next.js 15, React 19, TypeScript strict, Tailwind CSS 4 |
 | Migrations | Alembic, `0001` to `0009` applied and immutable |
-| Channels | Web, Telegram, WhatsApp Cloud API |
+| Channels | Web, Telegram, WhatsApp Cloud API, phone calls and SMS through Twilio |
+| Hosting | Database on Supabase; API and worker on Cloudflare Containers; frontend on Cloudflare Workers |
 
 ## 2. Runtime parts
 
 1. API server: `uvicorn app.main:app`.
 2. Worker: `python -m app.worker`. Retries notifications and refreshes recommendations.
 3. Frontend: Next.js.
-4. PostgreSQL.
+4. PostgreSQL on Supabase.
 
-The API needs a long-running Python process with native ML libraries, server-sent events and WebSockets. It does not fit Cloudflare Workers. The frontend can be hosted on Cloudflare.
+The API needs a long-running Python process with native ML libraries, server-sent events and WebSockets. It does not fit Supabase Edge Functions, which run only TypeScript with 2 seconds of CPU and 256 MB of memory, or a plain Cloudflare Worker. Supabase does not host web pages, so the frontend needs its own host.
+
+Only the backend and worker connect to Supabase, over `DATABASE_URL`. The project does not use Supabase Auth, Storage, Realtime or the Data API.
 
 ## 3. Data loading
 
@@ -111,5 +114,5 @@ Integration tests start their own temporary PostgreSQL. Only synthetic data is u
 | Webhook and work-order sender | Use `departments.mock_webhook_endpoint`; record every attempt |
 | Sentiment, severity, affected population | New columns through a new migration |
 | SLA model on the official history | 496 of 800 rows have a resolution date |
-| Voice intake | Speech to text for Marathi, Hindi and English |
+| Phone calls | Built with a simulated Twilio. Test real speech in Marathi, Hindi and English |
 | Langfuse | Keys and a public project |

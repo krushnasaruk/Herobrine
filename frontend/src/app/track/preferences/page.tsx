@@ -108,6 +108,7 @@ export default function CitizenPreferencesPage() {
               [
                 ["in_app_enabled", "On this website", "Under Alerts, when you are signed in"],
                 ["whatsapp_enabled", "On WhatsApp", "To the number you reported from, once WhatsApp is connected"],
+                ["sms_enabled", "By SMS", "To the number you called from, if you reported by phone"],
               ] as const
             ).map(([key, label, hint]) => (
               <label key={key} className="flex min-h-14 cursor-pointer items-start gap-4 py-3">

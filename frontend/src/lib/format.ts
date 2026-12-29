@@ -83,9 +83,10 @@ export function citizenConfirmed(c: {
 }
 
 export const CHANNEL_LABEL: Record<string, string> = {
-  web: "the website",
+  web: "the website or app",
   whatsapp: "WhatsApp",
   telegram: "Telegram",
+  voice: "a phone call",
   api: "another system",
 };
 

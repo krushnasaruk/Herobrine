@@ -6,8 +6,9 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,6 +18,8 @@ from app.core.errors import AuthenticationError, AuthorizationError
 from app.models.enums import CanonicalRole, Role, normalize_role
 
 REDACTED_VALUE = "[REDACTED]"
+# Held only by app accounts; unlike other citizen sessions they have a row in citizen_accounts.
+COMMUNITY_SCOPE = "community:member"
 
 DEFAULT_SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
@@ -144,6 +147,16 @@ def mask_phone(phone: str) -> str:
     prefix = "+" if stripped.startswith("+") else ""
     masked_len = max(len(digits_only) - 4, 4)
     return f"{prefix}{'*' * masked_len}{visible_digits}"
+
+
+# Ten or more digits in any script, also when split by spaces, dots, dashes or joiners.
+_LONG_NUMBER = re.compile(r"\+?\d(?:[\s().,/_\-\u2010-\u2015\u200b-\u200d]{0,4}\d){9,}")
+_EMAIL_OR_UPI = re.compile(r"[^\s@]+@[^\s@]+")
+
+
+def mask_public_text(value: str) -> str:
+    """Hide phone, Aadhaar and account numbers, emails and UPI IDs in text neighbours will read."""
+    return _LONG_NUMBER.sub("[number hidden]", _EMAIL_OR_UPI.sub("[contact hidden]", value))
 
 
 def mask_identifier(value: str, *, visible_tail: int = 4) -> str:
@@ -399,11 +412,32 @@ def verify_whatsapp_signature(
     return hmac.compare_digest(provided_hex, expected_hex)
 
 
+def verify_twilio_signature(
+    *,
+    url: str,
+    fields: Sequence[tuple[str, str]],
+    signature_header: str | None,
+    auth_token: str,
+) -> bool:
+    """Verify Twilio X-Twilio-Signature: base64 HMAC-SHA1 of the URL plus sorted form fields."""
+    if not signature_header:
+        return False
+    signed = url + "".join(f"{name}{value}" for name, value in sorted(set(fields)))
+    digest = hmac.new(auth_token.encode("utf-8"), signed.encode("utf-8"), hashlib.sha1).digest()
+    expected = base64.b64encode(digest)
+    return hmac.compare_digest(expected, signature_header.strip().encode("utf-8"))
+
+
+PASSWORD_HASH_ITERATIONS = 600_000
+
+
 def hash_password(password: str, *, salt_hex: str | None = None) -> str:
     """Derive a salted PBKDF2-HMAC-SHA256 credential hash string."""
     salt = bytes.fromhex(salt_hex) if salt_hex is not None else secrets.token_bytes(16)
-    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
-    return f"pbkdf2_sha256$120000${salt.hex()}${derived.hex()}"
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, PASSWORD_HASH_ITERATIONS
+    )
+    return f"pbkdf2_sha256${PASSWORD_HASH_ITERATIONS}${salt.hex()}${derived.hex()}"
 
 
 def verify_password(password: str, encoded_hash: str) -> bool:

@@ -15,7 +15,7 @@ from app.api.dependencies import (
 )
 from app.core.errors import AuthorizationError
 from app.core.logging import request_id_var
-from app.core.security import ActorContext
+from app.core.security import COMMUNITY_SCOPE, ActorContext
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.models.enums import Channel, Role
 from app.prediction.services.sla_prediction_service import SLAPredictionService
@@ -50,6 +50,10 @@ async def create_complaint(
             raise AuthorizationError("Students cannot submit complaints for another identity.")
         if actor.channel and payload.originating_channel.value != actor.channel.strip().lower():
             raise AuthorizationError("Students cannot submit complaints across channels.")
+        if COMMUNITY_SCOPE in actor.scopes:
+            raise AuthorizationError(
+                "Send this complaint from the app, with a photo.", code="photo_required"
+            )
 
     req_id = getattr(request.state, "request_id", None) or request_id_var.get()
     record = await complaint_service.create_complaint(payload, request_id=req_id)

@@ -9,13 +9,17 @@
 - AI may recommend next steps. Authorized workflows own proposals and require explicit citizen confirmation before closure.
 - The product name is TakrarSetu (since 2026-12-23). Technical identifiers keep `hackfusion`: logger, token issuer, database and its user, Docker user. Complaint IDs keep the `HF-` prefix.
 - Web, WhatsApp and Telegram use the shared intake and complaint workflow.
+- Phone calls: Twilio keypad webhooks, or a Sarvam voice agent using the web chat API. Both need paid accounts.
 - All pages share the landing page design. Rules are in [docs/UI-UX.md](docs/UI-UX.md).
+- The Flutter app (`mobile/`) has an area feed with votes. Citizens choose per complaint what is shared. Every app complaint needs a photo from the app's camera, never the gallery; sensitive categories need none. Neighbours see photos, only officers see the place. See [docs/COMMUNITY.md](docs/COMMUNITY.md).
 - Migrations `0001` to `0009` are never edited.
+- Hosting (2026-12-30): the database is on Supabase. FastAPI and the worker run on Cloudflare Containers, Next.js on Cloudflare Workers.
 
 ## Constraints
 
 - Judging uses unseen complaints. Do not hard-code categories or tune to the supplied history.
-- The backend cannot run on Cloudflare Workers.
+- The backend cannot run on Supabase Edge Functions or as a plain Cloudflare Worker. Supabase cannot host the frontend.
+- Keep the Supabase Data API off: the migrations do not enable row level security.
 - Emails and webhook IDs in the official files are placeholders. Never contact them.
 
 ## Traps
