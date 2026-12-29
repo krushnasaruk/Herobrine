@@ -321,6 +321,16 @@ export default function IncidentsPage() {
                         ]}
                       />
                     </div>
+                    <div className="mt-4 rounded border border-brand-200 bg-white p-4 text-[15px]">
+                      <p className="font-semibold">Advisory recurrence &amp; uncertainty</p>
+                      <p className="mt-1 text-iron">
+                        Linked complaints ({risk.linked_complaint_count}) represent reports
+                        associated with this single incident episode — not separate recurrence
+                        events. Statistical clustering and spike flags never prove root cause.
+                        {risk.spike_detected &&
+                          " A volume spike was detected; request an authorized officer inspection before taking action."}
+                      </p>
+                    </div>
                   </>
                 )}
               </div>

@@ -421,3 +421,102 @@ async def dispute_complaint_resolution(
         request_id=req_id,
     )
     return CitizenComplaintSummaryItem.from_record(updated)
+
+
+@staff_router.get("/staff/complaints/{complaint_id}/escalations")
+async def list_staff_complaint_escalations(
+    complaint_id: str,
+    request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+    ],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
+) -> dict[str, object]:
+    """Return full escalation history and effective deadline for authorized staff."""
+    from sqlalchemy import select
+
+    from app.database.tables import complaint_escalations_table
+
+    record = await workflow_service.enforce_complaint_department_scope(actor, complaint_id)
+    db = get_container(request).database_manager
+    if db is None:
+        return {"complaint_id": record.complaint_id, "items": [], "latest": None}
+    async with db.session_scope() as (session, _):
+        rows = (
+            (
+                await session.execute(
+                    select(complaint_escalations_table)
+                    .where(complaint_escalations_table.c.complaint_id == record.complaint_id)
+                    .order_by(complaint_escalations_table.c.sequence.asc())
+                )
+            )
+            .mappings()
+            .all()
+        )
+    items = [
+        {
+            "sequence": int(row["sequence"]),
+            "level": int(row["level"]),
+            "trigger_reason": str(row["trigger_reason"]),
+            "previous_owner": row["previous_owner"],
+            "owner_id": row["owner_id"],
+            "original_due_at": row["original_due_at"].isoformat(),
+            "previous_due_at": row["previous_due_at"].isoformat(),
+            "due_at": row["due_at"].isoformat() if row["due_at"] else None,
+            "human_intervention_required": int(row["level"]) >= 3 or row["owner_id"] is None,
+            "created_at": row["created_at"].isoformat(),
+        }
+        for row in rows
+    ]
+    return {
+        "complaint_id": record.complaint_id,
+        "items": items,
+        "latest": items[-1] if items else None,
+    }
+
+
+@citizen_router.get("/complaints/{complaint_id}/escalations")
+async def list_citizen_complaint_escalations(
+    complaint_id: str,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(require_roles(Role.STUDENT))],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
+) -> dict[str, object]:
+    """Return redacted escalation level and effective deadline without staff identities."""
+    from sqlalchemy import select
+
+    from app.database.tables import complaint_escalations_table
+
+    record = await workflow_service.get_citizen_complaint_detail(actor, complaint_id)
+    db = get_container(request).database_manager
+    if db is None:
+        return {"complaint_id": record.complaint_id, "items": [], "latest": None}
+    async with db.session_scope() as (session, _):
+        rows = (
+            (
+                await session.execute(
+                    select(complaint_escalations_table)
+                    .where(complaint_escalations_table.c.complaint_id == record.complaint_id)
+                    .order_by(complaint_escalations_table.c.sequence.asc())
+                )
+            )
+            .mappings()
+            .all()
+        )
+    items = [
+        {
+            "level": int(row["level"]),
+            "trigger_reason": str(row["trigger_reason"]),
+            "effective_due_at": row["due_at"].isoformat() if row["due_at"] else None,
+            "original_due_at": row["original_due_at"].isoformat(),
+            "awaiting_human_review": int(row["level"]) >= 3 or row["owner_id"] is None,
+            "recorded_at": row["created_at"].isoformat(),
+        }
+        for row in rows
+    ]
+    return {
+        "complaint_id": record.complaint_id,
+        "items": items,
+        "latest": items[-1] if items else None,
+    }

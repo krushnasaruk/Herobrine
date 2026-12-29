@@ -8,7 +8,13 @@ interface EvidenceItem {
   evidence_id: string;
   filename: string;
   byte_count: number;
+  uploaded_at?: string;
   role?: string;
+  verification?: {
+    provenance?: string;
+    claimed_capture_time?: string | null;
+    claimed_location?: string | null;
+  } | null;
 }
 
 export interface ExecutionWorkspace {
@@ -21,11 +27,15 @@ export interface ExecutionWorkspace {
     evidence_ids: string[];
     decision: "approved" | "changes_requested" | null;
     remarks: string | null;
+    policy_version?: string | null;
     assessment?: {
       observation: string;
       inconsistencies: string[];
       matching_evidence: string[];
+      missing?: string[];
       uncertainty: string;
+      recommended_action?: string;
+      override_reason?: string | null;
     } | null;
   } | null;
 }
@@ -79,6 +89,21 @@ export default function ExecutionReview({
             <li key={item.evidence_id} className="flex items-center justify-between gap-4 py-2">
               <span className="min-w-0 break-all">
                 {item.filename} ({Math.ceil(item.byte_count / 1024)} KB) {item.role?.replaceAll("_", " ")}
+                {item.verification?.provenance && (
+                  <span className="ml-2 text-xs text-iron">
+                    · {item.verification.provenance.replaceAll("_", " ")}
+                  </span>
+                )}
+                {item.verification?.claimed_capture_time && (
+                  <span className="ml-2 text-xs text-iron">
+                    · captured {item.verification.claimed_capture_time}
+                  </span>
+                )}
+                {item.verification?.claimed_location && (
+                  <span className="ml-2 text-xs text-iron">
+                    · loc {item.verification.claimed_location}
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -177,8 +202,16 @@ export default function ExecutionReview({
           {review.assessment && (
             <div className="space-y-1 text-sm">
               <p>{review.assessment.observation}</p>
-              {[...review.assessment.inconsistencies, ...review.assessment.matching_evidence].map(
+              {[
+                ...review.assessment.inconsistencies,
+                ...review.assessment.matching_evidence,
+                ...(review.assessment.missing ?? []).map((m) => `missing_${m}`),
+              ].map(
                 (issue) => <p key={issue}>{issue.replaceAll("_", " ")}</p>,
+              )}
+              {review.policy_version && <p className="text-iron">Policy version: {review.policy_version}</p>}
+              {review.assessment.override_reason && (
+                <p className="text-iron">Override reason: {review.assessment.override_reason}</p>
               )}
               <p>{review.assessment.uncertainty}</p>
             </div>

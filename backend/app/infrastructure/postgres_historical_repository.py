@@ -782,6 +782,29 @@ class PostgreSQLHistoricalRepository:
             .correlate(complaint)
             .exists()
         )
+        sibling_link = link.alias("sibling_link")
+        sibling_complaint = complaint.alias("sibling_complaint")
+        sibling_policy = policy.alias("sibling_policy")
+        protected_sibling = (
+            select(sibling_link.c.id)
+            .join(
+                sibling_complaint,
+                sibling_complaint.c.complaint_id == sibling_link.c.complaint_id,
+            )
+            .join(
+                sibling_policy,
+                sibling_policy.c.complaint_id == sibling_complaint.c.complaint_id,
+            )
+            .where(
+                sibling_link.c.incident_id == incident.c.incident_id,
+                or_(
+                    sibling_policy.c.sensitive.is_(True),
+                    sibling_policy.c.identity_hiding_required.is_(True),
+                ),
+            )
+            .correlate(incident)
+            .exists()
+        )
         query = (
             select(complaint, incident.c.incident_id, incident.c.incident_reference)
             .join(link, link.c.complaint_id == complaint.c.complaint_id)
@@ -792,6 +815,7 @@ class PostgreSQLHistoricalRepository:
                 complaint.c.created_at >= earliest,
                 incident.c.status.in_(["open", "monitoring"]),
                 ~protected,
+                ~protected_sibling,
                 confirmed,
             )
             .order_by(complaint.c.created_at.desc())

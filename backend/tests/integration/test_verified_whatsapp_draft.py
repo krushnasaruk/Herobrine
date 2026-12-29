@@ -88,7 +88,9 @@ def test_signed_draft_resume_expiration_and_concurrent_confirmation(tmp_path: Pa
             first_token = latest_token()
             assert client.get(f"{drafts}/redeem", params={"token": first_token}).status_code == 405
             clock_file.write_text((now + timedelta(seconds=61)).isoformat(), encoding="utf-8")
-            assert client.post(f"{drafts}/redeem", json={"token": first_token}).status_code == 401
+            expired_res = client.post(f"{drafts}/redeem", json={"token": first_token})
+            assert expired_res.status_code == 401
+            assert expired_res.headers.get("cache-control") == "private, no-store"
 
             assert send("RESUME", sender="15550100002").status_code == 200
             assert latest_token() == first_token

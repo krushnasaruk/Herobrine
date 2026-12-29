@@ -389,3 +389,121 @@ async def moderate(
             )
         )
     return {"state": state}
+
+
+class PublicTimelineEvent(BaseModel):
+    kind: str
+    summary: str
+    timestamp: datetime
+
+
+@router.get("/incidents/{incident_id}/timeline", response_model=list[PublicTimelineEvent])
+async def public_incident_timeline(
+    incident_id: UUID,
+    request: Request,
+) -> list[PublicTimelineEvent]:
+    """Return structured privacy-safe lifecycle events (raw evidence bytes remain staff-only)."""
+    db = get_container(request).database_manager
+    if db is None:
+        return []
+    async with db.session_scope() as (session, _):
+        row = (
+            (
+                await session.execute(
+                    _eligible().where(incidents_table.c.incident_id == incident_id)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise NotFoundError("Public incident not found.")
+        approved_comments = (
+            (
+                await session.execute(
+                    select(interactions.c.created_at)
+                    .where(
+                        interactions.c.incident_id == incident_id,
+                        interactions.c.kind == "comment",
+                        interactions.c.state == "active",
+                    )
+                    .order_by(interactions.c.created_at.asc())
+                    .limit(20)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    events = [
+        PublicTimelineEvent(
+            kind="incident_reported",
+            summary=f"{int(row['reports'])} citizen report(s) linked in {row['area']}.",
+            timestamp=row["last_reported_at"],
+        ),
+        PublicTimelineEvent(
+            kind="status",
+            summary=f"Current status: {row['status']}. Raw evidence remains private.",
+            timestamp=row["last_reported_at"],
+        ),
+    ]
+    for ts in approved_comments:
+        events.append(
+            PublicTimelineEvent(
+                kind="comment_approved",
+                summary="Moderator approved a community update.",
+                timestamp=ts,
+            )
+        )
+    events.sort(key=lambda item: item.timestamp)
+    return events
+
+
+@router.get("/my-follows")
+async def list_my_follows(
+    request: Request,
+    actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
+) -> list[dict[str, str]]:
+    """Return the verified citizen's active followed incidents (honors unfollow immediately)."""
+    if (
+        actor is None
+        or actor.role != Role.STUDENT
+        or actor.channel != "whatsapp"
+        or "community:participate" not in actor.scopes
+        or not actor.actor_id.startswith("verified-whatsapp:")
+    ):
+        raise AuthorizationError("Verify WhatsApp ownership before viewing followed incidents.")
+    signing = get_container(request).settings.auth_signing_secret
+    if signing is None:
+        raise ServiceUnavailableError("Community sessions are unavailable.")
+    db = get_container(request).database_manager
+    if db is None:
+        return []
+    visible = _eligible().subquery()
+    async with db.session_scope() as (session, _):
+        candidates = (await session.execute(select(visible))).mappings().all()
+        followed_rows = []
+        for row in candidates:
+            inc_id = row["incident_id"]
+            participant = hmac.digest(
+                signing.get_secret_value().encode(),
+                f"community:{inc_id}:{actor.actor_id}".encode(),
+                "sha256",
+            ).hex()
+            active = await session.scalar(
+                select(interactions.c.id).where(
+                    interactions.c.incident_id == inc_id,
+                    interactions.c.participant == participant,
+                    interactions.c.kind == "follow",
+                    interactions.c.state == "active",
+                )
+            )
+            if active is not None:
+                followed_rows.append(
+                    {
+                        "incident_id": str(inc_id),
+                        "reference": str(row["reference"]),
+                        "area": str(row["area"]),
+                        "status": str(row["status"]),
+                    }
+                )
+    return followed_rows

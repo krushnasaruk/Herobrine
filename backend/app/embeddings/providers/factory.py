@@ -74,6 +74,24 @@ def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
             dimensions=settings.embedding_dimensions,
         )
 
+    if settings.embedding_provider == "local_disk":
+        from app.embeddings.providers.local_disk import LocalDiskEmbeddingProvider
+
+        model_dir = (getattr(settings, "embedding_local_model_dir", None) or "").strip()
+        if not model_dir:
+            return UnavailableEmbeddingProvider(
+                provider_name="local_disk",
+                model_name=settings.embedding_model,
+                dimensions=settings.embedding_dimensions,
+                reason="Configured local embedding model directory is empty.",
+                code="local_embedding_model_missing",
+            )
+        return LocalDiskEmbeddingProvider(
+            model_dir=model_dir,
+            model_name=settings.embedding_model,
+            dimensions=settings.embedding_dimensions,
+        )
+
     resolved_key = settings.embedding_api_key or settings.ai_api_key
     resolved_base_url = settings.embedding_base_url or settings.ai_base_url
     if resolved_key is None or not resolved_base_url:

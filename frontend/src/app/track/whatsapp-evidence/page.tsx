@@ -33,6 +33,8 @@ export default function WhatsAppEvidencePage() {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [storageFailed, setStorageFailed] = useState(false);
+  const [geoStatus, setGeoStatus] = useState("");
+  const [dupCandidates, setDupCandidates] = useState<{ title?: string; incident_reference?: string; match_reason?: string }[]>([]);
 
   useEffect(() => {
     const code = window.location.hash.slice(1);
@@ -162,6 +164,41 @@ export default function WhatsAppEvidencePage() {
             <input className="input" required minLength={2} value={draft.location}
               onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
           </label>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => {
+              if (!navigator.geolocation) {
+                setGeoStatus("Location API unavailable; enter landmark manually.");
+                return;
+              }
+              setGeoStatus("Requesting optional location…");
+              navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                  const approx = `GPS ~${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
+                  setDraft((prev) => prev ? { ...prev, location: prev.location || approx } : prev);
+                  setGeoStatus("Location captured locally (never shown publicly).");
+                },
+                () => setGeoStatus("Location permission denied; please confirm landmark manually."),
+                { enableHighAccuracy: false, timeout: 6000 },
+              );
+            }}>Share optional location</button>
+            {geoStatus && <span className="text-iron">{geoStatus}</span>}
+          </div>
+          {draft.category && draft.geography && (
+            <div className="space-y-2 text-sm">
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void run(async () => {
+                const res = await apiFetch<{ candidates?: typeof dupCandidates }>(
+                  `${PATH}/duplicate-preview?category_code=${encodeURIComponent(draft.category)}&unit_id=${encodeURIComponent(draft.geography)}`,
+                  { token: draft.token },
+                );
+                setDupCandidates(res.candidates ?? []);
+              })}>Check for similar active incidents</button>
+              {dupCandidates.length > 0 && (
+                <Notice tone="success">
+                  Similar reported issues found ({dupCandidates.length}). You may still submit a new complaint with its own ID.
+                </Notice>
+              )}
+            </div>
+          )}
           <PolicyQuestionInputs fields={fields} values={draft.answers} onChange={(key, value) =>
             setDraft({ ...draft, answers: { ...draft.answers, [key]: value } })} />
           <label className="block">

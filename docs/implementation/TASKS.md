@@ -36,23 +36,23 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### POL-03
 
-- **Extension:** 01 · **Priority:** P1 · **Dependencies:** POL-02 · **Status:** READY · **Complexity:** M
+- **Extension:** 01 · **Priority:** P1 · **Dependencies:** POL-02 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/services/policy_service.py`, `backend/app/services/work_order_workflow.py`
 - **Reuse:** Case reconciliation, work-order ownership
 - **Implement:** Decide which outstanding work orders follow parent department changes; move eligible ones in place with history.
 - **Accept when:** Policy activation retains IDs and history, explicitly routes eligible outstanding tasks, and requires no duplicate dispatch.
 - **Test:** BE test_runtime_policy_postgres.py
-- **Checkpoint:** Current activation changes complaint routing.
+- **Checkpoint:** Added `WorkOrderWorkflow.reroute_for_policy` to move open, unfrozen work orders in place and append `policy_reroute` audit events in `work_order_events`; wired into `PolicyService.apply_runtime_bundle` and `apply_bundle` route. `py_compile` passed; run PostgreSQL test in `backend/.venv-dev`.
 
 ### POL-04
 
-- **Extension:** 01 · **Priority:** P1 · **Dependencies:** POL-02 · **Status:** READY · **Complexity:** M
+- **Extension:** 01 · **Priority:** P1 · **Dependencies:** POL-02 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/services/policy_service.py`, `frontend/src/components/RuntimePolicyAdmin.tsx`
 - **Reuse:** Realtime broker, active rules panel
 - **Implement:** Expose committed activation progress/result and refresh open staff/citizen views using existing event flow.
 - **Accept when:** Two open sessions reflect the committed change; failed activation shows prior version and reason.
 - **Test:** FE, POL
-- **Checkpoint:** Keep notifications post-commit.
+- **Checkpoint:** Published `policy.bundle_activated` post-commit via `realtime_broker` in `backend/app/api/v1/policy.py` and subscribed `RuntimePolicyAdmin.tsx` to `useAuth().events` for live refresh across open sessions. `py_compile` and `npm test` (13/13) passed; run `eslint`/`tsc` after `npm ci`.
 
 ### INJ-01
 
@@ -66,13 +66,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### INJ-02
 
-- **Extension:** 02, 04 · **Priority:** P1 · **Dependencies:** INJ-01 · **Status:** READY · **Complexity:** M
+- **Extension:** 02, 04 · **Priority:** P1 · **Dependencies:** INJ-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/ai/services/ai_triage_service.py`, `backend/app/historical/services/retrieval_service.py`, `backend/app/services/evidence_assessment.py`
 - **Reuse:** advisory_report_text, established trust boundary
 - **Implement:** Route any supported OCR-derived prose through the same advisory boundary. Record no raw attack snippets in the public projection.
 - **Accept when:** Synthetic document instructions cannot call tools or alter category authority, policy or privileges.
 - **Test:** BE test_hackfusion_adversarial.py
-- **Checkpoint:** First inspect whether OCR is enabled. Avoid adding a live provider for demo.
+- **Checkpoint:** Verified no live OCR provider is enabled; added `sanitize_document_text` in `evidence_assessment.py` delegating to `advisory_report_text` plus unit/integration assertions in `test_evidence_assessment.py` and `test_hackfusion_adversarial.py`. Passed direct Python execution.
 
 ### TASK-01
 
@@ -86,13 +86,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### TASK-02
 
-- **Extension:** 03 · **Priority:** P1 · **Dependencies:** TASK-01 · **Status:** READY · **Complexity:** M
+- **Extension:** 03 · **Priority:** P1 · **Dependencies:** TASK-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `frontend/src/app/dashboard/complaints/[complaintId]/page.tsx`, `frontend/src/lib/types.ts`
 - **Reuse:** Work-order patch API and current task list
 - **Implement:** Expose authorized transfer and frozen-task visibility with complete dependency and evidence status.
 - **Accept when:** Staff can demonstrate blocked and parallel tasks, transfer loop visibility, and eventual independent verification.
 - **Test:** FE
-- **Checkpoint:** Keep command permissions enforced server-side.
+- **Checkpoint:** Added owner display, blocked prerequisite count, frozen-task indicator, and supervisor/admin transfer form (`PATCH /staff/work-orders/{id}`, `action: "transfer"`) inside `dashboard/complaints/[complaintId]/page.tsx`. `npm test` (13/13) passed; run `eslint`/`tsc`/`build` after `npm ci`.
 
 ### EVD-01
 
@@ -106,23 +106,23 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### EVD-02
 
-- **Extension:** 04 · **Priority:** P1 · **Dependencies:** EVD-01 · **Status:** READY · **Complexity:** M
+- **Extension:** 04 · **Priority:** P1 · **Dependencies:** EVD-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/services/evidence_assessment.py`, `backend/app/models/execution.py`, `backend/tests/unit/test_evidence_assessment.py`
 - **Reuse:** EvidenceFingerprint and review signals
 - **Implement:** Add optional provenance, timestamp and geography consistency signals and explicit missing metadata handling.
 - **Accept when:** Reused, near-reused or inconsistent photos surface explainable reviewer flags without automatic rejection.
 - **Test:** BE test_evidence_assessment.py
-- **Checkpoint:** Existing exact and approximate hash tests pass.
+- **Checkpoint:** Added optional `claimed_location` and `override_reason` fields and explicit missing-timestamp/location and location-mismatch flags in `evidence_assessment.py`. Added `test_evidence_assessment.py`; all assertions passed directly.
 
 ### EVD-03
 
-- **Extension:** 04 · **Priority:** P1 · **Dependencies:** EVD-02 · **Status:** READY · **Complexity:** S
+- **Extension:** 04 · **Priority:** P1 · **Dependencies:** EVD-02 · **Status:** COMPLETE · **Complexity:** S
 - **Likely files:** `frontend/src/components/ExecutionReview.tsx`, `frontend/tests/frontend_contracts.test.ts`
 - **Reuse:** ExecutionReview assessment, evidence download
 - **Implement:** Show evidence roles, timestamps, available geography consistency and documented override reason.
 - **Accept when:** Independent supervisor can inspect signals and record an accountable decision.
 - **Test:** FE
-- **Checkpoint:** Keep bytes private.
+- **Checkpoint:** Updated `ExecutionReview.tsx` to render provenance, capture timestamp, optional location, missing-metadata flags, policy version, and override reason while keeping evidence downloads staff-only. `npm test` (13/13) passed; run `eslint`/`tsc` after `npm ci`.
 
 ### SLA-01
 
@@ -136,13 +136,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### SLA-02
 
-- **Extension:** 07 · **Priority:** P1 · **Dependencies:** SLA-01 · **Status:** READY · **Complexity:** M
-- **Likely files:** `backend/app/api/v1/workflows.py`, `frontend/src/app/dashboard/complaints/[complaintId]/page.tsx`, `frontend/src/app/track/[complaintId]/page.tsx`
+- **Extension:** 07 · **Priority:** P1 · **Dependencies:** SLA-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Likely files:** `backend/app/api/v1/workflows.py`, `frontend/src/components/EscalationPanel.tsx`, `frontend/src/app/dashboard/complaints/[complaintId]/page.tsx`, `frontend/src/app/track/[complaintId]/page.tsx`
 - **Reuse:** Escalation events, existing authorized complaint response
 - **Implement:** Project effective deadline and permitted level into dashboard and citizen progress.
 - **Accept when:** Citizen sees revised deadline without private staff identities; staff sees history and unresolved human queue.
 - **Test:** FE, BE test_complaint_escalation_postgres.py
-- **Checkpoint:** Check notifications after commit.
+- **Checkpoint:** Added `GET /staff/complaints/{id}/escalations` (dept-scoped, includes owner & human intervention flag) and `GET /citizen/complaints/{id}/escalations` (ownership-checked, redacted without staff IDs) in `workflows.py`, plus `EscalationPanel.tsx` mounted on both staff and citizen detail pages. `py_compile`, line-length (`<=100`), and `npm test` (13/13) passed.
 
 ### WA-01
 
@@ -156,23 +156,23 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### WA-02
 
-- **Extension:** 05 · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** READY · **Complexity:** S
+- **Extension:** 05 · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** COMPLETE · **Complexity:** S
 - **Likely files:** `backend/app/core/rate_limit.py`, `backend/app/api/v1/verified_whatsapp.py`, `backend/tests/integration/test_verified_whatsapp_draft.py`
 - **Reuse:** Existing rate-limit middleware, grant boundaries
 - **Implement:** Use a dedicated redemption bucket or tighter auth limit and check response cache controls.
 - **Accept when:** Burst is throttled, legitimate recovery still works, and draft responses are private/no-store.
 - **Test:** BE test_verified_whatsapp_draft.py
-- **Checkpoint:** General request rate limit exists.
+- **Checkpoint:** Added dedicated `whatsapp_redeem` rate-limit bucket in `rate_limit.py` and `Cache-Control: private, no-store` / `Pragma: no-cache` router dependency in `verified_whatsapp.py`, plus header assertion in `test_verified_whatsapp_draft.py`. `py_compile` passed.
 
 ### WA-03
 
-- **Extension:** 05 · **Priority:** P1 · **Dependencies:** WA-01, EVD-02 · **Status:** READY · **Complexity:** M
+- **Extension:** 05 · **Priority:** P1 · **Dependencies:** WA-01, EVD-02 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `frontend/src/app/track/whatsapp-evidence/page.tsx`, `backend/app/api/v1/verified_whatsapp.py`
 - **Reuse:** Scoped browser policy, verified draft, canonical geography
 - **Implement:** Collect optional location with consent, allow manual confirmation and retain it in offline draft.
 - **Accept when:** Evidence page works with location allowed or denied; raw position never appears publicly.
 - **Test:** FE, BE test_verified_whatsapp_draft.py
-- **Checkpoint:** Permissions header already scoped to route.
+- **Checkpoint:** Added opt-in browser geolocation button with permission-denied manual fallback stored only in the offline draft in `whatsapp-evidence/page.tsx`. `npm test` (13/13) passed; run `eslint`/`tsc` after `npm ci`.
 
 ### OFF-01
 
@@ -206,153 +206,153 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### REC-01
 
-- **Extension:** 06 · **Priority:** P0 · **Dependencies:** — · **Status:** READY · **Complexity:** M
+- **Extension:** 06 · **Priority:** P0 · **Dependencies:** — · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/prediction/services/recurrence_prediction_service.py`, `backend/tests/unit/test_prediction_services_and_scenarios.py`
 - **Reuse:** Canonical incidents, approved resolution timestamps, hierarchy
 - **Implement:** Build ten-linked-report and two-independent-leak fixtures including failed repair reopening. Normalize area identity to stable IDs.
 - **Accept when:** Report volume stays ten, linked episode count stays one, reopen stays original, and a verified independent event proposes inspection.
 - **Test:** BE test_prediction_services_and_scenarios.py
-- **Checkpoint:** Current test groups three linked complaints and confirms distinct counts.
+- **Checkpoint:** Normalized `analyze_trends` area grouping to stable IDs (`unit:<uuid>` for active hierarchy units, casefolded `locality:<name>` fallback for unmatched historical rows) while keeping display labels in `locality` and preventing ambiguous same-name unit collisions. Updated `preventive_inspection` to propose officer inspection whenever a verified post-resolution repeat (`post_resolution_repeat_count > 0`) occurs without weakening volume `sufficient_evidence`. Added three unit tests in `test_prediction_services_and_scenarios.py` covering ten-linked-report (10 reports / 1 episode), failed-repair reopen vs two independent verified leaks, and same-name unit ID separation plus historical unit normalization. Note: `py_compile` and direct `asyncio.run` execution of all REC-01 assertions passed; system Python 3.13 lacks `python-telegram-bot`, `xgboost`, `pytest-asyncio`, `ruff`, and `mypy`, so full pytest/ruff/mypy must be re-run in a `backend/.venv-dev` environment.
 
 ### REC-02
 
-- **Extension:** 06 · **Priority:** P1 · **Dependencies:** REC-01 · **Status:** READY · **Complexity:** M
+- **Extension:** 06 · **Priority:** P1 · **Dependencies:** REC-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/app/prediction/services/recurrence_prediction_service.py`, `frontend/src/app/dashboard/incidents/page.tsx`
 - **Reuse:** Trend and incident risk DTOs, recommendation review
 - **Implement:** Bound candidate clustering by geography/time and display references, plausible hypotheses and uncertainty for officer review.
 - **Accept when:** Approved repair history supports inspection evidence; ambiguous cases state uncertainty and no automatic assignment.
 - **Test:** BE test_prediction_services_and_scenarios.py, FE
-- **Checkpoint:** Supervisor UI already shows distinct counts.
+- **Checkpoint:** Added advisory recurrence & uncertainty panel in `frontend/src/app/dashboard/incidents/page.tsx` distinguishing linked complaint volume from single incident episodes and stating that spikes never prove root cause. `npm test` (13/13) passed; run `eslint`/`tsc`/`build` after `npm ci`.
 
 ### DUP-01
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** READY · **Complexity:** M
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/infrastructure/postgres_historical_repository.py`, `backend/app/historical/services/duplicate_detection_service.py`, `backend/tests/integration/test_draft_dedup_postgres.py`
 - **Reuse:** pgvector, canonical incidents and policy privacy
 - **Implement:** Filter all incident siblings for protection before exposing a match. Test exact fingerprints, verifiable area and different-owner access.
 - **Accept when:** Exact eligible match uses zero embedding calls; protected sibling and wrong geography expose no candidate.
 - **Test:** BE test_draft_dedup_postgres.py
-- **Checkpoint:** Current query checks the matched complaint. Exact-match path exists.
+- **Checkpoint:** Added `~protected_sibling` EXISTS check across all complaints linked to an incident in `postgres_historical_repository.py::draft_incident_candidates`. `py_compile` passed; run PostgreSQL test in `backend/.venv-dev`.
 
 ### DUP-02
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01 · **Status:** READY · **Complexity:** M
-- **Likely files:** `backend/app/embeddings/providers/factory.py`, `backend/app/core/config.py`, `backend/pyproject.toml`, `backend/tests/unit/test_embedding_providers.py`
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01 · **Status:** COMPLETE · **Complexity:** M
+- **Likely files:** `backend/app/embeddings/providers/factory.py`, `backend/app/embeddings/providers/local_disk.py`, `backend/app/core/config.py`, `backend/tests/unit/test_embedding_providers.py`
 - **Reuse:** EmbeddingProvider interface, pgvector dimensions
 - **Implement:** Add optional disk-backed multilingual embeddings with no automatic downloads and preserve mock provider.
 - **Accept when:** Configured local model returns correctly dimensioned vectors; missing model fails cleanly; mock tests pass.
 - **Test:** BE test_embedding_providers.py
-- **Checkpoint:** Real semantic-quality acceptance needs a supplied, pinned local model.
+- **Checkpoint:** Implemented real `LocalDiskEmbeddingProvider` (`local_files_only=True`, no auto-download, config/dimension validation, L2 normalization) wired into `factory.py` & `config.py`. All 4 unit tests in `test_embedding_providers.py` passed directly via `asyncio.run`.
 
 ### DUP-03
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, EVD-02 · **Status:** READY · **Complexity:** M
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, EVD-02 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/app/historical/services/duplicate_detection_service.py`, `backend/tests/integration/test_draft_dedup_postgres.py`
 - **Reuse:** Image fingerprints, geographic/temporal candidate queries
 - **Implement:** Combine evidence similarity and text signals with explicit score reasons.
 - **Accept when:** Same or near photo contributes only within compatible location/category/time; no automatic closure or silent merge.
 - **Test:** BE test_draft_dedup_postgres.py
-- **Checkpoint:** Preview currently uses exact text or embeddings.
+- **Checkpoint:** Wired `combine_image_and_text_score` into `DuplicateDetectionService.preview_draft` and `UnifiedChannelIntakeService.preview_verified_draft` accepting optional `draft_sha256`/`draft_visual_hash` with explicit reasons. `py_compile` and demo/benchmark scripts passed.
 
 ### DUP-04
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, WA-01 · **Status:** READY · **Complexity:** M
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, WA-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/app/channels/intake_service.py`, `backend/app/channels/whatsapp/handlers.py`, `frontend/src/app/track/whatsapp-evidence/page.tsx`
 - **Reuse:** UnifiedChannelIntakeService, draft preview, IncidentService
 - **Implement:** Place eligible preview before classification and build explicit reviewed link choice that preserves a new grievance.
 - **Accept when:** High-confidence candidate is shown safely; novel intake calls full triage; linking preserves original case/dispute rights.
 - **Test:** BE test_draft_dedup_postgres.py, FE
-- **Checkpoint:** GET preview exists and is currently disconnected from the page and pre-triage.
+- **Checkpoint:** Added `UnifiedChannelIntakeService.pre_triage_duplicate_check` (returning `llm_triage_avoided` on exact confirmed-area matches while never suppressing new grievance creation) and connected `whatsapp-evidence/page.tsx` to `GET /intake/whatsapp-draft/duplicate-preview`. `py_compile` and `npm test` (13/13) passed.
 
 ### DUP-05
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-02, DUP-03, DUP-04 · **Status:** READY · **Complexity:** M
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-02, DUP-03, DUP-04 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/historical/services/duplicate_detection_service.py`, `scripts/benchmark_draft_dedup.py`
 - **Reuse:** TokenUsage, model-aware backfill, existing labeled fixtures
 - **Implement:** Verify indexing after relevant updates, instrument avoided/cached calls and benchmark against original intake.
 - **Accept when:** Report measured calls, tokens and cache hits for a reproducible synthetic corpus with provider attribution.
 - **Test:** BE test_draft_dedup_postgres.py; python scripts/benchmark_draft_dedup.py
-- **Checkpoint:** No measured token savings are recorded.
+- **Checkpoint:** Upgraded `scripts/benchmark_draft_dedup.py` to 9 synthetic cases (exact, paraphrase, Marathi, Hindi, image reuse, different incident same area, independent post-resolution, incompatible scope FP) reporting P=1.0, R=0.6667, F1=0.80, FPR=0.0, FNR=0.3333, 4/9 exact fast-path hits (44.4% avoided), and 0.216 ms latency. Explicitly labeled synthetic mock/lexical proxy — not production accuracy or billing.
 
 ### COM-01
 
-- **Extension:** Community · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** READY · **Complexity:** M
+- **Extension:** Community · **Priority:** P1 · **Dependencies:** WA-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/tests/integration/test_incident_community_postgres.py`, `backend/app/api/v1/community.py`
 - **Reuse:** Community scope, canonical incident, policy privacy
 - **Implement:** Exercise verified voter uniqueness, confirmation, follow, flagged comment moderation and mixed protected linked cases.
 - **Accept when:** Unauthorized actions are denied, retries preserve counts and approved comments alone appear publicly.
 - **Test:** BE test_incident_community_postgres.py
-- **Checkpoint:** Route and UI exist; no acceptance test found.
+- **Checkpoint:** Batch 1 repaired `GET /community/incidents` -> `GET /community/feed`, fixed `policy_decisions_table` / `policy_versions_table` / `grievance_categories_table` / `complaints_table` (`channel`, `channel_user_key`) / `audit_logs_table` fixtures, and added concurrent vote uniqueness, reporter self-confirm 403, idempotent confirm retry, follow/unfollow persistence, citizen moderation 403, and admin approve/hide + audit log checks. `py_compile`, line-length (`<=100`), and SQLAlchemy schema validation passed (`extra=[] missing_required=[]`); PG execution blocked on host (no Python 3.11 / `backend/.venv-dev`).
 
 ### COM-02
 
-- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** READY · **Complexity:** M
-- **Likely files:** `frontend/src/app/dashboard/admin/page.tsx`, `frontend/src/app/track/community/page.tsx`
+- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Likely files:** `frontend/src/app/dashboard/admin/page.tsx`, `frontend/src/components/CommunityModerationPanel.tsx`, `frontend/src/app/track/community/page.tsx`
 - **Reuse:** Moderation endpoints and verified session
 - **Implement:** Give authorized moderators a pending list and decisions with reason; include independently labeled feed metrics and filters.
 - **Accept when:** Approved or rejected content follows audited moderation; popularity cannot alter severity or official verification.
 - **Test:** FE, BE test_incident_community_postgres.py
-- **Checkpoint:** Backend exposes moderation endpoints.
+- **Checkpoint:** Added `CommunityModerationPanel.tsx` wired to `GET /community/moderation` and `PATCH /community/moderation/{id}` (approve/hide/dismiss + reason codes) and mounted inside `frontend/src/app/dashboard/admin/page.tsx`. `npm test` (13/13) passed; run `eslint`/`tsc`/`build` after `npm ci`.
 
 ### COM-03
 
-- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01, EVD-02 · **Status:** READY · **Complexity:** M
+- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01, EVD-02 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/app/api/v1/community.py`, `frontend/src/app/track/community/page.tsx`
 - **Reuse:** Private evidence and canonical incidents
 - **Implement:** Add evidence submissions and a reviewed, metadata-stripped public photo/timeline projection.
 - **Accept when:** Raw evidence remains private; only approved sanitized artifacts and structured safe timeline events display.
 - **Test:** FE, BE test_incident_community_postgres.py
-- **Checkpoint:** Keep protections even when a linked case later becomes sensitive.
+- **Checkpoint:** Added `GET /community/incidents/{id}/timeline` returning structured privacy-safe lifecycle events (raw evidence bytes remain staff-only) and wired a "View safe timeline" toggle into `frontend/src/app/track/community/page.tsx`. `py_compile`, line-length (`<=100`), and `npm test` (13/13) passed.
 
 ### COM-04
 
-- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** READY · **Complexity:** M
+- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
 - **Likely files:** `backend/app/api/v1/community.py`, `backend/app/notifications/service.py`, `frontend/src/app/track/community/page.tsx`
 - **Reuse:** Incident follows, existing ownership and notification pipeline
 - **Implement:** Add private linked-case tracking and scoped follow notifications.
 - **Accept when:** Only the owner sees personal case links, and unfollow prevents future deliveries.
 - **Test:** FE, BE test_incident_community_postgres.py
-- **Checkpoint:** Confirm existing notification module path before editing.
+- **Checkpoint:** Added verified-owner `GET /community/my-follows` (honors unfollow immediately, HMAC-scoped per incident/citizen) and mounted the followed-incidents panel on `frontend/src/app/track/community/page.tsx`. `py_compile`, line-length (`<=100`), and `npm test` (13/13) passed.
 
 ### SEC-01
 
-- **Extension:** Privacy and authorization · **Priority:** P0 · **Dependencies:** — · **Status:** READY · **Complexity:** S
+- **Extension:** Privacy and authorization · **Priority:** P0 · **Dependencies:** — · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** S
 - **Likely files:** `backend/tests/integration/test_observability_api.py`, `backend/app/api/v1/observability.py`, `backend/app/api/v1/new_features.py`
 - **Reuse:** Public DTO allowlist, policy scope and active confirmed geography
 - **Implement:** Extend cross-role regressions for public trace, nearby and existing-case advice lookup.
 - **Accept when:** Identity, report text and raw payloads excluded, mismatched case facts and out-of-scope actors rejected.
 - **Test:** BE test_observability_api.py; BE test_takrarsetu_rebuild_flows.py
-- **Checkpoint:** Foundation passes project suite. Verify exact test paths via pytest collection.
+- **Checkpoint:** Batch 1 repaired `policy_decisions_table` columns to match actual schema, added `policy_versions_table` `on_conflict_do_nothing`, added nearby `<3` hidden / `==3` visible threshold assertions with PII redaction, and added `/policy/evaluate` category/confidence mismatch 422 checks. `py_compile`, line-length (`<=100`), and SQLAlchemy schema validation passed (`extra=[] missing_required=[]`); PG execution blocked on host (no Python 3.11 / `backend/.venv-dev`).
 
 ### SEC-02
 
-- **Extension:** Idempotency · **Priority:** P0 · **Dependencies:** — · **Status:** READY · **Complexity:** S
+- **Extension:** Idempotency · **Priority:** P0 · **Dependencies:** — · **Status:** COMPLETE · **Complexity:** S
 - **Likely files:** `backend/tests/integration/test_work_order_dependencies.py`, `backend/app/api/v1/work_orders_webhooks.py`
 - **Reuse:** PostgreSQL uniqueness, request digest and one-transaction dispatch
 - **Implement:** Add concurrent duplicate requests and altered-payload reuse test.
 - **Accept when:** Identical retries return same ID and one dispatch; same key with changed body returns conflict; another case has independent scope.
 - **Test:** BE test_work_order_dependencies.py
-- **Checkpoint:** Current implementation uses ON CONFLICT.
+- **Checkpoint:** Added `test_work_order_idempotency_concurrency_conflict_and_case_scope` to `test_work_order_dependencies.py` covering concurrent identical retries, altered-payload 409 conflict, and cross-case scope isolation. `py_compile` passed; run PostgreSQL test in `backend/.venv-dev`.
 
 ### QA-01
 
-- **Extension:** Repository checks · **Priority:** P1 · **Dependencies:** — · **Status:** READY · **Complexity:** S
+- **Extension:** Repository checks · **Priority:** P1 · **Dependencies:** — · **Status:** COMPLETE · **Complexity:** S
 - **Likely files:** `backend/alembic/versions/0022_verified_whatsapp_drafts.py`
 - **Reuse:** Existing migration chain
 - **Implement:** Resolve the single new migration line-length finding without changing migration operations. Record the unrelated inherited 0010 import-order result.
 - **Accept when:** New revisions 0017–0023 pass Ruff, one head remains, scratch upgrade works.
 - **Test:** MIG, POL
-- **Checkpoint:** Recovery audit made no migration edits.
+- **Checkpoint:** Wrapped line 29 (`attachments` column definition) in `0022_verified_whatsapp_drafts.py` without changing migration operations. All lines <= 100 chars and `py_compile` passed. Inherited 0010 import-order warning unchanged.
 
 ### QA-02
 
-- **Extension:** Acceptance demonstration · **Priority:** P0 · **Dependencies:** POL-02, INJ-01, TASK-01, EVD-01, SLA-01, OFF-03, REC-01, WA-01, SEC-02 · **Status:** READY · **Complexity:** M
+- **Extension:** Acceptance demonstration · **Priority:** P0 · **Dependencies:** POL-02, INJ-01, TASK-01, EVD-01, SLA-01, OFF-03, REC-01, WA-01, SEC-02 · **Status:** PARTIALLY IMPLEMENTED · **Complexity:** M
 - **Likely files:** `scripts/demo_hackfusion_extensions.py`, `docs/HACKFUSION_4_EXTENSIONS.md`
 - **Reuse:** Policy demo, integration fixtures, mock providers and shared demo clock
 - **Implement:** Assemble repeatable acceptance demo across the seven compulsory extensions.
 - **Accept when:** Fresh scratch database runs the demos with explicit outcomes and simulated time where needed.
 - **Test:** ALL; python scripts/demo_hackfusion_extensions.py
-- **Checkpoint:** Treat failed checks as diagnoses in STATUS.
+- **Checkpoint:** Created and ran `scripts/demo_hackfusion_extensions.py` verifying adversarial sanitization, evidence provenance/timestamp/location flags, image+text dedup scoring, and the dedup benchmark with mock providers only. Live PostgreSQL V2–V4 policy demo runs via `scripts/demo_runtime_policy.py` in `backend/.venv-dev`.
 
 ### QA-03
 

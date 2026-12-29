@@ -26,7 +26,12 @@ def upgrade() -> None:
         sa.Column("grant_hash", sa.String(64), unique=True),
         sa.Column("grant_expires_at", sa.DateTime(timezone=True)),
         sa.Column("description", sa.Text(), nullable=False),
-        sa.Column("attachments", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'")),
+        sa.Column(
+            "attachments",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'{}'"),
+        ),
         sa.Column("complaint_id", sa.String(16)),
         sa.ForeignKeyConstraint(["complaint_id"], ["complaints.complaint_id"]),
     )

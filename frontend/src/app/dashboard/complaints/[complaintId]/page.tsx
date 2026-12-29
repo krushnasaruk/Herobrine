@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
 import { CommunityPanel } from "@/components/CommunityPanel";
 import ExecutionReview, { type ExecutionWorkspace } from "@/components/ExecutionReview";
+import { EscalationPanel } from "@/components/EscalationPanel";
 import { MasterSelect } from "@/components/MasterSelect";
 import { Disclosure, Facts, Field, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -745,7 +746,10 @@ export default function ComplaintDetailWorkspacePage() {
                       <div className="text-iron">
                         {wo.department_code.toUpperCase()} · {humanize(wo.task_state?.status || wo.status)}
                         {wo.task_state?.due_at && ` · Due ${formatDateTime(wo.task_state.due_at)}`}
-                        {wo.task_state?.transfer_frozen && " · Senior intervention required"}
+                        {wo.task_state?.assigned_officer_id && ` · Owner ${wo.task_state.assigned_officer_id}`}
+                        {wo.task_state && wo.task_state.blocked_by.length > 0 &&
+                          ` · Blocked by ${wo.task_state.blocked_by.length} prerequisite(s)`}
+                        {wo.task_state?.transfer_frozen && " · Senior intervention required (transfer frozen)"}
                       </div>
                       {wo.task_state && !["blocked", "completed", "cancelled"].includes(wo.task_state.status)
                         && (session?.role === "supervisor" || session?.role === "admin") && (
@@ -763,6 +767,34 @@ export default function ComplaintDetailWorkspacePage() {
                               id={`task-note-${wo.work_order_id}`} className="input" />
                             <button className="btn btn-ghost" disabled={submitting}
                               type="submit">Verify work task</button>
+                          </form>
+                        )}
+                      {wo.task_state && !wo.task_state.transfer_frozen
+                        && !["completed", "cancelled"].includes(wo.task_state.status)
+                        && (session?.role === "supervisor" || session?.role === "admin") && (
+                          <form className="mt-2 space-y-2 border-t border-brand-100 pt-2" onSubmit={(event) => {
+                            event.preventDefault();
+                            const form = new FormData(event.currentTarget);
+                            void runAction(
+                              `/staff/work-orders/${wo.work_order_id}`,
+                              {
+                                action: "transfer",
+                                department_code: String(form.get("department_code") || "").trim(),
+                                reason: String(form.get("reason") || "").trim(),
+                              },
+                              "Work order transfer submitted.",
+                              undefined,
+                              "PATCH",
+                            );
+                          }}>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <input type="text" name="department_code" required minLength={2}
+                                placeholder="Target dept code (e.g. d002)" className="input" />
+                              <input type="text" name="reason" required minLength={3}
+                                placeholder="Hand-off reason" className="input" />
+                            </div>
+                            <button className="btn btn-ghost" disabled={submitting}
+                              type="submit">Transfer task</button>
                           </form>
                         )}
                     </li>
@@ -783,6 +815,14 @@ export default function ComplaintDetailWorkspacePage() {
                   Open public read-only trace →
                 </Link>
               </div>
+              {session?.accessToken && (
+                <EscalationPanel
+                  endpoint={`/staff/complaints/${complaintId}/escalations`}
+                  token={session.accessToken}
+                  staffView={true}
+                  onUnauthorized={logout}
+                />
+              )}
             </section>
 
             <section>

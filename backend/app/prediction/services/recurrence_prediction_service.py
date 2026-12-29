@@ -193,18 +193,34 @@ class RecurrencePredictionService:
                 )
                 for case in complaints
             }
-        area_names = (
-            {unit.id: unit.name for unit in await self._hierarchy.list_units(active_only=True)}
+        units = (
+            await self._hierarchy.list_units(active_only=True)
             if self._hierarchy is not None
-            else {}
+            else ()
         )
+        area_names: dict[UUID, str] = {unit.id: unit.name for unit in units}
+        unit_by_alias: dict[str, UUID] = {}
+        ambiguous_aliases: set[str] = set()
+        for unit in units:
+            for raw_alias in (unit.name, unit.unit_code):
+                norm_alias = " ".join(raw_alias.strip().split()).casefold()
+                if not norm_alias:
+                    continue
+                existing_id = unit_by_alias.get(norm_alias)
+                if existing_id is not None and existing_id != unit.id:
+                    ambiguous_aliases.add(norm_alias)
+                else:
+                    unit_by_alias[norm_alias] = unit.id
+        for alias in ambiguous_aliases:
+            unit_by_alias.pop(alias, None)
 
-        # Track (category_code, locality) and category aggregates cleanly.
+        # Track (category_code, area_id) and category aggregates cleanly.
         recent_loc: Counter[tuple[str, str]] = Counter()
         prev_loc: Counter[tuple[str, str]] = Counter()
         resolved_loc_dates: dict[tuple[str, str], datetime] = {}
         post_res_repeats: Counter[tuple[str, str]] = Counter()
         juris_by_loc: dict[tuple[str, str], str] = {}
+        area_labels: dict[tuple[str, str], str] = {}
 
         recent_reports: Counter[tuple[str, str]] = Counter()
         prior_reports: Counter[tuple[str, str]] = Counter()
@@ -214,13 +230,16 @@ class RecurrencePredictionService:
         def observe(
             identifier: str,
             category: str,
-            locality: str | None,
+            area_id: str | None,
+            area_label: str | None,
             jurisdiction: str | None,
             reported_at: datetime,
             resolved_at: datetime | None,
         ) -> None:
-            if locality is not None:
-                key = (category, locality)
+            if area_id is not None:
+                key = (category, area_id)
+                if area_label and key not in area_labels:
+                    area_labels[key] = area_label
                 if reported_at >= recent_start:
                     recent_reports[key] += 1
                 elif reported_at >= prev_start:
@@ -230,14 +249,24 @@ class RecurrencePredictionService:
                 repair_dates = [date for date in (prior[4], resolved_at) if date is not None]
                 resolved_at = max(repair_dates, default=None)
                 if prior[3] <= reported_at:
-                    category, locality, jurisdiction, reported_at = prior[:4]
-            events[identifier] = (category, locality, jurisdiction, reported_at, resolved_at)
+                    category, area_id, jurisdiction, reported_at = prior[:4]
+            events[identifier] = (category, area_id, jurisdiction, reported_at, resolved_at)
 
         for history in hist_cases:
             if history.is_sensitive:
                 continue
             reported = _ensure_utc(history.reported_at)
             locality = self._normalize_locality(history.locality)
+            area_id: str | None = None
+            area_label: str | None = None
+            if locality is not None:
+                matched_unit_id = unit_by_alias.get(locality.casefold())
+                if matched_unit_id is not None:
+                    area_id = f"unit:{matched_unit_id}"
+                    area_label = area_names[matched_unit_id]
+                else:
+                    area_id = f"locality:{locality.casefold()}"
+                    area_label = locality
             resolved = history.resolution_status in {
                 ResolutionStatus.RESOLVED,
                 ResolutionStatus.CLOSED,
@@ -246,7 +275,8 @@ class RecurrencePredictionService:
             observe(
                 f"history:{history_ref}",
                 history.category_code.lower(),
-                locality,
+                area_id,
+                area_label,
                 history.jurisdiction,
                 reported,
                 _ensure_utc(history.resolved_at) if resolved and history.resolved_at else None,
@@ -256,9 +286,11 @@ class RecurrencePredictionService:
             linked = by_complaint.get(case.complaint_id, ())
             incident = min(linked, key=lambda item: str(item.incident_id)) if linked else None
             identifier = f"incident:{incident.incident_id}" if incident else case.complaint_id
-            locality = (
-                area_names.get(case.administrative_unit_id) if case.administrative_unit_id else None
-            )
+            case_area_id: str | None = None
+            case_area_label: str | None = None
+            if case.administrative_unit_id and case.administrative_unit_id in area_names:
+                case_area_id = f"unit:{case.administrative_unit_id}"
+                case_area_label = area_names[case.administrative_unit_id]
             confirmed = (
                 case.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
                 and case.citizen_resolution_confirmed_at is not None
@@ -273,7 +305,8 @@ class RecurrencePredictionService:
             observe(
                 identifier,
                 case.category_code.lower(),
-                locality,
+                case_area_id,
+                case_area_label,
                 incident.jurisdiction if incident else None,
                 _ensure_utc(case.created_at),
                 case.citizen_resolution_confirmed_at if confirmed else None,
@@ -318,7 +351,8 @@ class RecurrencePredictionService:
         trend_items: list[RecurrenceTrendItem] = []
 
         for key in sorted(keys, key=lambda k: (-(recent_loc[k] + post_res_repeats[k]), k)):
-            cat, loc = key
+            cat, area_id = key
+            loc = area_labels.get(key, area_id)
             r_cnt = recent_loc[key]
             p_cnt = prev_loc[key]
             rep_cnt = post_res_repeats[key]
@@ -339,6 +373,11 @@ class RecurrencePredictionService:
                     f"Insufficient evidence for trend assessment in '{loc}' ({cat}): "
                     f"only {r_cnt} recent and {p_cnt} prior observation(s)."
                 )
+                if rep_cnt > 0:
+                    summary = (
+                        f"{summary} A separate episode was reported after an earlier "
+                        "verified resolution."
+                    )
             elif rep_cnt > 0:
                 summary = (
                     f"Recurring post-resolution reports detected for '{cat}' in '{loc}': "
@@ -360,7 +399,7 @@ class RecurrencePredictionService:
                         if rep_cnt > 0
                         else ("rising_locality_cluster" if (growth or 0.0) >= 1.5 else "baseline")
                     ),
-                    subject_key=f"{cat}::{loc}",
+                    subject_key=f"{cat}::{area_id}",
                     category_code=cat,
                     locality=loc,
                     jurisdiction=juris_by_loc.get(key),
@@ -375,7 +414,7 @@ class RecurrencePredictionService:
                     episode_references=tuple(evidence_ids.get(key, [])[:12]),
                     preventive_inspection=(
                         "Ask an officer to inspect the recurring asset and verify possible causes."
-                        if sufficient and rep_cnt > 0
+                        if rep_cnt > 0
                         else None
                     ),
                     growth_ratio=growth,

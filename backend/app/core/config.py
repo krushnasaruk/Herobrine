@@ -94,7 +94,8 @@ class Settings(BaseSettings):
     ai_triage_enabled: bool = True
 
     # Phase 6: Embeddings, pgvector RAG, Duplicate Detection & Incident Grouping.
-    embedding_provider: Literal["mock", "disabled", "openai_compatible"] = "mock"
+    embedding_provider: Literal["mock", "disabled", "openai_compatible", "local_disk"] = "mock"
+    embedding_local_model_dir: str | None = Field(default=None, max_length=512)
     embedding_model: str = Field(
         default="mock-grievance-embedding",
         min_length=1,
