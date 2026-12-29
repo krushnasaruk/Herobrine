@@ -296,6 +296,59 @@ class WorkOrderWorkflow:
                 )
                 return await self._state(changed)
 
+    async def reroute_for_policy(
+        self,
+        *,
+        complaint_id: str,
+        previous_department: str | None,
+        new_department: str,
+        actor_id: str,
+        policy_version: str,
+    ) -> int:
+        """Move eligible open, unfrozen work orders in place when policy changes routing."""
+        target = new_department.strip().lower()
+        prev = previous_department.strip().lower() if previous_department else None
+        if not target or prev == target:
+            return 0
+        now = self._clock.now_utc()
+        async with self._db.session_scope() as (session, _):
+            filters = [
+                orders.c.complaint_id == complaint_id,
+                orders.c.status.notin_(["completed", "cancelled"]),
+                orders.c.transfer_frozen.is_(False),
+                orders.c.department_code != target,
+            ]
+            if prev is not None:
+                filters.append(orders.c.department_code == prev)
+            eligible = (
+                (await session.execute(select(orders).where(*filters).with_for_update()))
+                .mappings()
+                .all()
+            )
+            for row in eligible:
+                old_dept = str(row["department_code"])
+                await session.execute(
+                    update(orders)
+                    .where(orders.c.work_order_id == row["work_order_id"])
+                    .values(
+                        department_code=target,
+                        assigned_officer_id=None,
+                        updated_at=now,
+                    )
+                )
+                await session.execute(
+                    insert(events).values(
+                        task_id=row["work_order_id"],
+                        action="policy_reroute",
+                        actor_id=actor_id,
+                        reason=f"Policy {policy_version} changed complaint routing.",
+                        previous_department=old_dept,
+                        new_department=target,
+                        created_at=now,
+                    )
+                )
+            return len(eligible)
+
     async def _require_evidence(self, complaint_id: str, evidence_id: UUID | None) -> None:
         evidence = complaint_execution_evidence_table
         async with self._db.session_scope() as (session, _):

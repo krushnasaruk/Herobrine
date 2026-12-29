@@ -70,12 +70,46 @@ class UnifiedChannelIntakeService:
         return self._complaint_service.validate_location(raw_text)
 
     async def preview_verified_draft(
-        self, description: str, category_code: str, unit_id: UUID,
+        self,
+        description: str,
+        category_code: str,
+        unit_id: UUID,
+        *,
+        draft_sha256: str | None = None,
+        draft_visual_hash: str | None = None,
     ) -> dict[str, object]:
         await self._complaint_service.validate_administrative_unit(unit_id)
         if self._duplicate_service is None:
-            return {"candidates": [], "embedding_calls": 0}
-        return await self._duplicate_service.preview_draft(description, category_code, unit_id)
+            return {"candidates": [], "embedding_calls": 0, "exact_text_match": False}
+        return await self._duplicate_service.preview_draft(
+            description,
+            category_code,
+            unit_id,
+            draft_sha256=draft_sha256,
+            draft_visual_hash=draft_visual_hash,
+        )
+
+    async def pre_triage_duplicate_check(
+        self,
+        *,
+        description: str,
+        category_code: str | None,
+        unit_id: UUID | None,
+    ) -> dict[str, object]:
+        """Run privacy-safe dedup preview before AI triage when scope is confirmed.
+
+        Never suppresses new grievance creation or silently merges citizen reports.
+        """
+        if not category_code or unit_id is None or self._duplicate_service is None:
+            return {
+                "candidates": [],
+                "embedding_calls": 0,
+                "exact_text_match": False,
+                "llm_triage_avoided": False,
+            }
+        preview = await self.preview_verified_draft(description, category_code, unit_id)
+        exact_hit = bool(preview.get("exact_text_match"))
+        return {**preview, "llm_triage_avoided": exact_hit}
 
     async def run_channel_ai_triage(
         self,

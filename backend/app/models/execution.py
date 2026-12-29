@@ -24,6 +24,7 @@ class EvidenceFingerprint(BaseModel):
     width: int | None = None
     height: int | None = None
     claimed_capture_time: str | None = None
+    claimed_location: str | None = None
     provenance: str = "authorized_staff_upload"
 
 
@@ -34,6 +35,7 @@ class EvidenceAssessment(BaseModel):
     observation: str
     uncertainty: str = "Visual similarity and supplied metadata cannot certify repair."
     recommended_action: str = "independent_review"
+    override_reason: str | None = None
 
 
 class EvidenceItem(BaseModel):

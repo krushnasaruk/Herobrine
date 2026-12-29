@@ -7,11 +7,21 @@ from typing import cast
 from PIL import Image, ImageOps
 
 from app.core.errors import ValidationAppError
+from app.core.untrusted_report import advisory_report_text
 from app.models.execution import EvidenceAssessment, EvidenceFingerprint, EvidenceItem
 from app.policy.runtime import EvidenceMode
 
 _FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG"}
 _MAX_PIXELS = 16_000_000
+
+
+def sanitize_document_text(raw_text: str) -> tuple[str, bool]:
+    """Route any OCR- or document-extracted prose through the advisory trust boundary.
+
+    Returns (sanitized_advisory_text, instruction_ignored). Callers must never pass
+    raw attack snippets to public projections, tool calls, or policy authority checks.
+    """
+    return advisory_report_text(raw_text)
 
 
 def _gradient_hash(image: Image.Image) -> str:
@@ -95,6 +105,16 @@ def assess(items: list[EvidenceItem], mode: EvidenceMode) -> EvidenceAssessment:
         and (before.claimed_capture_time > after.claimed_capture_time)
     ):
         result.inconsistencies.append("claimed_capture_order_reversed")
+    if not before.claimed_capture_time or not after.claimed_capture_time:
+        result.missing.append("capture_timestamp_metadata")
+    if (
+        before.claimed_location
+        and after.claimed_location
+        and before.claimed_location.strip().casefold() != after.claimed_location.strip().casefold()
+    ):
+        result.inconsistencies.append("location_metadata_mismatch")
+    elif not before.claimed_location or not after.claimed_location:
+        result.missing.append("location_metadata")
     if result.inconsistencies or result.matching_evidence:
         result.recommended_action = "inspect_originals_and_confirm_location"
     return result

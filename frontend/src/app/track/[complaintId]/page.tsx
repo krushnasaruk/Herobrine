@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { Progress } from "@/components/Progress";
 import { Field, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
+import { EscalationPanel } from "@/components/EscalationPanel";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -425,6 +426,14 @@ export default function CitizenComplaintDetailPage() {
                   View public AI &amp; policy trace →
                 </Link>
               </div>
+              {session?.accessToken && (
+                <EscalationPanel
+                  endpoint={`/citizen/complaints/${complaintId}/escalations`}
+                  token={session.accessToken}
+                  staffView={false}
+                  onUnauthorized={logout}
+                />
+              )}
             </section>
           </div>
         </>

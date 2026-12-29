@@ -398,6 +398,7 @@ class PolicyService:
         complaints: ComplaintRepository,
         routing: JurisdictionRoutingService,
         actor_id: str,
+        work_orders: object | None = None,
     ) -> tuple[RuntimeBundle, bool, int]:
         bundle = parse_policy_bundle(payload)
         if not payload.activate:
@@ -479,6 +480,7 @@ class PolicyService:
                         protected_identity_ref=record.channel_user_ref,
                     )
                 )
+                rerouted_tasks = 0
                 if result.department != record.assigned_department_code:
                     office = await routing.resolve_office(
                         administrative_unit_id=record.administrative_unit_id,
@@ -497,6 +499,17 @@ class PolicyService:
                         case_decision.decision_id,
                         now,
                     )
+                    reroute_fn = getattr(work_orders, "reroute_for_policy", None)
+                    if reroute_fn is not None:
+                        rerouted_tasks = int(
+                            await reroute_fn(
+                                complaint_id=record.complaint_id,
+                                previous_department=record.assigned_department_code,
+                                new_department=result.department,
+                                actor_id=actor_id,
+                                policy_version=bundle.version,
+                            )
+                        )
                 prior_due_at = (
                     old[0].due_at
                     if old
@@ -517,6 +530,7 @@ class PolicyService:
                             "version": bundle.version,
                             "previous_department": (record.assigned_department_code),
                             "previous_due_at": prior_due_at.isoformat() if prior_due_at else None,
+                            "rerouted_work_orders": rerouted_tasks,
                         },
                     )
                 )

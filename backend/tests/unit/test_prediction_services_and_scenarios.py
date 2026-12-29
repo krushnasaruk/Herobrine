@@ -501,3 +501,337 @@ async def test_recommendation_model_invariant_forbids_bypassing_human_auth() -> 
             created_at=now,
             updated_at=now,
         )
+
+
+def _make_scoped_complaint(
+    cid: str,
+    cat: str,
+    unit_id: UUID | None,
+    loc: str,
+    created_at: datetime,
+    *,
+    status: ComplaintStatus = ComplaintStatus.AWAITING_REVIEW,
+    resolution_proposed_at: datetime | None = None,
+    citizen_resolution_confirmed_at: datetime | None = None,
+    dispute_count: int = 0,
+    last_disputed_at: datetime | None = None,
+) -> ComplaintRecord:
+    return ComplaintRecord(
+        complaint_id=cid,
+        originating_channel=Channel.WEB,
+        channel_user_ref="web:citizen-rec01",
+        channel_identity_verified=False,
+        language=Language.EN,
+        category_code=cat,
+        category_label=cat,
+        description=f"Synthetic recurrence test case for {cat} at {loc}.",
+        location=loc,
+        administrative_unit_id=unit_id,
+        urgency=UrgencyLevel.NORMAL,
+        status=status,
+        confirmed_by_submitter=True,
+        resolution_proposed_at=resolution_proposed_at,
+        citizen_resolution_confirmed_at=citizen_resolution_confirmed_at,
+        dispute_count=dispute_count,
+        last_disputed_at=last_disputed_at,
+        created_at=created_at,
+        updated_at=created_at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_rec01_ten_linked_reports_count_as_one_episode() -> None:
+    """Ten complaints linked to one incident stay report volume 10 and episode count 1."""
+    _, rec_svc, _, _, comp_repo, hist_repo, _, clock = await _build_phase7_harness(
+        with_history=False
+    )
+    now = clock.now_utc()
+    inc_id = uuid4()
+    await hist_repo.create_incident(
+        IncidentRecord(
+            incident_id=inc_id,
+            incident_reference="INC-2026-0010",
+            title="Ten-report water main leak",
+            category_code="synthetic_water_supply",
+            jurisdiction="Synthetic Campus Zone",
+            locality="Hostel Block B",
+            first_reported_at=now - timedelta(days=5),
+            last_reported_at=now - timedelta(hours=1),
+            complaint_count=0,
+            created_at=now - timedelta(days=5),
+            updated_at=now - timedelta(hours=1),
+        )
+    )
+    for idx in range(10):
+        cid = f"HF-2026-777777{COMPLAINT_ID_ALPHABET[idx]}B"
+        reported_at = now - timedelta(hours=20 - idx)
+        await comp_repo.create(
+            _make_scoped_complaint(
+                cid,
+                "synthetic_water_supply",
+                _WATER_AREA,
+                "Hostel Block B",
+                reported_at,
+            )
+        )
+        await hist_repo.link_complaint_to_incident(
+            IncidentComplaintLink(
+                id=uuid4(),
+                incident_id=inc_id,
+                complaint_id=cid,
+                relationship_type=(
+                    IncidentRelationshipType.PRIMARY
+                    if idx == 0
+                    else IncidentRelationshipType.DUPLICATE
+                ),
+                linking_reason="Same physical leak",
+                linked_by_actor="off-1",
+                linked_at=reported_at,
+            ),
+            complaint_reported_at=reported_at,
+            now=now,
+        )
+
+    trends = await rec_svc.analyze_trends(window_days=30, min_samples=3)
+    item = next(
+        t
+        for t in trends.trends
+        if t.category_code == "synthetic_water_supply" and t.subject_key.endswith(str(_WATER_AREA))
+    )
+    assert item.recent_report_count == 10
+    assert item.recent_count == 10
+    assert item.recent_episode_count == 1
+    assert item.post_resolution_repeat_count == 0
+    assert item.preventive_inspection is None
+    assert item.episode_references == (f"incident:{inc_id}",)
+
+
+@pytest.mark.asyncio
+async def test_rec01_failed_repair_and_verified_repeat_inspection() -> None:
+    """Failed repair reopen stays one episode; two verified independent leaks propose inspection."""
+    now = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+    clock = FixedClock(now)
+    settings = Settings.for_testing(prediction_trend_window_days=30)
+    comp_repo = InMemoryComplaintRepository()
+    policy_repo = InMemoryPolicyRepository()
+    hist_repo = InMemoryHistoricalRepository(complaint_repository=comp_repo)
+    pred_repo = InMemoryPredictionRepository(
+        complaint_repository=comp_repo,
+        historical_repository=hist_repo,
+        policy_repository=policy_repo,
+    )
+    hierarchy = InMemoryHierarchyRepository()
+    failed_area = uuid4()
+    verified_area = uuid4()
+    await hierarchy.upsert_unit(
+        AdministrativeUnitRecord(
+            id=failed_area,
+            unit_code="ward_failed_repair",
+            name="Ward 4 Failed Repair",
+            unit_type=AdministrativeUnitType.DISTRICT,
+            is_synthetic=True,
+            source_version="test",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    await hierarchy.upsert_unit(
+        AdministrativeUnitRecord(
+            id=verified_area,
+            unit_code="ward_verified_repeat",
+            name="Ward 5 Verified Repeat",
+            unit_type=AdministrativeUnitType.DISTRICT,
+            is_synthetic=True,
+            source_version="test",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    rec_svc = RecurrencePredictionService(
+        prediction_repo=pred_repo,
+        historical_repo=hist_repo,
+        clock=clock,
+        settings=settings,
+        hierarchy_repo=hierarchy,
+    )
+
+    # Case 1: Failed repair reopened by citizen dispute (original case stays open).
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-888888AA",
+            "synthetic_water_supply",
+            failed_area,
+            "Ward 4 Failed Repair",
+            now - timedelta(days=12),
+            status=ComplaintStatus.UNDER_REVIEW,
+            resolution_proposed_at=now - timedelta(days=10),
+            citizen_resolution_confirmed_at=now - timedelta(days=9),
+            dispute_count=1,
+            last_disputed_at=now - timedelta(days=8),
+        )
+    )
+    # A second complaint after the disputed attempt must NOT count as post-verified-resolution.
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-888888AB",
+            "synthetic_water_supply",
+            failed_area,
+            "Ward 4 Failed Repair",
+            now - timedelta(days=2),
+        )
+    )
+
+    # Case 2: Two independent verified leaks (1 confirmed resolved + 1 later independent leak).
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-999999AA",
+            "synthetic_water_supply",
+            verified_area,
+            "Ward 5 Verified Repeat",
+            now - timedelta(days=15),
+            status=ComplaintStatus.RESOLVED,
+            resolution_proposed_at=now - timedelta(days=12),
+            citizen_resolution_confirmed_at=now - timedelta(days=11),
+        )
+    )
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-999999AB",
+            "synthetic_water_supply",
+            verified_area,
+            "Ward 5 Verified Repeat",
+            now - timedelta(days=2),
+        )
+    )
+
+    trends = await rec_svc.analyze_trends(window_days=30, min_samples=3)
+    failed_item = next(t for t in trends.trends if t.subject_key.endswith(str(failed_area)))
+    assert failed_item.recent_report_count == 2
+    assert failed_item.recent_episode_count == 2
+    assert failed_item.post_resolution_repeat_count == 0
+    assert failed_item.preventive_inspection is None
+    assert "HF-2026-888888AA" in failed_item.episode_references
+
+    verified_item = next(t for t in trends.trends if t.subject_key.endswith(str(verified_area)))
+    assert verified_item.recent_report_count == 2
+    assert verified_item.recent_episode_count == 2
+    assert verified_item.post_resolution_repeat_count == 1
+    assert verified_item.trend_type == "post_resolution_recurrence"
+    assert verified_item.preventive_inspection is not None
+    assert verified_item.sufficient_evidence is False
+    assert "HF-2026-999999AA" in verified_item.episode_references
+    assert "HF-2026-999999AB" in verified_item.episode_references
+
+
+@pytest.mark.asyncio
+async def test_rec01_area_identity_uses_stable_ids_and_avoids_name_collisions() -> None:
+    """Same-name units stay distinct by UUID; matching history normalizes to unique unit ID."""
+    now = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+    clock = FixedClock(now)
+    settings = Settings.for_testing(prediction_trend_window_days=30)
+    comp_repo = InMemoryComplaintRepository()
+    policy_repo = InMemoryPolicyRepository()
+    hist_repo = InMemoryHistoricalRepository(complaint_repository=comp_repo)
+    pred_repo = InMemoryPredictionRepository(
+        complaint_repository=comp_repo,
+        historical_repository=hist_repo,
+        policy_repository=policy_repo,
+    )
+    hierarchy = InMemoryHierarchyRepository()
+    unit_a = uuid4()
+    unit_b = uuid4()
+    unit_unique = uuid4()
+    for uid, code, name in (
+        (unit_a, "zone_a_central", "Central Market"),
+        (unit_b, "zone_b_central", "Central Market"),
+        (unit_unique, "ward_09_nanded", "Station Road Ward 9"),
+    ):
+        await hierarchy.upsert_unit(
+            AdministrativeUnitRecord(
+                id=uid,
+                unit_code=code,
+                name=name,
+                unit_type=AdministrativeUnitType.DISTRICT,
+                is_synthetic=True,
+                source_version="test",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-AAAAAA22",
+            "synthetic_water_supply",
+            unit_a,
+            "Central Market",
+            now - timedelta(days=3),
+        )
+    )
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-BBBBBB22",
+            "synthetic_water_supply",
+            unit_b,
+            "Central Market",
+            now - timedelta(days=2),
+        )
+    )
+    await comp_repo.create(
+        _make_scoped_complaint(
+            "HF-2026-CCCCCC22",
+            "synthetic_water_supply",
+            unit_unique,
+            "Station Road Ward 9",
+            now - timedelta(days=1),
+        )
+    )
+    # Historical case matches unit_unique name with different casing/spacing -> normalizes to ID.
+    await hist_repo.apply_historical_cases(
+        [
+            HistoricalCaseRecord(
+                id=uuid4(),
+                historical_case_id="HIST-REC01-001",
+                category_code="synthetic_water_supply",
+                description="Historical water leak near station road.",
+                summary="Historical leak",
+                locality="  station   road ward 9  ",
+                jurisdiction="Nanded",
+                reported_at=now - timedelta(days=10),
+                resolved_at=now - timedelta(days=8),
+                resolution_status=ResolutionStatus.RESOLVED,
+                source_type="synthetic",
+                is_synthetic=True,
+                source_version="rec01-unit",
+                raw_record={},
+                content_hash=compute_content_hash("Historical water leak near station road."),
+                created_at=now,
+                updated_at=now,
+            )
+        ],
+        strategy="overwrite",
+        now=now,
+    )
+
+    rec_svc = RecurrencePredictionService(
+        prediction_repo=pred_repo,
+        historical_repo=hist_repo,
+        clock=clock,
+        settings=settings,
+        hierarchy_repo=hierarchy,
+    )
+    trends = await rec_svc.analyze_trends(window_days=30, min_samples=2)
+    by_key = {t.subject_key: t for t in trends.trends}
+    assert f"synthetic_water_supply::unit:{unit_a}" in by_key
+    assert f"synthetic_water_supply::unit:{unit_b}" in by_key
+    assert by_key[f"synthetic_water_supply::unit:{unit_a}"].recent_episode_count == 1
+    assert by_key[f"synthetic_water_supply::unit:{unit_b}"].recent_episode_count == 1
+    assert by_key[f"synthetic_water_supply::unit:{unit_a}"].locality == "Central Market"
+    assert by_key[f"synthetic_water_supply::unit:{unit_b}"].locality == "Central Market"
+
+    merged = by_key[f"synthetic_water_supply::unit:{unit_unique}"]
+    assert merged.locality == "Station Road Ward 9"
+    assert merged.recent_report_count == 2
+    assert merged.recent_episode_count == 2
+    assert merged.post_resolution_repeat_count == 1
+    assert merged.preventive_inspection is not None

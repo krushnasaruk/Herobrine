@@ -24,13 +24,14 @@ type Bundle = {
 };
 
 export function RuntimePolicyAdmin({ onActivated }: { onActivated: () => Promise<void> }) {
-  const { session, logout } = useAuth();
+  const { session, logout, events } = useAuth();
   const [active, setActive] = useState<Bundle | null>(null);
   const [preview, setPreview] = useState<Bundle | null>(null);
   const [version, setVersion] = useState("V2");
   const [sources, setSources] = useState<Partial<Record<(typeof FILES)[number][0], File>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [lastLiveEvent, setLastLiveEvent] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!session?.accessToken) return;
@@ -43,6 +44,17 @@ export function RuntimePolicyAdmin({ onActivated }: { onActivated: () => Promise
   useEffect(() => {
     void refresh().catch(() => setError("Could not read the current policy version."));
   }, [refresh]);
+
+  useEffect(() => {
+    const latest = events.find((ev) => ev.event_type === "policy.bundle_activated");
+    if (!latest) return;
+    const eventKey = `${latest.event_id || latest.timestamp}:${String(latest.payload?.version ?? "")}`;
+    if (eventKey && eventKey === lastLiveEvent) return;
+    setLastLiveEvent(eventKey);
+    void refresh().then(() => onActivated()).catch(() => {
+      setError("Policy updated remotely; refresh the page to view the latest rules.");
+    });
+  }, [events, lastLiveEvent, onActivated, refresh]);
 
   async function submit(activate: boolean) {
     if (!session?.accessToken || busy) return;

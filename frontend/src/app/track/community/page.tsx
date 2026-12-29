@@ -12,11 +12,14 @@ type Incident = {
   reports: number; votes: number; confirmations: number;
 };
 type Comment = { id: string; participant: string; text: string; created_at: string };
+type TimelineEvent = { kind: string; summary: string; timestamp: string };
+type FollowedIncident = { incident_id: string; reference: string; area: string; status: string };
 
 function IncidentThread({ issue, token, onChange }: {
   issue: Incident; token: string | null; onChange: () => Promise<void>;
 }) {
   const [comments, setComments] = useState<Comment[] | null>(null);
+  const [timeline, setTimeline] = useState<TimelineEvent[] | null>(null);
   const [text, setText] = useState("");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -69,13 +72,32 @@ function IncidentThread({ issue, token, onChange }: {
       )}
       {error && <Notice tone="error">{error}</Notice>}
       {feedback && <Notice tone="success">{feedback}</Notice>}
-      <button className="btn btn-ghost" onClick={async () => {
-        try {
-          setComments(await apiFetch<Comment[]>(`${endpoint}/comments`));
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not load comments.");
-        }
-      }}>Read comments</button>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-ghost" onClick={async () => {
+          try {
+            setComments(await apiFetch<Comment[]>(`${endpoint}/comments`));
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not load comments.");
+          }
+        }}>Read comments</button>
+        <button className="btn btn-ghost" onClick={async () => {
+          try {
+            setTimeline(await apiFetch<TimelineEvent[]>(`${endpoint}/timeline`));
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not load timeline.");
+          }
+        }}>View safe timeline</button>
+      </div>
+      {timeline && (
+        <ul className="space-y-1 border-l-2 border-brand-200 pl-3 text-sm text-iron">
+          {timeline.map((ev, idx) => (
+            <li key={idx}>
+              <span className="font-semibold">{humanize(ev.kind)}</span> · {ev.summary}{" "}
+              ({formatDateTime(ev.timestamp)})
+            </li>
+          ))}
+        </ul>
+      )}
       {comments && (
         <ul className="space-y-2">
           {comments.map((comment) => <li key={comment.id}>
@@ -105,6 +127,7 @@ export default function CivicCommunityPage() {
   const [area, setArea] = useState("");
   const [category, setCategory] = useState("");
   const [token, setToken] = useState<string | null>(null);
+  const [follows, setFollows] = useState<FollowedIncident[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   useEffect(() => { setToken(sessionStorage.getItem("takrarsetu.community.token")); }, []);
@@ -119,12 +142,33 @@ export default function CivicCommunityPage() {
     }
   }, [view, area, category]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!token) {
+      setFollows([]);
+      return;
+    }
+    void apiFetch<FollowedIncident[]>("/community/my-follows", { token })
+      .then(setFollows)
+      .catch(() => setFollows([]));
+  }, [token, issues]);
 
   return (
     <main className="page-width space-y-6 py-10">
       <Link href="/track/explore" className="text-link">Nearby issues</Link>
       <h1 className="text-3xl font-bold">Civic community</h1>
       {!token && <p>Open a verified WhatsApp evidence link to comment, vote, or confirm an issue.</p>}
+      {token && follows.length > 0 && (
+        <section className="rounded border border-brand-200 bg-white p-4">
+          <h2 className="font-semibold">Incidents you are following ({follows.length})</h2>
+          <ul className="mt-2 space-y-1 text-sm text-iron">
+            {follows.map((item) => (
+              <li key={item.incident_id}>
+                {item.reference} · {item.area} · {humanize(item.status)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="grid gap-3 sm:grid-cols-3">
         <label>Show
           <select className="input" value={view} onChange={(event) => setView(event.target.value)}>

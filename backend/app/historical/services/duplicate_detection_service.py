@@ -119,6 +119,41 @@ def _topic_signature(text: str) -> set[str]:
     return topics
 
 
+def combine_image_and_text_score(
+    *,
+    text_score: float,
+    compatible_location: bool,
+    compatible_category: bool,
+    within_time_window: bool,
+    draft_visual_hash: str | None = None,
+    candidate_visual_hash: str | None = None,
+    draft_sha256: str | None = None,
+    candidate_sha256: str | None = None,
+) -> tuple[float, tuple[str, ...]]:
+    """Combine visual fingerprint and text similarity without auto-closing or silent merge.
+
+    Image similarity contributes ONLY when category, location, and time window are compatible.
+    """
+    reasons: list[str] = []
+    score = max(0.0, min(1.0, text_score))
+    if not (compatible_location and compatible_category and within_time_window):
+        if draft_sha256 and candidate_sha256 and draft_sha256 == candidate_sha256:
+            reasons.append("image_match_ignored_incompatible_scope")
+        return round(score, 4), tuple(reasons)
+
+    if draft_sha256 and candidate_sha256 and draft_sha256 == candidate_sha256:
+        reasons.append("exact_image_hash_match")
+        score = min(1.0, max(score, 0.92))
+    elif draft_visual_hash and candidate_visual_hash:
+        distance = (
+            int(draft_visual_hash, 16) ^ int(candidate_visual_hash, 16)
+        ).bit_count()
+        if distance <= 6:
+            reasons.append(f"near_image_visual_match_d{distance}")
+            score = min(1.0, score + 0.15)
+    return round(score, 4), tuple(reasons)
+
+
 def _score_geography(
     *,
     loc_a: str | None,
@@ -274,6 +309,9 @@ class DuplicateDetectionService:
         description: str,
         category_code: str,
         unit_id: UUID,
+        *,
+        draft_sha256: str | None = None,
+        draft_visual_hash: str | None = None,
     ) -> dict[str, object]:
         """Look for an existing physical episode only within confirmed intake geography."""
         loader = getattr(self._hist_repo, "draft_incident_candidates", None)
@@ -314,13 +352,23 @@ class DuplicateDetectionService:
             candidate = known.get(match.complaint.complaint_id)
             if candidate is not None:
                 incident, reference = candidate
+                combined, img_reasons = combine_image_and_text_score(
+                    text_score=match.similarity_score,
+                    compatible_location=True,
+                    compatible_category=True,
+                    within_time_window=True,
+                    draft_sha256=draft_sha256,
+                    draft_visual_hash=draft_visual_hash,
+                )
+                reasons = ["semantic_match_within_confirmed_area", *img_reasons]
                 semantic.setdefault(
                     str(incident),
                     {
                         "incident_id": str(incident),
                         "reference": reference,
-                        "reason": "semantic_match_within_confirmed_area",
-                        "similarity": match.similarity_score,
+                        "reason": reasons[0],
+                        "reasons": reasons,
+                        "similarity": combined,
                     },
                 )
         return {

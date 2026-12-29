@@ -67,13 +67,23 @@ class RateLimitMiddleware:
         headers = Headers(scope=scope)
         client_host = self._resolve_client_host(scope, headers)
         normalized_path = path.rstrip("/")
+        is_whatsapp_redeem = normalized_path.endswith(
+            "/intake/whatsapp-draft/redeem"
+        ) or normalized_path.endswith("/intake/whatsapp-draft/community-session")
         is_auth_route = (
             normalized_path.startswith("/api/v1/auth")
             or normalized_path == "/auth"
             or "/auth/" in normalized_path
         )
-        limit = self._auth_requests_per_minute if is_auth_route else self._requests_per_minute
-        bucket_key = f"{client_host}:{'auth' if is_auth_route else 'general'}"
+        if is_whatsapp_redeem:
+            limit = self._auth_requests_per_minute
+            bucket_key = f"{client_host}:whatsapp_redeem"
+        elif is_auth_route:
+            limit = self._auth_requests_per_minute
+            bucket_key = f"{client_host}:auth"
+        else:
+            limit = self._requests_per_minute
+            bucket_key = f"{client_host}:general"
 
         now = time.monotonic()
         cutoff = now - 60.0

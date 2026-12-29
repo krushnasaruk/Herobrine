@@ -185,3 +185,70 @@ def test_return_transfer_freezes_task_for_supervisor(execution_client: TestClien
     assert len(visible.json()) == 1
     assert visible.json()[0]["work_order_id"] == str(task_id)
     assert visible.json()[0]["task_state"]["transfer_frozen"] is True
+
+
+def test_work_order_idempotency_concurrency_conflict_and_case_scope(
+    execution_client: TestClient,
+) -> None:
+    """Identical retries return one ID/dispatch; altered payload conflicts; other case isolated."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = execution_client
+    author = _headers("idem-officer", Role.OFFICER)
+
+    def submit_complaint(tag: str) -> str:
+        res = client.post(
+            "/api/v1/complaints",
+            headers=author,
+            json={
+                "originating_channel": "web",
+                "channel_user_ref": f"synthetic-idem-citizen-{tag}",
+                "language": "en",
+                "category_code": "hostel_dining",
+                "urgency": "normal",
+                "description": f"Synthetic idempotency complaint {tag}.",
+                "location": "Demo ward",
+                "confirmed_by_submitter": True,
+            },
+        )
+        assert res.status_code == 201, res.text
+        return str(res.json()["complaint_id"])
+
+    cid_a = submit_complaint("a")
+    cid_b = submit_complaint("b")
+    shared_key = f"wo-key-{uuid4()}"
+    body = {
+        "title": "Flush main pipe",
+        "instructions": "Flush and pressure-test the main pipe line.",
+        "mandatory": True,
+        "idempotency_key": shared_key,
+    }
+
+    def post_once(cid: str, payload: dict[str, object]):
+        return client.post(
+            f"/api/v1/staff/complaints/{cid}/work-orders",
+            headers=author,
+            json=payload,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(post_once, cid_a, body) for _ in range(2)]
+        responses = [f.result() for f in futures]
+
+    assert all(r.status_code == 201 for r in responses), [r.text for r in responses]
+    assert responses[0].json()["work_order_id"] == responses[1].json()["work_order_id"]
+
+    listed_a = client.get(f"/api/v1/staff/complaints/{cid_a}/work-orders", headers=author)
+    assert listed_a.is_success, listed_a.text
+    assert len(listed_a.json()) == 1
+
+    # Reusing the same key on the same complaint with altered payload must conflict (409).
+    altered = {**body, "title": "Completely different task"}
+    conflict_res = post_once(cid_a, altered)
+    assert conflict_res.status_code == 409, conflict_res.text
+
+    # Reusing the same key on a different complaint has independent scope and succeeds.
+    other_case_res = post_once(cid_b, body)
+    assert other_case_res.status_code == 201, other_case_res.text
+    assert other_case_res.json()["complaint_id"] == cid_b
+    assert other_case_res.json()["work_order_id"] != responses[0].json()["work_order_id"]

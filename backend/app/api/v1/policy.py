@@ -77,7 +77,22 @@ async def apply_bundle(
         complaints=container.complaint_repository,
         routing=container.routing_service,
         actor_id=actor.actor_id,
+        work_orders=getattr(container, "work_order_workflow", None),
     )
+    if active:
+        await container.realtime_broker.publish(
+            event_type="policy.bundle_activated",
+            target_roles=(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN, Role.STUDENT),
+            payload={
+                "version": bundle.version,
+                "digest": bundle.digest,
+                "reconciled_cases": count,
+                "department_count": len(bundle.departments),
+                "category_count": len(bundle.categories),
+                "local_rule_count": sum(map(len, bundle.local_rules.values())),
+                "field_count": len(bundle.fields),
+            },
+        )
     return PolicyBundleResult(
         version=bundle.version,
         digest=bundle.digest,

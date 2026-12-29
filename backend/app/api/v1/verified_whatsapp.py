@@ -3,7 +3,7 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_container
@@ -13,7 +13,17 @@ from app.core.security import create_signed_token
 from app.models.enums import Language, Role
 from app.models.execution import MAX_EVIDENCE_BYTES
 
-router = APIRouter(prefix="/intake/whatsapp-draft", tags=["verified-whatsapp"])
+
+def _no_store_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+
+
+router = APIRouter(
+    prefix="/intake/whatsapp-draft",
+    tags=["verified-whatsapp"],
+    dependencies=[Depends(_no_store_headers)],
+)
 
 
 class RedeemRequest(BaseModel):
