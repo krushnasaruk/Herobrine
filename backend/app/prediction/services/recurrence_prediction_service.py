@@ -20,12 +20,15 @@ from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.historical import HistoricalRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.prediction import PredictionRepository
+from app.models.complaint import ComplaintRecord
 from app.models.enums import ComplaintStatus
 from app.models.hierarchy import AdministrativeUnitType
-from app.models.historical import ResolutionStatus
+from app.models.historical import IncidentRecord, ResolutionStatus
 from app.models.prediction import (
     DepartmentWorkloadMetrics,
+    NearbyEpisode,
     RecurrenceEpisode,
+    RecurrenceEvidence,
     RecurrenceTrendItem,
     RiskLevel,
 )
@@ -37,6 +40,20 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None or dt.utcoffset() is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+def _repair_verified_at(case: ComplaintRecord) -> datetime | None:
+    """When the citizen confirmed the repair, unless it was disputed or proposed again since."""
+    confirmed = case.citizen_resolution_confirmed_at
+    if (
+        case.status not in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
+        or confirmed is None
+        or case.resolution_proposed_at is None
+        or confirmed < case.resolution_proposed_at
+        or (case.last_disputed_at is not None and confirmed <= case.last_disputed_at)
+    ):
+        return None
+    return _ensure_utc(confirmed)
 
 
 class IncidentRiskAssessment(BaseModel):
@@ -139,6 +156,22 @@ class RecurrencePredictionService:
                 out[cid] = ctx
         return out
 
+    async def _incidents_by_complaint(
+        self, complaints: Sequence[ComplaintRecord]
+    ) -> dict[str, tuple[IncidentRecord, ...]]:
+        loader = getattr(self._hist_repo, "list_incidents_for_complaints", None)
+        if loader is not None:
+            return cast(
+                dict[str, tuple[IncidentRecord, ...]],
+                await loader([case.complaint_id for case in complaints]),
+            )
+        return {
+            case.complaint_id: tuple(
+                await self._hist_repo.list_incidents_for_complaint(case.complaint_id)
+            )
+            for case in complaints
+        }
+
     async def analyze_trends(
         self,
         *,
@@ -191,16 +224,14 @@ class RecurrencePredictionService:
                         scoped_complaints.append(c)
                 complaints = tuple(scoped_complaints)
 
-        loader = getattr(self._hist_repo, "list_incidents_for_complaints", None)
-        if loader is not None:
-            by_complaint = await loader([case.complaint_id for case in complaints])
-        else:
-            by_complaint = {
-                case.complaint_id: await self._hist_repo.list_incidents_for_complaint(
-                    case.complaint_id
-                )
-                for case in complaints
-            }
+        by_complaint = await self._incidents_by_complaint(complaints)
+        # Nothing updates the stored incident status, so its reports say whether it was repaired.
+        unrepaired = {
+            item.incident_id
+            for case in complaints
+            if _repair_verified_at(case) is None
+            for item in by_complaint.get(case.complaint_id, ())
+        }
         units = (
             await self._hierarchy.list_units(active_only=True)
             if self._hierarchy is not None
@@ -329,17 +360,7 @@ class RecurrencePredictionService:
                     case_area_label = redact_contact_details(case.location)[:120]
             if incident is not None:
                 shown_as[identifier] = incident.incident_reference
-            confirmed = (
-                case.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
-                and case.citizen_resolution_confirmed_at is not None
-                and case.resolution_proposed_at is not None
-                and case.citizen_resolution_confirmed_at >= case.resolution_proposed_at
-                and (
-                    case.last_disputed_at is None
-                    or case.citizen_resolution_confirmed_at > case.last_disputed_at
-                )
-                and (incident is None or incident.status.value in {"resolved", "closed"})
-            )
+            repaired = incident is None or incident.incident_id not in unrepaired
             observe(
                 identifier,
                 case.category_code.lower(),
@@ -347,7 +368,7 @@ class RecurrencePredictionService:
                 case_area_label,
                 incident.jurisdiction if incident else None,
                 _ensure_utc(case.created_at),
-                case.citizen_resolution_confirmed_at if confirmed else None,
+                _repair_verified_at(case) if repaired else None,
                 case.complaint_id,
             )
 
@@ -705,6 +726,110 @@ class RecurrencePredictionService:
                 "Departments with fewer than minimum_ranking_sample_size resolved records "
                 "carry ranking_eligible=false so sparse queues are not penalized unfairly."
             ),
+        )
+
+    async def explain_recurrence(
+        self, incident_id: UUID, *, department_code: str | None = None
+    ) -> RecurrenceEvidence:
+        """Compare an incident with others of its category in the same confirmed area.
+
+        Bounded by area and by twice the trend window. Protected cases are never listed.
+        """
+        window_days = self._settings.prediction_trend_window_days * 2
+        async with self._tx.read_session():
+            incident = await self._hist_repo.get_incident(incident_id)
+            if incident is None:
+                raise NotFoundError(f"Incident '{incident_id}' was not found.")
+            members = [
+                case for _, case in await self._hist_repo.list_incident_complaints(incident_id)
+            ]
+            areas = {c.administrative_unit_id for c in members if c.administrative_unit_id}
+            if not areas:
+                return RecurrenceEvidence(
+                    window_days=window_days,
+                    uncertainty=(
+                        "No complaint in this incident has a confirmed area, "
+                        "so it was not compared with other cases.",
+                    ),
+                )
+            member_ids = {case.complaint_id for case in members}
+            earliest = self._clock.now_utc() - timedelta(days=window_days)
+            nearby = [
+                case
+                for case in await self._pred_repo.list_all_complaints(limit=2000)
+                if case.complaint_id not in member_ids
+                and case.category_code.lower() == incident.category_code.lower()
+                and case.administrative_unit_id in areas
+                and _ensure_utc(case.created_at) >= earliest
+            ]
+            contexts = await self._batch_policy_contexts([c.complaint_id for c in nearby])
+            linked = await self._incidents_by_complaint(nearby)
+            units = await self._hierarchy.list_units(active_only=True) if self._hierarchy else ()
+
+        scope = department_code.strip().lower() if department_code else None
+        grouped: dict[str, list[ComplaintRecord]] = defaultdict(list)
+        for case in nearby:
+            context = contexts.get(case.complaint_id)
+            # Without a policy decision nobody has checked whether the case is protected.
+            if context is None or context.sensitive:
+                continue
+            owner = case.assigned_department_code or context.department_code or ""
+            if scope is not None and owner.strip().lower() != scope:
+                continue
+            incidents = linked.get(case.complaint_id, ())
+            key = incidents[0].incident_reference if incidents else case.complaint_id
+            grouped[key].append(case)
+
+        episodes = []
+        for reference, cases in grouped.items():
+            repairs = [_repair_verified_at(case) for case in cases]
+            verified = [date for date in repairs if date is not None]
+            episodes.append(
+                NearbyEpisode(
+                    reference=reference,
+                    complaint_ids=tuple(sorted(case.complaint_id for case in cases)[:5]),
+                    first_reported_at=min(_ensure_utc(case.created_at) for case in cases),
+                    repair_verified_at=max(verified) if len(verified) == len(cases) else None,
+                )
+            )
+        episodes.sort(key=lambda item: item.first_reported_at, reverse=True)
+
+        started = _ensure_utc(incident.first_reported_at)
+        repaired_before = [
+            item
+            for item in episodes
+            if item.repair_verified_at is not None and item.repair_verified_at < started
+        ]
+        unverified = [item for item in episodes if item.repair_verified_at is None]
+        hypotheses: list[str] = []
+        if repaired_before:
+            hypotheses.append(
+                f"The cause may remain after {len(repaired_before)} repair(s) that citizens "
+                "confirmed before this incident was reported."
+            )
+        if unverified:
+            hypotheses.append(
+                f"{len(unverified)} other case(s) without a confirmed repair may be the same "
+                "problem reported separately."
+            )
+        uncertainty = [
+            "The same category and area do not prove a shared cause. An officer must inspect.",
+        ]
+        if not episodes:
+            uncertainty.append("No comparable case was found, so there is no sign of a repeat yet.")
+        else:
+            uncertainty.append(
+                "The area is an administrative unit that can hold many separate sites."
+            )
+        if len(episodes) > 10:
+            uncertainty.append(f"Only the 10 newest of {len(episodes)} cases are listed.")
+        return RecurrenceEvidence(
+            window_days=window_days,
+            areas=tuple(sorted(unit.name for unit in units if unit.id in areas)),
+            episodes=tuple(episodes[:10]),
+            inspection_supported=bool(repaired_before),
+            hypotheses=tuple(hypotheses),
+            uncertainty=tuple(uncertainty),
         )
 
     async def evaluate_incident_risk(self, incident_id: UUID) -> IncidentRiskAssessment:

@@ -85,6 +85,7 @@ def render_notification_template(
     event_type: NotificationEventType,
     language: Language,
     complaint_id: str | None,
+    reference: str | None = None,
     status_label: str | None = None,
     detail_summary: str | None = None,
     department: str | None = None,
@@ -92,7 +93,7 @@ def render_notification_template(
 ) -> RenderedNotification:
     """Render privacy-safe notification text masking sensitive details strictly."""
     title = _EVENT_TITLES[event_type][language]
-    ref_label = complaint_id or "System Notice"
+    ref_label = complaint_id or reference or "System Notice"
     status_fragment = status_label or "updated"
     if status_fragment in {item.value for item in ComplaintStatus}:
         # The citizen reads this, so say it in their language instead of the stored code.

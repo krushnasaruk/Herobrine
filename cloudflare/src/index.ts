@@ -71,7 +71,8 @@ export class BackendContainer extends DurableObject<Env> {
 
   private async waitUntilHealthy(): Promise<void> {
     const port = this.ctx.container!.getTcpPort(PORT);
-    for (let attempt = 0; attempt < 120; attempt++) {
+    // At least 90 seconds. Startup takes about 40 seconds on a quarter of a vCPU.
+    for (let attempt = 0; attempt < 360; attempt++) {
       try {
         const response = await port.fetch("http://backend/api/v1/health", { signal: AbortSignal.timeout(1000) });
         if (response.ok) return;

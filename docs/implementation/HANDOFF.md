@@ -2,7 +2,7 @@
 
 ## Current state
 
-**Update, 2026-12-30:** the full backend suite, mypy, lint and the website build were run after PR #5 was merged with the six-agent work. The bugs they found are fixed locally and not committed. The Alembic head is now `0025_merge_agent_heads`. See [progress.md](../../progress.md). Where the text below says something is unverified or names another head, this note is newer.
+**Update, 2026-12-30:** the full backend suite, mypy, lint and the website build were run after PR #5 was merged with the six-agent work. The bugs they found are fixed locally and not committed. The Alembic head is now `0025_merge_agent_heads`. See [progress.md](../../progress.md). **Update after PR #7:** `DUP-04`, `COM-03`, `COM-04`, `REC-02` and `QA-02` had gaps and are now complete; their checkpoints in [TASKS.md](TASKS.md) are current. The head is `0028_community_photos_follows`. Where the text below says something is unverified or names another head, this note is newer.
 
 Final implementation & readiness report written to [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md). Branch `main` (`8886b6b`), all changes preserved uncommitted (`git diff --check` clean; `.env` untouched; single Alembic head `0023_incident_community`).
 

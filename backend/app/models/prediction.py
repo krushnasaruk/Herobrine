@@ -370,6 +370,31 @@ class RecurrenceTrendItem(BaseModel):
     limitations: tuple[str, ...] = ()
 
 
+class NearbyEpisode(BaseModel):
+    """One earlier or parallel problem of the same category in the same confirmed area."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reference: str
+    complaint_ids: tuple[str, ...]
+    first_reported_at: datetime
+    # Set only when every citizen in the episode confirmed the repair.
+    repair_verified_at: datetime | None = None
+
+
+class RecurrenceEvidence(BaseModel):
+    """What an officer can check before deciding on an inspection. Nothing is assigned."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    window_days: int = Field(ge=1)
+    areas: tuple[str, ...] = ()
+    episodes: tuple[NearbyEpisode, ...] = ()
+    inspection_supported: bool = False
+    hypotheses: tuple[str, ...] = ()
+    uncertainty: tuple[str, ...] = ()
+
+
 class DepartmentWorkloadMetrics(BaseModel):
     """Statistical workload and SLA performance summary for an institutional department."""
 

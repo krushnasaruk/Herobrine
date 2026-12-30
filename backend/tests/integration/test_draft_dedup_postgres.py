@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.channels.whatsapp.verified_drafts import (
+    VerifiedDraftConfirmation,
+    VerifiedWhatsAppDrafts,
+)
+from app.core.errors import ConflictError
 from app.database.tables import (
     administrative_units_table,
     complaints_table,
@@ -213,3 +219,77 @@ def test_dup01_protected_sibling_excluded_and_exact_fastpath_zero_embeddings(
         candidate_sha256="a" * 64,
     )
     assert ignored == 0.30 and "image_match_ignored_incompatible_scope" in ignored_reasons
+
+    # DUP-04: the citizen may choose the same issue; the new grievance always keeps its own case.
+    drafts = VerifiedWhatsAppDrafts(
+        db,
+        container.clock,
+        container.complaint_service,
+        container.intake_service,
+        container.incident_service,
+    )
+
+    async def send(user: str, text: str, choice: UUID | None) -> str:
+        link = await drafts.issue(draft_key=f"dup04-{user}", user_ref=user, description=text)
+        assert link is not None
+        grant, _, _ = await drafts.redeem(link)
+        cid, _ = await drafts.confirm(
+            grant,
+            VerifiedDraftConfirmation(
+                category_code="hostel_dining",
+                location="DUP01 Area",
+                administrative_unit_id=unit_ok,
+                confirmed=True,
+                same_incident_id=choice,
+            ),
+        )
+        return cid
+
+    async def incidents_of(cid: str) -> set[UUID]:
+        async with db.session_scope() as (session, _):
+            rows = await session.scalars(
+                select(incident_complaints_table.c.incident_id).where(
+                    incident_complaints_table.c.complaint_id == cid
+                )
+            )
+            return set(rows)
+
+    linked = portal.call(send, "wa:dup04-a", exact_text, inc_public)
+    assert linked != cid_pub
+    assert portal.call(incidents_of, linked) == {inc_public}
+    unlinked = portal.call(send, "wa:dup04-b", exact_text, None)
+    assert portal.call(incidents_of, unlinked) == set()
+
+    # An incident that the preview would not offer is refused, and nothing is saved.
+    with pytest.raises(ConflictError):
+        portal.call(send, "wa:dup04-c", exact_text, inc_mixed)
+
+    async def saved_for(user: str) -> list[str]:
+        async with db.session_scope() as (session, _):
+            return list(
+                await session.scalars(
+                    select(complaints_table.c.complaint_id).where(
+                        complaints_table.c.channel_user_key == user
+                    )
+                )
+            )
+
+    assert portal.call(saved_for, "wa:dup04-c") == []
+
+    # The repeated words are not sent to the model again; a new problem gets the full reading.
+    novel = portal.call(
+        send, "wa:dup04-d", "Mess kitchen has no gas supply since Monday morning.", None
+    )
+    portal.call(container.post_submission_workflow.run_due)
+
+    async def reading_of(cid: str) -> dict[str, object]:
+        [job] = await container.agent_job_repository.list_for_complaint(cid)
+        return dict(job.checkpoint["classification"])
+
+    repeated = portal.call(reading_of, unlinked)
+    assert repeated["outcome"] == "same_as_open_incident"
+    assert repeated["incident_reference"] == "INC-DUP01-PUB"
+    assert portal.call(reading_of, novel)["outcome"] not in {
+        "not_needed",
+        "same_as_open_incident",
+    }

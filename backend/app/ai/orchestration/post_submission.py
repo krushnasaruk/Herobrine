@@ -277,6 +277,14 @@ class _Run:
             or not svc.settings.is_ai_triage_active
         ):
             return {"outcome": "not_needed"}
+        # The same words for the same place were read before; a person decides, not the model.
+        reference = await svc.duplicate_service.exact_incident_match(self.complaint)
+        if reference is not None:
+            return {
+                "outcome": "same_as_open_incident",
+                "incident_reference": reference,
+                "llm_triage_avoided": True,
+            }
         triage = await svc.triage_service.run_triage(
             message=self.complaint.description,
             actor_id="ai_system:conversational_intake_agent",
