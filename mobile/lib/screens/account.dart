@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../language.dart';
+import '../samples.dart';
 import '../state.dart';
 import '../style.dart';
 import 'area.dart';
+import 'language_picker.dart';
+import 'sample_row.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
@@ -10,8 +14,7 @@ class AccountScreen extends StatelessWidget {
   static const _credits = [
     'CC BY-SA 4.0: Sunset Serenity on the Godavari, by Jay10092006',
     'CC BY-SA 3.0: Tamil village street, by Karthickbala',
-    'CC BY-SA 4.0: Overhead water tank Raichur Karnataka rural water supply India, '
-        'by Vraj Acharya, WELL Labs',
+    'CC BY-SA 4.0: Overhead water tank Raichur Karnataka rural water supply India, by Vraj Acharya, WELL Labs',
     'Public domain: Bore and water, by Bhaskaranaidu',
     'From Wikimedia Commons. Photos are cropped and show other places.',
   ];
@@ -20,7 +23,7 @@ class AccountScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = AppScope.of(context).session;
     return Scaffold(
-      appBar: pageBar('Account'),
+      appBar: pageBar(context.t('Account')),
       body: ListenableBuilder(
         listenable: session,
         builder: (context, _) {
@@ -30,7 +33,7 @@ class AccountScreen extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: session.signOut,
                 icon: const AppIcon(Glyph.out, color: brand),
-                label: const Text('Sign out'),
+                label: Text(context.t('Sign out')),
               ),
             ],
             children: [
@@ -42,37 +45,64 @@ class AccountScreen extends StatelessWidget {
                       RegExp(r'^\+91(\d{5})(\d{5})$'),
                       (m) => '+91 ${m[1]} ${m[2]}',
                     ),
-                    'Phone number, only you see it',
+                    context.t('Phone number, only you see it'),
+                  ),
+                  _row(
+                    Glyph.eye,
+                    languages[context.language]!,
+                    context.t('Language'),
+                    TextButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => const LanguagePicker()),
+                      ),
+                      child: Text(context.t('Change')),
+                    ),
                   ),
                   _row(
                     Glyph.pin,
                     [area?.name, if (area?.isTaluka == false) area?.parentName].nonNulls.join(', '),
-                    'Your area',
+                    context.t('Your area'),
                     TextButton(
                       onPressed: () => Navigator.push(
                         context,
                         MaterialPageRoute<void>(builder: (_) => const AreaScreen()),
                       ),
-                      child: const Text('Change', semanticsLabel: 'Change area'),
+                      child: Text(context.t('Change'), semanticsLabel: context.t('Change area')),
                     ),
                   ),
                 ],
               ),
+              if (session.samples case final threads?)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(context.t('Sample complaints'), style: t20),
+                    for (final sample in samples)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(context.t(sample.title), style: t16),
+                        trailing: const AppIcon(Glyph.next, color: iron, size: 20),
+                        onTap: () => openSample(context, sample, threads),
+                      ),
+                  ],
+                ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  const Text('About TakrarSetu', style: t20),
+                  Text(context.t('About TakrarSetu'), style: t20),
                   Text(
-                    'A prototype for Nanded district with sample data. '
-                    'It is not a government service.',
+                    context.t(
+                      'A prototype for Nanded district with sample data. It is not a government service.',
+                    ),
                     style: t16.copyWith(color: iron),
                   ),
                   TextButton(
                     style: TextButton.styleFrom(padding: EdgeInsets.zero),
                     onPressed: () =>
                         showLicensePage(context: context, applicationName: 'TakrarSetu'),
-                    child: const Text('Open-source licences'),
+                    child: Text(context.t('Open-source licences')),
                   ),
                 ],
               ),
@@ -80,7 +110,7 @@ class AccountScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  const Text('Photo credits', style: t20),
+                  Text(context.t('Photo credits'), style: t20),
                   for (final credit in _credits) Text(credit, style: t14),
                 ],
               ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../api.dart';
+import '../language.dart';
 import '../state.dart';
 import '../style.dart';
 
@@ -70,13 +71,14 @@ class WelcomeScreen extends StatelessWidget {
                         const Spacer(),
                         const SizedBox(height: 48),
                         Text(
-                          'See what your village needs fixed',
+                          context.t('See what your village needs fixed'),
                           style: t32.copyWith(color: Colors.white),
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Report a problem in Marathi, Hindi or English. '
-                          'Neighbours vote on what matters most.',
+                          context.t(
+                            'Report a problem in Marathi, Hindi or English. Neighbours vote on what matters most.',
+                          ),
                           style: t16.copyWith(color: Colors.white),
                         ),
                         const SizedBox(height: 32),
@@ -86,7 +88,7 @@ class WelcomeScreen extends StatelessWidget {
                             foregroundColor: ink,
                           ),
                           onPressed: () => _open(context, isNew: true),
-                          child: const Text('Create account'),
+                          child: Text(context.t('Create account')),
                         ),
                         const SizedBox(height: 12),
                         OutlinedButton(
@@ -95,17 +97,17 @@ class WelcomeScreen extends StatelessWidget {
                             side: const BorderSide(color: Colors.white, width: 1.5),
                           ),
                           onPressed: () => _open(context, isNew: false),
-                          child: const Text('Sign in'),
+                          child: Text(context.t('Sign in')),
                         ),
                         if (kDebugMode)
                           TextButton(
                             style: TextButton.styleFrom(foregroundColor: Colors.white),
                             onPressed: () => _developerSignIn(context),
-                            child: const Text('Developer sign-in'),
+                            child: Text(context.t('Developer sign-in')),
                           ),
                         const SizedBox(height: 12),
                         Text(
-                          'Prototype with sample data. Not a government service.',
+                          context.t('Prototype with sample data. Not a government service.'),
                           textAlign: TextAlign.center,
                           style: t14.copyWith(color: Colors.white),
                         ),
@@ -131,15 +133,15 @@ class WelcomeScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 24),
-                child: Text('Sign in as a test citizen', style: t20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(context.t('Sign in as a test citizen'), style: t20),
               ),
               for (final (phone, name, note) in _testCitizens)
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                  title: Text(name, style: t16b),
-                  subtitle: Text(note, style: t14),
+                  title: Text(context.t(name), style: t16b),
+                  subtitle: Text(context.t(note), style: t14),
                   onTap: () => Navigator.pop(context, phone),
                 ),
             ],
@@ -193,10 +195,10 @@ class _SignInScreenState extends State<SignInScreen> {
     setState(() {
       _phoneError = RegExp(r'^[6-9]\d{9}$').hasMatch(phone)
           ? null
-          : 'Enter your 10-digit mobile number.';
+          : context.t('Enter your 10-digit mobile number.');
       _passwordError = switch (_password.text.length) {
-        0 => 'Enter your password.',
-        < 8 when widget.isNew => 'Use at least 8 characters.',
+        0 => context.t('Enter your password.'),
+        < 8 when widget.isNew => context.t('Use at least 8 characters.'),
         _ => null,
       };
     });
@@ -210,9 +212,9 @@ class _SignInScreenState extends State<SignInScreen> {
       if (!mounted) return;
       setState(() {
         if (e.code == 'phone_taken') {
-          _phoneError = '${e.message} Sign in instead.';
+          _phoneError = context.t('${e.message} Sign in instead.');
         } else if (e.code == 'invalid_credentials') {
-          _passwordError = e.message;
+          _passwordError = context.t(e.message);
         } else {
           showMessage(context, e.message);
         }
@@ -279,17 +281,22 @@ class _SignInScreenState extends State<SignInScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             spacing: 8,
                             children: [
-                              Text(isNew ? 'Create your account' : 'Welcome back', style: t32),
                               Text(
                                 isNew
-                                    ? 'Neighbours never see your phone number.'
-                                    : 'Sign in to vote and follow your complaints.',
+                                    ? context.t('Create your account')
+                                    : context.t('Welcome back'),
+                                style: t32,
+                              ),
+                              Text(
+                                isNew
+                                    ? context.t('Neighbours never see your phone number.')
+                                    : context.t('Sign in to vote and follow your complaints.'),
                                 style: t16.copyWith(color: iron),
                               ),
                             ],
                           ),
                           Labelled(
-                            'Phone number',
+                            context.t('Phone number'),
                             child: TextField(
                               controller: _phone,
                               keyboardType: TextInputType.phone,
@@ -306,7 +313,7 @@ class _SignInScreenState extends State<SignInScreen> {
                             ),
                           ),
                           Labelled(
-                            'Password',
+                            context.t('Password'),
                             child: TextField(
                               controller: _password,
                               obscureText: _hidden,
@@ -319,10 +326,12 @@ class _SignInScreenState extends State<SignInScreen> {
                               maxLength: 128,
                               decoration: InputDecoration(
                                 counterText: '',
-                                helperText: isNew ? 'At least 8 characters' : null,
+                                helperText: isNew ? context.t('At least 8 characters') : null,
                                 errorText: _passwordError,
                                 suffixIcon: IconButton(
-                                  tooltip: _hidden ? 'Show password' : 'Hide password',
+                                  tooltip: _hidden
+                                      ? context.t('Show password')
+                                      : context.t('Hide password'),
                                   onPressed: () => setState(() => _hidden = !_hidden),
                                   icon: AppIcon(_hidden ? Glyph.eye : Glyph.hide, color: iron),
                                 ),
@@ -337,20 +346,21 @@ class _SignInScreenState extends State<SignInScreen> {
                                 onPressed: () => showDialog<void>(
                                   context: context,
                                   builder: (context) => AlertDialog(
-                                    title: const Text('Forgot your password?', style: t20),
-                                    content: const Text(
-                                      'This prototype cannot change it in the app. '
-                                      'Ask the TakrarSetu team to set a new password.',
+                                    title: Text(context.t('Forgot your password?'), style: t20),
+                                    content: Text(
+                                      context.t(
+                                        'This prototype cannot change it in the app. Ask the TakrarSetu team to set a new password.',
+                                      ),
                                     ),
                                     actions: [
                                       TextButton(
                                         onPressed: () => Navigator.pop(context),
-                                        child: const Text('Close'),
+                                        child: Text(context.t('Close')),
                                       ),
                                     ],
                                   ),
                                 ),
-                                child: const Text('Forgot your password?'),
+                                child: Text(context.t('Forgot your password?')),
                               ),
                             ),
                         ],
@@ -366,7 +376,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   spacing: 8,
                   children: [
                     BusyButton(
-                      isNew ? 'Create account' : 'Sign in',
+                      isNew ? context.t('Create account') : context.t('Sign in'),
                       busy: _busy,
                       onPressed: _submit,
                     ),
@@ -375,7 +385,11 @@ class _SignInScreenState extends State<SignInScreen> {
                         context,
                         MaterialPageRoute<void>(builder: (_) => SignInScreen(isNew: !isNew)),
                       ),
-                      child: Text(isNew ? 'I already have an account' : 'Create an account'),
+                      child: Text(
+                        isNew
+                            ? context.t('I already have an account')
+                            : context.t('Create an account'),
+                      ),
                     ),
                   ],
                 ),

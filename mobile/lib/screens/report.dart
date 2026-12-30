@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../format.dart';
+import '../language.dart';
 import '../models.dart';
 import '../state.dart';
 import '../style.dart';
@@ -86,10 +87,12 @@ class _ReportScreenState extends State<ReportScreen> {
   void _continue() {
     final text = _text.text.trim(), place = _place.text.trim();
     setState(() {
-      _categoryError = _category == null ? 'Choose the type of problem.' : null;
-      _photoError = !_isSensitive && _photo == null ? 'Take a photo of the problem.' : null;
-      _textError = text.length < 10 ? 'Write at least 10 characters.' : null;
-      _placeError = _isSensitive && place.length < 2 ? 'Write where it happened.' : null;
+      _categoryError = _category == null ? context.t('Choose the type of problem.') : null;
+      _photoError = !_isSensitive && _photo == null
+          ? context.t('Take a photo of the problem.')
+          : null;
+      _textError = text.length < 10 ? context.t('Write at least 10 characters.') : null;
+      _placeError = _isSensitive && place.length < 2 ? context.t('Write where it happened.') : null;
     });
     if (_firstError != null) return;
     Navigator.push(
@@ -111,7 +114,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: pageBar('Report a problem'),
+    appBar: pageBar(context.t('Report a problem')),
     body: FormPage(
       actions: [
         // The field with the error may be scrolled out of sight.
@@ -120,11 +123,14 @@ class _ReportScreenState extends State<ReportScreen> {
             liveRegion: true,
             child: Text(error, style: t14.copyWith(color: danger)),
           ),
-        FilledButton(onPressed: _continue, child: Text(_isSensitive ? 'Continue' : 'Preview')),
+        FilledButton(
+          onPressed: _continue,
+          child: Text(_isSensitive ? context.t('Continue') : context.t('Preview')),
+        ),
       ],
       children: [
         Labelled(
-          'Type of problem',
+          context.t('Type of problem'),
           child: Semantics(
             button: true,
             child: InkWell(
@@ -138,7 +144,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   ),
                 ),
                 child: Text(
-                  _category == null ? 'Choose' : shortLabel(_category!.name),
+                  _category == null ? context.t('Choose') : context.t(shortLabel(_category!.name)),
                   style: _category == null ? t16.copyWith(color: iron) : t16,
                 ),
               ),
@@ -147,7 +153,7 @@ class _ReportScreenState extends State<ReportScreen> {
         ),
         if (_isSensitive) ...[const _Confidential(), const _Emergency()] else _photoField(),
         Labelled(
-          'What is wrong?',
+          context.t('What is wrong?'),
           child: TextField(
             controller: _text,
             minLines: 3,
@@ -158,30 +164,31 @@ class _ReportScreenState extends State<ReportScreen> {
               counterText: '',
               errorText: _textError,
               hintText: _isSensitive
-                  ? 'Write only what the officer needs to know'
-                  : 'Write in Marathi, Hindi or English',
+                  ? context.t('Write only what the officer needs to know')
+                  : context.t('Write in Marathi, Hindi or English'),
             ),
           ),
         ),
         if (_isSensitive)
           Labelled(
-            'Exact place',
+            context.t('Exact place'),
             child: TextField(
               controller: _place,
               maxLength: 255,
               decoration: InputDecoration(
                 counterText: '',
                 errorText: _placeError,
-                hintText: 'Where did it happen?',
+                hintText: context.t('Where did it happen?'),
               ),
             ),
           ),
         Labelled(
-          'How urgent is it?',
+          context.t('How urgent is it?'),
           child: SegmentedButton<String>(
             showSelectedIcon: false,
             segments: [
-              for (final u in _urgencies) ButtonSegment(value: u, label: OneLine(_urgencyName(u))),
+              for (final u in _urgencies)
+                ButtonSegment(value: u, label: OneLine(context.t(_urgencyName(u)))),
             ],
             selected: {_urgency},
             onSelectionChanged: (s) => setState(() => _urgency = s.single),
@@ -209,14 +216,17 @@ class _ReportScreenState extends State<ReportScreen> {
               value: _share && !_isSensitive,
               onChanged: _isSensitive ? null : (on) => setState(() => _share = on),
               title: Text(
-                _isSensitive ? 'Not shown in the area feed' : 'Show in my area feed',
+                _isSensitive
+                    ? context.t('Not shown in the area feed')
+                    : context.t('Show in my area feed'),
                 style: t16b,
               ),
               subtitle: Text(
                 _isSensitive
-                    ? 'Always private. No photo needed.'
-                    : 'Neighbours see your words and photo, and vote. '
-                          'Only officers see the location.',
+                    ? context.t('Always private. No photo needed.')
+                    : context.t(
+                        'Neighbours see your words and photo, and vote. Only officers see the location.',
+                      ),
                 style: t14,
               ),
             ),
@@ -229,7 +239,7 @@ class _ReportScreenState extends State<ReportScreen> {
   Widget _photoField() {
     final photo = _photo;
     return Labelled(
-      'Photo from the spot',
+      context.t('Photo from the spot'),
       child: photo == null
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -238,10 +248,11 @@ class _ReportScreenState extends State<ReportScreen> {
                 OutlinedButton.icon(
                   onPressed: _takePhoto,
                   icon: const AppIcon(Glyph.camera, color: brand),
-                  label: const Text('Take a photo'),
+                  label: Text(context.t('Take a photo')),
                 ),
                 Text(
-                  _photoError ?? 'Stand at the problem. The app also saves the location.',
+                  _photoError ??
+                      context.t('Stand at the problem. The app also saves the location.'),
                   style: _photoError == null ? t14 : t14.copyWith(color: danger),
                 ),
               ],
@@ -258,29 +269,29 @@ class _ReportScreenState extends State<ReportScreen> {
                     height: 104,
                     cacheWidth: 312,
                     fit: BoxFit.cover,
-                    semanticLabel: 'Your photo',
+                    semanticLabel: context.t('Your photo'),
                   ),
                 ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
+                      Row(
                         spacing: 8,
                         children: [
-                          AppIcon(Glyph.pin, color: brand, size: 20),
-                          Flexible(child: Text('Location saved', style: t16b)),
+                          const AppIcon(Glyph.pin, color: brand, size: 20),
+                          Flexible(child: Text(context.t('Location saved'), style: t16b)),
                         ],
                       ),
                       Text(
-                        '${dayAndTime(photo.takenAt)}  ·  within ${photo.accuracy.ceil()} m',
+                        '${dayAndTime(photo.takenAt, locale: context.language)}  ·  ${context.t('Within {} m', photo.accuracy.ceil())}',
                         style: t14,
                       ),
                       TextButton.icon(
                         style: TextButton.styleFrom(padding: EdgeInsets.zero),
                         onPressed: _takePhoto,
                         icon: const AppIcon(Glyph.camera, color: brand, size: 20),
-                        label: const Text('Take it again'),
+                        label: Text(context.t('Take it again')),
                       ),
                     ],
                   ),
@@ -307,13 +318,17 @@ class _Confidential extends StatelessWidget {
           children: [
             const AppIcon(Glyph.lock, color: Colors.white),
             Expanded(
-              child: Text('This stays confidential', style: t20.copyWith(color: Colors.white)),
+              child: Text(
+                context.t('This stays confidential'),
+                style: t20.copyWith(color: Colors.white),
+              ),
             ),
           ],
         ),
         Text(
-          'An authorised officer reviews it. Your identity is hidden, '
-          'and it is never closed automatically.',
+          context.t(
+            'An authorised officer reviews it. Your identity is hidden, and it is never closed automatically.',
+          ),
           style: t16.copyWith(color: Colors.white),
         ),
       ],
@@ -333,7 +348,7 @@ class _Emergency extends StatelessWidget {
     ),
     onPressed: () => launchUrl(Uri(scheme: 'tel', path: '112')),
     icon: const AppIcon(Glyph.phone, color: danger),
-    label: const Text('In danger now? Call 112'),
+    label: Text(context.t('In danger now? Call 112')),
   );
 }
 
@@ -350,14 +365,14 @@ class _CategoryScreenState extends State<CategoryScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: pageBar('Type of problem'),
+    appBar: pageBar(context.t('Type of problem')),
     body: FutureBuilder(
       future: _categories,
       builder: (context, loaded) {
         final error = loaded.error;
         if (error != null) {
           return CenterMessage.failed(
-            error is ApiException ? error.message : 'The list could not be read.',
+            error is ApiException ? error.message : context.t('The list could not be read.'),
             offline: error is ApiException && error.status == 0,
             retry: () => setState(() {
               _categories = AppScope.of(context).categories();
@@ -375,7 +390,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
             rows.add(
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 4),
-                child: Semantics(header: true, child: Text(own, style: t14)),
+                child: Semantics(header: true, child: Text(context.t(own), style: t14)),
               ),
             );
             subject = own;
@@ -383,10 +398,10 @@ class _CategoryScreenState extends State<CategoryScreen> {
           rows.add(
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              title: Text(shortLabel(category.name), style: t16),
+              title: Text(context.t(shortLabel(category.name)), style: t16),
               trailing: category.isSensitive
                   ? Semantics(
-                      label: 'Confidential',
+                      label: context.t('Confidential'),
                       child: const AppIcon(Glyph.lock, color: iron, size: 20),
                     )
                   : null,
@@ -444,8 +459,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
         'category_code': draft.category.code,
         'description': draft.text,
         'urgency': draft.urgency,
-        // shortcut: Hindi is stored as Marathi, ask for the language when the app is translated.
-        'language': RegExp(r'[\u0900-\u097f]').hasMatch(draft.text) ? 'mr' : 'en',
+        // Marathi and Hindi both use Devanagari.
+        'language': RegExp(r'[\u0900-\u097f]').hasMatch(draft.text)
+            ? (context.language == 'hi' ? 'hi' : 'mr')
+            : 'en',
         'idempotency_key': _key,
         'is_public': '${draft.isPublic}',
         'location': ?draft.place,
@@ -482,7 +499,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final areaName = AppScope.of(context).session.profile?.area?.name ?? '';
     final waiting = draft.isPublic && publicText == null;
     return Scaffold(
-      appBar: pageBar('Check before you send'),
+      appBar: pageBar(context.t('Check before you send')),
       body: _error != null
           ? CenterMessage.failed(
               _error!.message,
@@ -491,16 +508,22 @@ class _PreviewScreenState extends State<PreviewScreen> {
             )
           : FormPage(
               actions: [
-                BusyButton('Send complaint', busy: _busy, onPressed: waiting ? null : _send),
+                BusyButton(
+                  context.t('Send complaint'),
+                  busy: _busy,
+                  onPressed: waiting ? null : _send,
+                ),
                 OutlinedButton(
                   onPressed: _busy ? null : () => Navigator.pop(context),
-                  child: const Text('Change something'),
+                  child: Text(context.t('Change something')),
                 ),
               ],
               children: [
                 _heading(
                   draft.isPublic ? Glyph.eye : Glyph.lock,
-                  draft.isPublic ? 'Neighbours will see' : 'Only officers will see',
+                  draft.isPublic
+                      ? context.t('Neighbours will see')
+                      : context.t('Only officers will see'),
                 ),
                 if (waiting)
                   const Center(child: CircularProgressIndicator())
@@ -516,7 +539,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: 8,
                       children: [
-                        Text(shortLabel(draft.category.name), style: t16b),
+                        Text(context.t(shortLabel(draft.category.name)), style: t16b),
                         if (photo != null)
                           AspectRatio(
                             aspectRatio: 2,
@@ -526,32 +549,36 @@ class _PreviewScreenState extends State<PreviewScreen> {
                                 photo.bytes,
                                 fit: BoxFit.cover,
                                 cacheWidth: 1080,
-                                semanticLabel: 'Your photo',
+                                semanticLabel: context.t('Your photo'),
                               ),
                             ),
                           ),
                         Text(publicText ?? draft.text),
-                        if (draft.isPublic) Text('$areaName  ·  Just now', style: t14),
+                        if (draft.isPublic)
+                          Text('$areaName  ·  ${context.t('Just now')}', style: t14),
                       ],
                     ),
                   ),
                 if (draft.isPublic && !waiting)
                   Text(
-                    '${publicText != draft.text ? 'We hid a number or address you typed. ' : ''}'
-                    'Remove any name or address. '
-                    'Take the photo again if it shows a face or number plate.',
+                    '${publicText != draft.text ? context.t('We hid a number or address you typed. ') : ''}'
+                    '${context.t('Remove any name or address. Take the photo again if it shows a face or number plate.')}',
                     style: t14,
                   ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (draft.isPublic) ...[
-                      _heading(Glyph.lock, 'Hidden from neighbours'),
+                      _heading(Glyph.lock, context.t('Hidden from neighbours')),
                       const SizedBox(height: 8),
                     ],
-                    Fact('Exact place', draft.place ?? 'Location of the photo'),
-                    Fact('Urgency', _urgencyName(draft.urgency)),
-                    if (draft.isPublic) const Fact('Reporter', 'Your phone number', last: true),
+                    Fact(
+                      context.t('Exact place'),
+                      draft.place ?? context.t('Location of the photo'),
+                    ),
+                    Fact(context.t('Urgency'), context.t(_urgencyName(draft.urgency))),
+                    if (draft.isPublic)
+                      Fact(context.t('Reporter'), context.t('Your phone number'), last: true),
                   ],
                 ),
               ],
@@ -620,15 +647,18 @@ class _SentScreenState extends State<SentScreen> {
                       const Center(child: LogoMark(size: 168, people: Colors.white)),
                       const SizedBox(height: 24),
                       Text(
-                        'Your complaint is sent',
+                        context.t('Your complaint is sent'),
                         style: t32.copyWith(color: Colors.white),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
                       Text(
                         widget.isPublic
-                            ? 'People in ${app.session.profile?.area?.name} can now vote on it.'
-                            : 'It is private. Only officers can see it.',
+                            ? context.t(
+                                'People in {} can now vote on it.',
+                                app.session.profile?.area?.name ?? '',
+                              )
+                            : context.t('It is private. Only officers can see it.'),
                         style: t16.copyWith(color: Colors.white),
                         textAlign: TextAlign.center,
                       ),
@@ -642,12 +672,17 @@ class _SentScreenState extends State<SentScreen> {
                         ),
                         child: Column(
                           children: [
-                            Fact('Number', widget.id, last: complaint == null),
+                            Fact(context.t('Number'), widget.id, last: complaint == null),
                             if (complaint != null) ...[
-                              Fact('Department', complaint.departmentName ?? 'Not chosen yet'),
                               Fact(
-                                'Fix due by',
-                                complaint.dueAt == null ? 'No date yet' : day(complaint.dueAt!),
+                                context.t('Department'),
+                                context.t(complaint.departmentName ?? 'Not chosen yet'),
+                              ),
+                              Fact(
+                                context.t('Fix due by'),
+                                complaint.dueAt == null
+                                    ? context.t('No date yet')
+                                    : day(complaint.dueAt!, locale: context.language),
                                 last: true,
                               ),
                             ],
@@ -667,7 +702,7 @@ class _SentScreenState extends State<SentScreen> {
                             MaterialPageRoute<void>(builder: (_) => ComplaintScreen(widget.id)),
                           );
                         },
-                        child: const Text('Follow my complaint'),
+                        child: Text(context.t('Follow my complaint')),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
@@ -679,7 +714,7 @@ class _SentScreenState extends State<SentScreen> {
                           app.tab.value = 0;
                           Navigator.pop(context);
                         },
-                        child: const Text('Back to home'),
+                        child: Text(context.t('Back to home')),
                       ),
                     ],
                   ),

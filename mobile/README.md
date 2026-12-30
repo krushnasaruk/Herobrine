@@ -2,20 +2,20 @@
 
 Flutter app for citizens. What it does and its limits: [docs/COMMUNITY.md](../docs/COMMUNITY.md).
 
-## Run on an Android phone
+## Run on Android
 
-1. Start the backend on port 8000. The database needs migration `0017` and the villages from `scripts/seed_nanded_hierarchy.py`.
-2. Turn on USB debugging on the phone and connect it.
-3. Let the phone reach the computer: `adb reverse tcp:8000 tcp:8000`
-4. In `mobile/`: `flutter run`
+1. Open `mobile/` as a Flutter project. Use Flutter 3.47.8 (Dart 3.13.7) or a compatible newer SDK. Run `flutter doctor -v` to check the Android toolchain.
+2. Start the [local backend](../docs/implementation/START_HERE.md#run-the-local-app) on port 8000 with the migrations and Nanded hierarchy loaded. Check `http://127.0.0.1:8000/api/v1/health` on the computer.
+3. Start an Android Studio emulator, or connect a phone with USB debugging enabled. For a USB phone, run `adb reverse tcp:8000 tcp:8000` after connecting. Debug builds on Android Studio emulators use `10.0.2.2` automatically.
+4. From `mobile/`, run `flutter pub get` and `flutter run`. The Flutter tool prepares the Android Gradle wrapper and SDK paths on first build.
 
 Debug builds show "Developer sign-in" on the first page: three test citizens, no typing. It makes the accounts when the database lacks them. Release builds leave it out.
-
-The emulator works too, but its camera shows a drawn scene.
 
 ## Other server
 
 `flutter run --dart-define=API_BASE_URL=https://api.example.org`
+
+Set the server origin without `/api/v1`. This overrides the local device defaults. A phone away from the development computer needs a reachable server.
 
 Release builds accept only `https://`. Plain HTTP works in debug builds only.
 

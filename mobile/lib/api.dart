@@ -8,10 +8,10 @@ import 'package:http/http.dart' as http;
 class ApiException implements Exception {
   const ApiException(this.status, this.code, this.message);
 
-  static const offline = ApiException(
+  static const unreachable = ApiException(
     0,
-    'offline',
-    'No internet connection. Check your mobile data or Wi-Fi, then try again.',
+    'server_unreachable',
+    'Check your connection and try again. The TakrarSetu server may be unavailable.',
   );
 
   final int status;
@@ -23,7 +23,9 @@ class ApiException implements Exception {
 
 /// Talks to the TakrarSetu server.
 class Api {
-  Api(this.baseUrl, [http.Client? client]) : _client = client ?? http.Client();
+  Api(String baseUrl, [http.Client? client])
+    : baseUrl = baseUrl.trim().replaceFirst(RegExp(r'/+$'), ''),
+      _client = client ?? http.Client();
 
   final String baseUrl;
   final http.Client _client;
@@ -61,11 +63,11 @@ class Api {
     try {
       response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
     } on TimeoutException {
-      throw ApiException.offline;
+      throw ApiException.unreachable;
     } on IOException {
-      throw ApiException.offline;
+      throw ApiException.unreachable;
     } on http.ClientException {
-      throw ApiException.offline;
+      throw ApiException.unreachable;
     }
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode < 300) return text.isEmpty ? null : jsonDecode(text);

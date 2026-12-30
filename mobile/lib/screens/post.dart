@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../format.dart';
+import '../language.dart';
 import '../models.dart';
 import '../state.dart';
 import '../style.dart';
@@ -29,7 +30,10 @@ class PostScreen extends StatelessWidget {
             post.areaName,
             actions: [
               if (post.hasPhoto && !post.isOwn)
-                TextButton(onPressed: () => _flag(context, post), child: const Text('Flag photo')),
+                TextButton(
+                  onPressed: () => _flag(context, post),
+                  child: Text(context.t('Flag photo')),
+                ),
               const SizedBox(width: 8),
             ],
           ),
@@ -41,7 +45,7 @@ class PostScreen extends StatelessWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                     children: [
-                      Text(post.title, style: t32),
+                      Text(context.t(post.title), style: t32),
                       const SizedBox(height: 12),
                       if (post.hasPhoto) ...[
                         ServerPhoto('/community/posts/$id/photo', ratio: 4 / 3),
@@ -49,12 +53,16 @@ class PostScreen extends StatelessWidget {
                       ],
                       SelectableText(post.text, style: t16),
                       const SizedBox(height: 12),
-                      const Text('The reporter and the exact place are hidden.', style: t14),
+                      Text(context.t('The reporter and the exact place are hidden.'), style: t14),
                       const SizedBox(height: 16),
                       BridgeProgress(post.status, showNames: true),
                       const SizedBox(height: 16),
-                      Fact('Reported', day(post.createdAt)),
-                      Fact('Department', post.departmentName ?? 'Not chosen yet', last: true),
+                      Fact(context.t('Reported'), day(post.createdAt, locale: context.language)),
+                      Fact(
+                        context.t('Department'),
+                        context.t(post.departmentName ?? 'Not chosen yet'),
+                        last: true,
+                      ),
                     ],
                   ),
                 ),
@@ -71,22 +79,23 @@ class PostScreen extends StatelessWidget {
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Flag this photo?', style: t20),
-        content: const Text(
-          'Flag it if it shows a face, a number plate or something that should not be public. '
-          'An officer decides whether to hide it.',
+        title: Text(context.t('Flag this photo?'), style: t20),
+        content: Text(
+          context.t(
+            'Flag it if it shows a face, a number plate or something that should not be public. An officer decides whether to hide it.',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.t('Cancel'))),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Flag photo'),
+            child: Text(context.t('Flag photo')),
           ),
         ],
       ),
     );
     if (sure != true || !context.mounted) return;
-    var message = 'Thank you. An officer will check this photo.';
+    var message = context.t('Thank you. An officer will check this photo.');
     try {
       await AppScope.of(context).api.post('/community/posts/${post.id}/flag-photo');
     } on ApiException catch (e) {
@@ -112,22 +121,24 @@ class _VotePanel extends StatelessWidget {
       spacing: 12,
       children: post.canVote
           ? [
-              const Text('Is this a real problem here?', style: t20),
+              Text(context.t('Is this a real problem here?'), style: t20),
               Row(spacing: 12, children: [_button(context, 1), _button(context, -1)]),
-              const Text(
-                'Votes help officers choose what to fix first. They never close a complaint.',
+              Text(
+                context.t(
+                  'Votes help officers choose what to fix first. They never close a complaint.',
+                ),
                 style: t14,
               ),
             ]
           : [
               Text(
-                '${count(post.upvotes, 'upvote')}, ${count(post.downvotes, 'downvote')}',
+                '${voteCount(context, post.upvotes, 'upvote')}, ${voteCount(context, post.downvotes, 'downvote')}',
                 style: t20,
               ),
               Text(
                 post.isOwn
-                    ? 'This is your complaint, so you cannot vote on it.'
-                    : 'Voting has ended because the complaint is finished.',
+                    ? context.t('This is your complaint, so you cannot vote on it.')
+                    : context.t('Voting has ended because the complaint is finished.'),
                 style: t14,
               ),
             ],
@@ -136,7 +147,9 @@ class _VotePanel extends StatelessWidget {
 
   Widget _button(BuildContext context, int value) {
     final chosen = post.myVote == value, up = value == 1;
-    final name = up ? 'Upvote' : 'Downvote';
+    final name = up
+        ? context.t(chosen ? 'Upvoted' : 'Upvote')
+        : context.t(chosen ? 'Downvoted' : 'Downvote');
     final votes = up ? post.upvotes : post.downvotes;
     return Expanded(
       child: Semantics(
@@ -158,7 +171,7 @@ class _VotePanel extends StatelessWidget {
                 color: chosen ? Colors.white : ink,
                 filled: chosen,
               ),
-              Flexible(child: OneLine('$name${chosen ? 'd' : ''} · $votes')),
+              Flexible(child: OneLine('$name · $votes')),
             ],
           ),
         ),

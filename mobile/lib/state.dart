@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'language.dart';
 import 'models.dart';
+import 'samples.dart';
 
 /// The signed-in account. The token is kept in the phone's encrypted storage.
 class Session extends ChangeNotifier {
@@ -16,6 +19,7 @@ class Session extends ChangeNotifier {
 
   final Api api;
   Profile? profile;
+  SampleThreads? samples;
   bool ready = false;
 
   /// Set when the app starts with a saved token but cannot reach the server.
@@ -55,7 +59,20 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> _loadProfile() async {
-    profile = Profile.fromJson(await api.get('/citizen/profile'));
+    final user = Profile.fromJson(await api.get('/citizen/profile'));
+    if (kDebugMode) {
+      final threads = SampleThreads(api.baseUrl, user.phone);
+      try {
+        await threads.load();
+        samples = threads;
+      } on PlatformException {
+        // A storage error in the demo must not prevent access to real complaints.
+        samples = null;
+      } on FormatException {
+        samples = null;
+      }
+    }
+    profile = user;
   }
 
   Future<void> setArea(String unitId) async {
@@ -66,6 +83,7 @@ class Session extends ChangeNotifier {
   Future<void> signOut() async {
     api.token = null;
     profile = null;
+    samples = null;
     startError = null;
     notifyListeners();
     await _storage.delete(key: _key);
@@ -167,6 +185,7 @@ class AppState {
   final Api api;
   final Session session;
   final Feed feed;
+  final language = LanguagePreference();
   final tab = ValueNotifier(0);
   List<Category>? _categories;
 
