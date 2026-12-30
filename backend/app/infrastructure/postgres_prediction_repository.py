@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -159,12 +160,17 @@ def _row_to_recommendation(row: RowMapping) -> ProactiveRecommendationRecord:
     )
 
 
+_HIST_TRUST_SECONDS = 30.0
+
+
 class PostgreSQLPredictionRepository:
     """Durable PostgreSQL implementation for Phase 7 predictions and recommendations."""
 
     def __init__(self, db_manager: DatabaseManager) -> None:
         self._db = db_manager
         self._hist_cache_lock = asyncio.Lock()
+        self._hist_checked_at = 0.0
+        self._hist_checked_limit: int | None = None
         self._hist_cache_key: tuple[int, int, datetime | None] | None = None
         self._hist_cache_items: tuple[HistoricalWorkloadSummary, ...] = ()
 
@@ -581,6 +587,13 @@ class PostgreSQLPredictionRepository:
         self, *, limit: int = 5000
     ) -> Sequence[HistoricalWorkloadSummary]:
         """Fetch only lightweight scalar columns for historical workload with fingerprint cache."""
+        # Past cases change only by import. Asking on every request would also queue parallel
+        # requests behind the lock, one database round trip each.
+        if (
+            self._hist_checked_limit == limit
+            and time.monotonic() - self._hist_checked_at < _HIST_TRUST_SECONDS
+        ):
+            return self._hist_cache_items
         fp_stmt = select(
             func.count(historical_cases_table.c.id),
             func.max(historical_cases_table.c.updated_at),
@@ -609,6 +622,8 @@ class PostgreSQLPredictionRepository:
                 norm_upd = _to_utc(max_upd) if max_upd is not None else None
                 key = (limit, int(cnt or 0), norm_upd)
                 if self._hist_cache_key == key:
+                    self._hist_checked_at = time.monotonic()
+                    self._hist_checked_limit = limit
                     return self._hist_cache_items
                 rows = (await session.execute(data_stmt)).mappings().all()
                 items = tuple(
@@ -639,6 +654,8 @@ class PostgreSQLPredictionRepository:
                     for r in rows
                 )
                 self._hist_cache_key = key
+                self._hist_checked_at = time.monotonic()
+                self._hist_checked_limit = limit
                 self._hist_cache_items = items
                 return items
         except (SQLAlchemyError, OSError, TimeoutError) as exc:

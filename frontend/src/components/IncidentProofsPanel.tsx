@@ -8,10 +8,10 @@ import { formatDateTime, humanize } from "@/lib/format";
 import type { IncidentProofRecord } from "@/lib/types";
 
 const CONSISTENCY_BADGE: Record<string, string> = {
-  consistent: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  mismatch: "bg-red-50 text-red-800 border-red-200",
-  unclear: "bg-amber-50 text-amber-800 border-amber-200",
-  unverified: "bg-brand-50 text-iron border-brand-200",
+  consistent: "bg-ok/5 text-ok border-ok/40",
+  mismatch: "bg-danger/5 text-danger border-danger/40",
+  unclear: "bg-warn/5 text-warn border-warn/40",
+  unverified: "bg-surface text-iron border-brand-200",
 };
 
 export function IncidentProofsPanel({
@@ -45,6 +45,23 @@ export function IncidentProofsPanel({
     let active = true;
     const loadPreviews = async () => {
       for (const item of proofs) {
+        // Voice notes are small, so their player is ready without a click.
+        if (item.media_kind === "audio" && item.byte_count < 2 * 1024 * 1024) {
+          if (mediaUrls[item.proof_id]) continue;
+          try {
+            const sound = await apiFetch<Blob>(
+              `/staff/complaints/${encodeURIComponent(complaintId)}/proofs/${item.proof_id}/media`,
+              { token, responseType: "blob", onUnauthorized },
+            );
+            if (!active) return;
+            const soundUrl = URL.createObjectURL(sound);
+            createdUrlsRef.current.push(soundUrl);
+            setMediaUrls((prev) => ({ ...prev, [item.proof_id]: soundUrl }));
+          } catch {
+            // The "Load Audio Player" button stays available.
+          }
+          continue;
+        }
         if (!item.has_preview || previewUrls[item.proof_id]) continue;
         try {
           const blob = await apiFetch<Blob>(
@@ -64,7 +81,7 @@ export function IncidentProofsPanel({
     return () => {
       active = false;
     };
-  }, [complaintId, proofs, token, onUnauthorized, previewUrls]);
+  }, [complaintId, proofs, token, onUnauthorized, previewUrls, mediaUrls]);
 
   useEffect(() => {
     const urls = createdUrlsRef.current;
@@ -161,17 +178,17 @@ export function IncidentProofsPanel({
 
   return (
     <section className="space-y-5">
-      <SectionTitle>Citizen incident proofs &amp; AI decoding ({proofs.length})</SectionTitle>
-      <p className="text-[16px] text-iron">
-        Photos, videos, and voice/audio recordings submitted via Telegram or web intake, decoded
-        by the multimodal inspection agent.
+      <SectionTitle>Proof from the citizen ({proofs.length})</SectionTitle>
+      <p className="text-[14px] text-iron">
+        Photos, videos and voice notes. Speech is turned into text, and AI describes what a photo
+        or video shows. Check the original before you act.
       </p>
 
       {error && <Notice tone="error">{error}</Notice>}
       {notice && <Notice tone="success">{notice}</Notice>}
 
       {proofs.length === 0 ? (
-        <p className="rounded-[4px] border border-brand-100 bg-brand-50/40 p-4 text-[16px] text-iron">
+        <p className="rounded-panel border border-brand-100 bg-surface p-4 text-[14px] text-iron">
           No citizen photos, videos, or audio proofs are attached to this complaint yet. Citizens
           can send media during Telegram intake or afterwards with{" "}
           <code className="font-mono">/proof {complaintId}</code>.
@@ -190,7 +207,7 @@ export function IncidentProofsPanel({
             return (
               <li
                 key={item.proof_id}
-                className="rounded-[4px] border border-brand-200 bg-white p-5 space-y-4"
+                className="rounded-panel border border-brand-200 bg-white p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -200,12 +217,12 @@ export function IncidentProofsPanel({
                         Proof #{idx + 1}: {humanize(item.media_kind)} — {item.filename}
                       </span>
                       <span
-                        className={`rounded border px-2 py-0.5 text-[12px] font-semibold ${badgeClass}`}
+                        className={`rounded-control border px-2 py-0.5 text-[12px] font-semibold ${badgeClass}`}
                       >
                         {humanize(analysis.consistency_with_complaint)}
                       </span>
                       {analysis.severity_indicator !== "unknown" && (
-                        <span className="rounded bg-brand-100 px-2 py-0.5 text-[12px] font-semibold text-ink">
+                        <span className="rounded-control bg-page px-2 py-0.5 text-[12px] font-semibold text-ink">
                           Severity: {humanize(analysis.severity_indicator)}
                         </span>
                       )}
@@ -257,14 +274,14 @@ export function IncidentProofsPanel({
                 </div>
 
                 {/* Inline Media Preview / Player */}
-                {(fullUrl || thumbUrl) && (
-                  <div className="rounded-[4px] bg-brand-50/50 p-3">
+                {item.media_kind !== "audio" && (fullUrl || thumbUrl) && (
+                  <div className="rounded-panel bg-surface p-3">
                     {item.media_kind === "photo" && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={fullUrl || thumbUrl}
                         alt={`Citizen proof ${item.filename}`}
-                        className="max-h-96 rounded border border-brand-100 object-contain"
+                        className="max-h-96 rounded-control border border-brand-100 object-contain"
                       />
                     )}
                     {item.media_kind === "video" &&
@@ -274,7 +291,7 @@ export function IncidentProofsPanel({
                           poster={thumbUrl}
                           controls
                           preload="metadata"
-                          className="max-h-96 w-full rounded border border-brand-100 bg-black"
+                          className="max-h-96 w-full rounded-control border border-brand-100 bg-black"
                         />
                       ) : (
                         thumbUrl && (
@@ -283,7 +300,7 @@ export function IncidentProofsPanel({
                             <img
                               src={thumbUrl}
                               alt={`Extracted video keyframe for ${item.filename}`}
-                              className="max-h-64 rounded border border-brand-100 object-contain"
+                              className="max-h-64 rounded-control border border-brand-100 object-contain"
                             />
                             <p className="text-[13px] text-iron">
                               Extracted video keyframe preview — click &ldquo;Load Video
@@ -295,32 +312,34 @@ export function IncidentProofsPanel({
                   </div>
                 )}
                 {item.media_kind === "audio" && fullUrl && (
-                  <div className="rounded-[4px] bg-brand-50/50 p-3">
+                  <div className="rounded-panel bg-surface p-3">
                     <audio src={fullUrl} controls className="w-full" />
                   </div>
                 )}
 
                 {item.caption && (
-                  <p className="text-[15px] text-ink">
+                  <p className="text-[13px] text-ink">
                     <strong>Citizen caption:</strong> {item.caption}
                   </p>
                 )}
 
                 {/* Agent Decoded Findings */}
-                <div className="rounded-[4px] bg-brand-100/70 p-4 space-y-2 text-[15px]">
+                <div className="rounded-panel bg-surface p-4 space-y-2 text-[13px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-ink">AI Agent Decoded Report</span>
+                    <span className="font-semibold text-ink">{item.media_kind === "audio" ? "Recording" : "What the AI sees"}</span>
                     <span className="text-[13px] text-iron">
                       Mode: {humanize(analysis.decode_mode)}
                       {analysis.model ? ` (${analysis.model})` : ""}
                     </span>
                   </div>
-                  <p className="text-ink leading-6">{analysis.summary}</p>
+                  {!(item.media_kind === "audio" && analysis.transcript) && (
+                    <p className="text-ink leading-6">{analysis.summary}</p>
+                  )}
 
                   {analysis.transcript && (
-                    <div className="rounded bg-white p-3 border border-brand-100">
+                    <div className="rounded-control bg-white p-3 border border-brand-100">
                       <div className="text-[13px] font-semibold text-iron uppercase">
-                        Decoded Speech Transcript
+                        What the citizen said, as text
                         {analysis.detected_language ? ` (${analysis.detected_language})` : ""}
                       </div>
                       <p className="mt-1 whitespace-pre-wrap text-ink">{analysis.transcript}</p>
@@ -338,7 +357,7 @@ export function IncidentProofsPanel({
                       {analysis.detected_elements.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded bg-white px-2.5 py-0.5 text-[13px] font-medium text-iron border border-brand-200"
+                          className="rounded-control bg-white px-2.5 py-0.5 text-[13px] font-medium text-iron border border-brand-200"
                         >
                           {humanize(tag)}
                         </span>
@@ -358,7 +377,7 @@ export function IncidentProofsPanel({
                     {tech.video_codec && <span>Video: {tech.video_codec}</span>}
                     {tech.audio_codec && <span>Audio: {tech.audio_codec}</span>}
                     {analysis.prompt_injection_filtered && (
-                      <span className="flex items-center gap-1 font-semibold text-amber-800">
+                      <span className="flex items-center gap-1 font-semibold text-warn">
                         <ShieldCheck className="size-3.5" />
                         Untrusted instructions neutralized
                       </span>
@@ -374,9 +393,9 @@ export function IncidentProofsPanel({
       {canUpload && proofs.length < 5 && (
         <form
           onSubmit={(e) => void handleUpload(e)}
-          className="rounded-[4px] border border-brand-200 bg-brand-50/30 p-4 space-y-3"
+          className="rounded-panel border border-brand-200 bg-surface p-4 space-y-3"
         >
-          <h3 className="flex items-center gap-2 text-[16px] font-semibold">
+          <h3 className="flex items-center gap-2 text-[14px] font-semibold">
             <Upload className="size-4" />
             Attach Incident Proof (Photo, Video, or Audio)
           </h3>
@@ -388,7 +407,7 @@ export function IncidentProofsPanel({
               required
               disabled={uploading}
               onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
-              className="input text-[15px]"
+              className="input text-[13px]"
             />
             <input
               type="text"
@@ -397,10 +416,10 @@ export function IncidentProofsPanel({
               onChange={(e) => setCaption(e.target.value)}
               placeholder="Optional context note or caption"
               maxLength={500}
-              className="input text-[15px]"
+              className="input text-[13px]"
             />
           </div>
-          <button type="submit" disabled={!file || uploading} className="btn btn-ghost text-[15px]">
+          <button type="submit" disabled={!file || uploading} className="btn btn-ghost text-[13px]">
             {uploading ? "Uploading & Decoding…" : "Upload & Decode Proof"}
           </button>
         </form>

@@ -28,12 +28,14 @@ import {
   StaffComplaintListItem,
   TrendItem,
 } from "@/lib/types";
+import { SHOW_PRACTICE_DATA, realSuggestions } from "@/lib/practice-data";
 
 export default function SupervisorCommandPage() {
   const { session, logout, eventSeq } = useAuth();
   const [departments, setDepartments] = useState<DepartmentAnalyticsItem[]>([]);
   const [trends, setTrends] = useState<TrendItem[]>([]);
   const [recs, setRecs] = useState<ProactiveRecommendation[]>([]);
+  const [allRecs, setAllRecs] = useState(false);
   const [queueItems, setQueueItems] = useState<StaffComplaintListItem[]>([]);
   const [assignInputs, setAssignInputs] = useState<Record<string, { dept: string; officer: string }>>({});
   const [drift, setDrift] = useState<ModelDriftReport | null>(null);
@@ -47,39 +49,50 @@ export default function SupervisorCommandPage() {
     if (!session?.accessToken) return;
     const token = session.accessToken;
     const opts = { token, onUnauthorized: logout };
+    // One return after a confirmed repair is worth an inspection, even with few reports.
+    const showTrends = (res: { trends: TrendItem[] }) =>
+      setTrends(
+        res.trends.filter(
+          (t) =>
+            t.trend_type === "post_resolution_recurrence" ||
+            (t.sufficient_evidence && t.trend_type !== "baseline"),
+        ),
+      );
     const [deptRes, trendRes, recRes, driftRes, opsRes, queueRes] = await Promise.allSettled([
-      apiFetch<{ departments: DepartmentAnalyticsItem[] }>("/analytics/departments", opts).then(
+      apiFetch<{ departments: DepartmentAnalyticsItem[] }>("/analytics/departments", {
+        ...opts,
+        onCached: (res) => setDepartments(res.departments),
+      }).then(
         (res) => {
           setDepartments(res.departments);
           return res;
         },
       ),
-      apiFetch<{ trends: TrendItem[] }>("/analytics/trends", opts).then((res) => {
-        // One return after a confirmed repair is worth an inspection, even with few reports.
-        setTrends(
-          res.trends.filter(
-            (t) =>
-              t.trend_type === "post_resolution_recurrence" ||
-              (t.sufficient_evidence && t.trend_type !== "baseline"),
-          ),
-        );
+      apiFetch<{ trends: TrendItem[] }>("/analytics/trends", { ...opts, onCached: showTrends }).then((res) => {
+        showTrends(res);
         return res;
       }),
-      apiFetch<{ items: ProactiveRecommendation[] }>("/recommendations?limit=30", opts).then(
+      apiFetch<{ items: ProactiveRecommendation[] }>("/recommendations?limit=30", {
+        ...opts,
+        onCached: (res) => setRecs(realSuggestions(res.items)),
+      }).then(
         (res) => {
-          setRecs(res.items);
+          setRecs(realSuggestions(res.items));
           return res;
         },
       ),
-      apiFetch<ModelDriftReport>("/analytics/drift", opts).then((res) => {
+      apiFetch<ModelDriftReport>("/analytics/drift", { ...opts, onCached: setDrift }).then((res) => {
         setDrift(res);
         return res;
       }),
-      apiFetch<OperationalStatus>("/ops/status", opts).then((res) => {
+      apiFetch<OperationalStatus>("/ops/status", { ...opts, onCached: setOps }).then((res) => {
         setOps(res);
         return res;
       }),
-      apiFetch<{ items: StaffComplaintListItem[] }>("/staff/complaints?limit=15", opts).then(
+      apiFetch<{ items: StaffComplaintListItem[] }>("/staff/complaints?limit=15", {
+        ...opts,
+        onCached: (res) => setQueueItems(res.items),
+      }).then(
         (res) => {
           setQueueItems(res.items);
           return res;
@@ -145,6 +158,7 @@ export default function SupervisorCommandPage() {
         ) / ratedCases
       : null;
   const highestRate = Math.max(0.01, ...rated.map((d) => d.sla_breach_rate ?? 0));
+  const shownRecs = allRecs ? recs : recs.slice(0, 8);
   const pending = recs.filter((rec) => rec.status === "pending_review");
   const lastFailure = ops?.telemetry.recent_failures.at(-1);
 
@@ -182,11 +196,15 @@ export default function SupervisorCommandPage() {
                 alarm: sum((d) => d.overdue_complaints) > 0,
                 link: { href: "/dashboard/complaints?target=overdue", label: "See overdue" },
               },
-              {
-                label: "Finished late before",
-                value: lateBefore === null ? "None" : `${Math.round(lateBefore * 100)}%`,
-                note: `Share of ${ratedCases} finished past cases. Synthetic data`,
-              },
+              ...(SHOW_PRACTICE_DATA
+                ? [
+                    {
+                      label: "Finished late before",
+                      value: lateBefore === null ? "None" : `${Math.round(lateBefore * 100)}%`,
+                      note: `Share of ${ratedCases} finished past cases. Synthetic data`,
+                    },
+                  ]
+                : []),
               {
                 label: "Suggestions waiting",
                 value: pending.length,
@@ -198,10 +216,10 @@ export default function SupervisorCommandPage() {
 
           <section>
             <SectionTitle>Work and late cases</SectionTitle>
-            <p className="mt-1.5 max-w-[75ch] text-[16px] leading-6 text-iron">
-              Dark bars are above the average of all departments. Departments with few finished cases
+            {SHOW_PRACTICE_DATA && <p className="mt-1.5 max-w-[75ch] text-[14px] leading-6 text-iron">
+              Blue bars are above the average of all departments. Departments with few finished cases
               are not compared.
-            </p>
+            </p>}
             <div className="mt-4 overflow-x-auto" tabIndex={0} role="region" aria-label="Departments">
               <table className="data-table min-w-[1000px]">
                 <thead>
@@ -209,17 +227,21 @@ export default function SupervisorCommandPage() {
                     <th scope="col">Department</th>
                     <th scope="col">Open</th>
                     <th scope="col">Overdue</th>
-                    <th scope="col">Usual time to fix</th>
-                    <th scope="col" className="w-[28%]">
-                      Finished late before
-                    </th>
-                    <th scope="col">Workload risk</th>
+                    {SHOW_PRACTICE_DATA && (
+                      <>
+                        <th scope="col">Usual time to fix</th>
+                        <th scope="col" className="w-[28%]">
+                          Finished late before
+                        </th>
+                        <th scope="col">Workload risk</th>
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
                   {departments.map((d) => (
                     <tr key={d.department_code}>
-                      <th scope="row" className="!border-b !border-brand-100 !text-[17px] !whitespace-normal">
+                      <th scope="row">
                         {d.department_name || departmentName(d.department_code)}
                       </th>
                       <td className="tabular-nums">{d.open_complaints}</td>
@@ -228,7 +250,7 @@ export default function SupervisorCommandPage() {
                       >
                         {d.overdue_complaints}
                       </td>
-                      <td className="tabular-nums">
+                      {SHOW_PRACTICE_DATA && <><td className="tabular-nums">
                         {d.median_resolution_days === null
                           ? "Not known"
                           : `${d.median_resolution_days.toFixed(1)} days`}
@@ -240,7 +262,7 @@ export default function SupervisorCommandPage() {
                           <span className="flex items-center gap-3 tabular-nums">
                             <span
                               aria-hidden
-                              className={`h-5 rounded-r-[4px] ${
+                              className={`h-2 rounded-r-[4px] ${
                                 d.sla_breach_rate > (lateBefore ?? 0) ? "bg-brand" : "bg-brand-300"
                               }`}
                               style={{ width: `${(d.sla_breach_rate / highestRate) * 70}%` }}
@@ -251,7 +273,7 @@ export default function SupervisorCommandPage() {
                       </td>
                       <td>
                         <RiskBadge value={d.predicted_workload_risk} />
-                      </td>
+                      </td></>}
                     </tr>
                   ))}
                 </tbody>
@@ -259,8 +281,8 @@ export default function SupervisorCommandPage() {
             </div>
           </section>
 
-          <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-            <div className="space-y-12">
+          <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+            <div className="space-y-10">
               <section id="suggestions" className="scroll-mt-24">
                 <SectionTitle
                   action={
@@ -279,14 +301,15 @@ export default function SupervisorCommandPage() {
                   Suggestions
                 </SectionTitle>
                 {recs.length === 0 ? (
-                  <p className="mt-3 max-w-[60ch] text-[17px] leading-7 text-iron">
+                  <p className="mt-3 max-w-[60ch] text-[15px] leading-6 text-iron">
                     No suggestions. The system adds one when it sees a likely delay or a repeat problem.
                   </p>
                 ) : (
+                  <>
                   <ul className="mt-2 divide-y divide-brand-100">
-                    {recs.map((rec) => (
-                      <li key={rec.recommendation_id} className="py-5 text-[16px] leading-6">
-                        <h3 className="text-[18px] font-semibold">{rec.title}</h3>
+                    {shownRecs.map((rec) => (
+                      <li key={rec.recommendation_id} className="py-5 text-[14px] leading-6">
+                        <h3 className="text-[16px] font-semibold">{rec.title}</h3>
                         <p className="mt-1 text-iron">{rec.reason}</p>
                         <p className="mt-1">
                           Risk: <RiskBadge value={rec.risk_level} />
@@ -316,6 +339,12 @@ export default function SupervisorCommandPage() {
                       </li>
                     ))}
                   </ul>
+                  {shownRecs.length < recs.length && (
+                    <button type="button" onClick={() => setAllRecs(true)} className="btn btn-ghost">
+                      Show all {recs.length}
+                    </button>
+                  )}
+                  </>
                 )}
               </section>
 
@@ -330,7 +359,7 @@ export default function SupervisorCommandPage() {
                   Move work
                 </SectionTitle>
                 {queueItems.length === 0 ? (
-                  <p className="mt-3 text-[17px] text-iron">No complaints to move.</p>
+                  <p className="mt-3 text-[15px] text-iron">No complaints to move.</p>
                 ) : (
                   <div className="mt-3 divide-y divide-brand-200 border-y border-brand-200">
                     {queueItems.slice(0, 8).map((item) => {
@@ -349,7 +378,7 @@ export default function SupervisorCommandPage() {
                             departmentName(item.assigned_department_code) ?? "no department"
                           }`}
                         >
-                          <p className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-[16px]">
+                          <p className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-[14px]">
                             <Link
                               href={`/dashboard/complaints/${id}`}
                               className="text-link font-medium tabular-nums"
@@ -407,10 +436,10 @@ export default function SupervisorCommandPage() {
               </section>
             </div>
 
-            <div className="space-y-12">
-              <section>
+            <div className="space-y-10">
+              <section className="panel">
                 <SectionTitle>Is the system working</SectionTitle>
-                <ul className="mt-4 space-y-4 text-[17px] leading-6">
+                <ul className="mt-4 space-y-4 text-[15px] leading-6">
                   <Check
                     name="Database"
                     state={ops.database_status === "healthy" || ops.database_status === "ok" ? "good" : "bad"}
@@ -459,7 +488,7 @@ export default function SupervisorCommandPage() {
                   </Check>
                 </ul>
                 {lastFailure && (
-                  <p className="mt-4 text-[16px] text-danger">
+                  <p className="mt-4 text-[14px] text-danger">
                     {plural(ops.telemetry.recent_failures.length, "recent failure")}, latest:{" "}
                     {humanize(lastFailure.error_code || "unknown")}
                   </p>
@@ -467,8 +496,8 @@ export default function SupervisorCommandPage() {
                 {drift.feature_reports.length > 0 && (
                   <div className="mt-5 border-y border-brand-100">
                     <Disclosure title="Details of the estimate check">
-                      <p className="text-[16px] text-iron">{drift.note}</p>
-                      <dl className="mt-3 space-y-1.5 text-[16px]">
+                      <p className="text-[14px] text-iron">{drift.note}</p>
+                      <dl className="mt-3 space-y-1.5 text-[14px]">
                         {drift.feature_reports.map((fr) => (
                           <div key={fr.feature_name} className="flex justify-between gap-4">
                             <dt>{humanize(fr.feature_name)}</dt>
@@ -483,17 +512,17 @@ export default function SupervisorCommandPage() {
                 )}
               </section>
 
-              <section>
+              <section className="panel">
                 <SectionTitle>Rising problems</SectionTitle>
                 {trends.length === 0 ? (
-                  <p className="mt-3 text-[17px] leading-7 text-iron">
+                  <p className="mt-3 text-[15px] leading-6 text-iron">
                     No problem is rising, or there are too few complaints to tell.
                   </p>
                 ) : (
-                  <ul className="mt-2 divide-y divide-brand-100 text-[16px] leading-6">
+                  <ul className="mt-2 divide-y divide-brand-100 text-[14px] leading-6">
                     {trends.slice(0, 5).map((t) => (
                       <li key={`${t.trend_type}-${t.subject_key}`} className="py-4">
-                        <h3 className="text-[17px] font-semibold">
+                        <h3 className="text-[15px] font-semibold">
                           {categoryName(t.category_code)}
                           {t.locality && `, ${t.locality}`}
                         </h3>
@@ -532,7 +561,7 @@ export default function SupervisorCommandPage() {
                           </Disclosure>
                         )}
                         {t.limitations.map((line) => (
-                          <p key={line} className="mt-1 text-[15px] text-iron">{line}</p>
+                          <p key={line} className="mt-1 text-[13px] text-iron">{line}</p>
                         ))}
                       </li>
                     ))}

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { Progress } from "@/components/Progress";
@@ -54,6 +53,7 @@ export default function CitizenComplaintDetailPage() {
     if (!session?.accessToken || !complaintId) return;
     try {
       const res = await apiFetch<CitizenComplaintDetail>(`/citizen/complaints/${complaintId}`, {
+        onCached: setDetail,
         token: session.accessToken,
         onUnauthorized: logout,
       });
@@ -193,7 +193,7 @@ export default function CitizenComplaintDetailPage() {
       back={{ href: "/track", label: "My complaints" }}
       title={detail ? shortCategory(detail.category_label) : "Your complaint"}
       subtitle={
-        <span className="tabular-nums">
+        <span>
           {complaintId}
           {detail && `, sent ${formatDate(detail.created_at)}`}
         </span>
@@ -202,7 +202,7 @@ export default function CitizenComplaintDetailPage() {
         detail && (
           <div className="max-w-[900px]">
             <Progress status={shownStatus} />
-            <p className="mt-4 text-[18px] leading-7">{citizenProgress(shownStatus).next}</p>
+            <p className="mt-4 text-[16px] leading-7">{citizenProgress(shownStatus).next}</p>
           </div>
         )
       }
@@ -223,12 +223,12 @@ export default function CitizenComplaintDetailPage() {
       ) : (
         <>
           {detail.status === "clarification_requested" && (
-            <section className="rounded-[4px] bg-brand-pale p-6 md:p-9">
-              <h2 className="text-[28px] leading-9 font-bold tracking-tight">
+            <section className="rounded-panel bg-brand-pale p-6 md:p-9">
+              <h2 className="text-[24px] leading-8 font-semibold tracking-[-0.025em]">
                 The officer has a question
               </h2>
               {question && (
-                <p className="mt-3 max-w-[65ch] text-[20px] leading-8 whitespace-pre-wrap">
+                <p className="mt-3 max-w-[65ch] text-[18px] leading-8 whitespace-pre-wrap">
                   {question.body}
                 </p>
               )}
@@ -252,9 +252,9 @@ export default function CitizenComplaintDetailPage() {
           )}
 
           {detail.status === "resolution_proposed" && (
-            <section className="rounded-[4px] bg-brand-pale p-6 md:p-9">
-              <h2 className="text-[28px] leading-9 font-bold tracking-tight">Is it really fixed?</h2>
-              <p className="mt-3 max-w-[65ch] text-[20px] leading-8 whitespace-pre-wrap">
+            <section className="rounded-panel bg-brand-pale p-6 md:p-9">
+              <h2 className="text-[24px] leading-8 font-semibold tracking-[-0.025em]">Is it really fixed?</h2>
+              <p className="mt-3 max-w-[65ch] text-[18px] leading-8 whitespace-pre-wrap">
                 {detail.resolution_summary || "The officer says the problem is fixed."}
               </p>
               {disputing ? (
@@ -286,7 +286,7 @@ export default function CitizenComplaintDetailPage() {
             <section>
               <SectionTitle>What has happened</SectionTitle>
               {detail.updates.length === 0 ? (
-                <p className="mt-4 max-w-[60ch] text-[18px] leading-7 text-iron">
+                <p className="mt-4 max-w-[60ch] text-[16px] leading-7 text-iron">
                   Your complaint is waiting for an officer to read it. Their questions and the fix
                   will appear here.
                 </p>
@@ -294,11 +294,11 @@ export default function CitizenComplaintDetailPage() {
                 <ol className="mt-5 border-l-2 border-brand-200">
                   {detail.updates.map((u) => (
                     <li key={u.id} className="pb-7 pl-6 last:pb-0">
-                      <h3 className="text-[18px] font-semibold">
+                      <h3 className="text-[16px] font-semibold">
                         {MY_UPDATE_LABEL[u.entry_type] ?? humanize(u.entry_type)}
                       </h3>
                       <p className="text-[15px] text-iron">{formatDateTime(u.created_at)}</p>
-                      <p className="mt-2 max-w-[65ch] text-[17px] leading-7 whitespace-pre-wrap">
+                      <p className="mt-2 max-w-[65ch] text-[16px] leading-7 whitespace-pre-wrap">
                         {u.body}
                       </p>
                     </li>
@@ -307,14 +307,14 @@ export default function CitizenComplaintDetailPage() {
               )}
 
               {(detail.status === "resolved" || detail.status === "closed") && (
-                <div className="mt-10 rounded-[4px] border border-brand-200 bg-brand-50/40 p-6">
-                  <h3 className="text-[20px] font-bold">Rate your resolution experience</h3>
+                <div className="mt-10 rounded-panel border border-brand-200 bg-surface p-6">
+                  <h3 className="text-[20px] font-semibold tracking-[-0.02em]">Rate your resolution experience</h3>
                   <p className="mt-1 text-[15px] text-iron">
                     Optional feedback after closure. To reopen an unresolved issue, use &ldquo;No,
                     it is not fixed&rdquo; below.
                   </p>
                   {fbSubmitted ? (
-                    <p className="mt-3 text-[16px] font-semibold text-brand-700">
+                    <p className="mt-3 text-[16px] font-semibold text-iron">
                       Thank you! You rated this {fbSubmitted.rating}/5
                       {fbSubmitted.comment ? ` — "${fbSubmitted.comment}"` : "."}
                     </p>
@@ -354,7 +354,7 @@ export default function CitizenComplaintDetailPage() {
                             key={n}
                             type="button"
                             onClick={() => setFbRating(n)}
-                            className={`rounded px-3.5 py-2 text-[15px] font-semibold ${
+                            className={`rounded-control px-3.5 py-2 text-[15px] font-semibold ${
                               fbRating === n ? "bg-brand text-white" : "bg-white text-ink border border-brand-200"
                             }`}
                           >
@@ -379,7 +379,7 @@ export default function CitizenComplaintDetailPage() {
 
               {detail.status === "resolved" && (
                 <div className="mt-10 border-t border-brand-200 pt-6">
-                  <h3 className="text-[20px] font-bold">Has the problem come back?</h3>
+                  <h3 className="text-[20px] font-semibold tracking-[-0.02em]">Has the problem come back?</h3>
                   {disputing ? (
                     disputeForm
                   ) : (
@@ -397,8 +397,8 @@ export default function CitizenComplaintDetailPage() {
 
             <section>
               <SectionTitle>What you told us</SectionTitle>
-              <p className="mt-4 text-[18px] leading-7 whitespace-pre-wrap">{detail.description}</p>
-              <dl className="mt-6 space-y-4 text-[17px]">
+              <p className="mt-4 text-[16px] leading-7 whitespace-pre-wrap">{detail.description}</p>
+              <dl className="mt-6 space-y-4 text-[16px]">
                 {(
                   [
                     ["Place", detail.location],
@@ -427,13 +427,13 @@ export default function CitizenComplaintDetailPage() {
                 ))}
               </dl>
               <div className="mt-6 border-t border-brand-200 pt-5 space-y-4">
-                <h3 className="text-[18px] font-bold">
+                <h3 className="text-[16px] font-semibold tracking-[-0.02em]">
                   Attached incident proofs ({citizenProofs.length})
                 </h3>
                 {citizenProofs.length > 0 ? (
                   <ul className="space-y-2 text-[15px]">
                     {citizenProofs.map((p) => (
-                      <li key={p.proof_id} className="rounded border border-brand-100 bg-brand-50/40 p-3">
+                      <li key={p.proof_id} className="rounded-control border border-brand-100 bg-surface p-3">
                         <div className="font-semibold">
                           {humanize(p.media_kind)} · {p.filename} ({Math.max(1, Math.round(p.byte_count / 1024))} KB)
                         </div>
@@ -501,14 +501,6 @@ export default function CitizenComplaintDetailPage() {
                 )}
               </div>
 
-              <div className="mt-6 border-t border-brand-200 pt-5">
-                <Link
-                  href={`/track/${complaintId}/trace`}
-                  className="text-link inline-flex items-center text-[16px] font-semibold"
-                >
-                  View public AI &amp; policy trace →
-                </Link>
-              </div>
               {session?.accessToken && (
                 <EscalationPanel
                   endpoint={`/citizen/complaints/${complaintId}/escalations`}

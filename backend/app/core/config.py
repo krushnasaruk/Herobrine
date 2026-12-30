@@ -50,9 +50,10 @@ class Settings(BaseSettings):
     # Phase 3: Durable PostgreSQL configuration & Supabase Session Pooler-safe pool bounds.
     persistence_backend: Literal["postgres", "memory"] | None = None
     database_url: SecretStr | None = None
-    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_pool_size: int = Field(default=7, ge=1, le=50)
     # API 7, worker 3 and bot 3 stay under the 15 connections of the Supabase session pooler.
-    database_max_overflow: int = Field(default=2, ge=0, le=50)
+    # Overflow connections are closed after each use, and opening one takes seconds. Keep them all.
+    database_max_overflow: int = Field(default=0, ge=0, le=50)
     database_connect_timeout: float = Field(default=10.0, gt=0.0, le=120.0)
     database_ssl_mode: (
         Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] | None
@@ -632,8 +633,8 @@ class Settings(BaseSettings):
         """Return settings for the worker or the bot, which need few database connections."""
         return self.model_copy(
             update={
-                "database_pool_size": min(self.database_pool_size, 2),
-                "database_max_overflow": min(self.database_max_overflow, 1),
+                "database_pool_size": min(self.database_pool_size, 3),
+                "database_max_overflow": 0,
             }
         )
 

@@ -22,6 +22,7 @@ export default function TopVotedPage() {
     if (!session?.accessToken) return;
     try {
       const res = await apiFetch<{ items: RankedComplaint[] }>(`/staff/community/top?limit=${LIMIT}`, {
+        onCached: (previous) => setItems(previous.items),
         token: session.accessToken,
         onUnauthorized: logout,
       });
@@ -52,11 +53,11 @@ export default function TopVotedPage() {
         !error && <ListSkeleton rows={6} label="Loading complaints" />
       ) : (
         <section>
-          <h2 role="status" className="text-[26px] leading-8 font-bold tracking-tight">
+          <h2 role="status" className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
             {items.length === LIMIT ? `Top ${LIMIT} complaints` : plural(items.length, "complaint")}
           </h2>
           {items.length === 0 ? (
-            <p className="mt-3 max-w-[60ch] text-[18px] leading-7 text-iron">
+            <p className="mt-3 max-w-[60ch] text-[16px] leading-6 text-iron">
               No open complaint is shared yet. They appear here when citizens share a complaint with their area.
             </p>
           ) : (
@@ -76,16 +77,16 @@ export default function TopVotedPage() {
                 <tbody>
                   {items.map((row, i) => (
                     <tr key={row.complaint_id}>
-                      <td className="text-[20px] font-bold text-brand tabular-nums">{i + 1}</td>
+                      <td className="text-[17px] font-semibold text-iron tabular-nums">{i + 1}</td>
                       <td>
                         <Link
                           href={`/dashboard/complaints/${row.complaint_id}`}
-                          className="text-[17px] font-semibold underline-offset-4 hover:underline"
+                          className="text-[15px] font-semibold underline-offset-4 hover:underline"
                         >
                           {shortCategory(row.category_label)}
                         </Link>
                         <p className="line-clamp-2 max-w-[48ch] text-iron">{row.description}</p>
-                        <div className="text-iron tabular-nums">{row.complaint_id}</div>
+                        <div className="text-iron">{row.complaint_id}</div>
                         {row.photo_flags > 0 && (
                           <div className="mt-1 inline-flex items-center gap-1.5 font-semibold text-danger">
                             <Flag aria-hidden className="size-4" />
@@ -94,7 +95,7 @@ export default function TopVotedPage() {
                         )}
                       </td>
                       <td className="whitespace-nowrap">
-                        <div className="text-[20px] font-bold tabular-nums">{row.score}</div>
+                        <div className="text-[17px] font-bold tabular-nums">{row.score}</div>
                         <div className="text-iron">
                           {row.upvotes} up, {row.downvotes} down
                         </div>

@@ -101,7 +101,7 @@ async def test_start_initializes_language_selection_and_portal_intro() -> None:
     actions = await handler.handle_event(_cmd("1001", "start"))
 
     assert len(actions) == 1
-    assert "Welcome to TakrarSetu, the Nanded district grievance portal." in actions[0].text
+    assert "I am TakrarSetu, the complaint assistant for Nanded district." in actions[0].text
     assert actions[0].keyboard is not None
     buttons = [btn.callback_data for row in actions[0].keyboard for btn in row]
     assert buttons == ["lang:en", "lang:hi", "lang:mr"]
@@ -114,9 +114,9 @@ async def test_start_initializes_language_selection_and_portal_intro() -> None:
 @pytest.mark.parametrize(
     ("lang", "expected_snippet"),
     [
-        (Language.EN, "describe your grievance"),
-        (Language.HI, "शिकायत का विवरण"),
-        (Language.MR, "तक्रार मजकूर संदेशात"),
+        (Language.EN, "send a voice note"),
+        (Language.HI, "वॉइस संदेश भेज सकते हैं"),
+        (Language.MR, "व्हॉइस संदेश पाठवा"),
     ],
 )
 async def test_language_selection_drives_subsequent_prompts(
@@ -159,7 +159,7 @@ async def test_description_validation_rejects_empty_short_long_and_unsupported()
             event_type=IncomingTelegramEventType.UNSUPPORTED,
         )
     )
-    assert "Only text messages are supported" in media_res[0].text
+    assert "send a voice note, a photo or a video" in media_res[0].text
 
     session = await store.get("1003")
     assert session is not None
@@ -177,16 +177,16 @@ async def test_category_location_urgency_and_review_before_confirmation() -> Non
 
     # Invalid category input keeps state in CATEGORY
     bad_cat = await handler.handle_event(_cb("1004", "cat:nonexistent"))
-    assert "not valid" in bad_cat[0].text
+    assert "does not fit what I just asked" in bad_cat[0].text
     session = await store.get("1004")
     assert session is not None and session.state == ConversationState.CATEGORY
 
     loc_prompt = await handler.handle_event(_cb("1004", "cat:facilities_maintenance"))
-    assert "near the bus stand, Shivaji Nagar, Nanded taluka" in loc_prompt[0].text
+    assert "near the bus stand, Shivaji Nagar, Nanded" in loc_prompt[0].text
 
     # Invalid location rejected
     bad_loc = await handler.handle_event(_txt("1004", "A"))
-    assert "valid location" in bad_loc[0].text
+    assert "did not get the place" in bad_loc[0].text
 
     urg_prompt = await handler.handle_event(_txt("1004", "Building A, Floor 2"))
     assert urg_prompt[0].keyboard is not None
@@ -194,11 +194,11 @@ async def test_category_location_urgency_and_review_before_confirmation() -> Non
     assert urg_buttons == ["urg:low", "urg:normal", "urg:high", "urg:urgent"]
 
     review = await handler.handle_event(_cb("1004", "urg:normal"))
-    assert "Language:" in review[0].text
-    assert "Category:" in review[0].text
-    assert "Location:" in review[0].text
+    assert "Nothing is sent yet" in review[0].text
+    assert "Type:" in review[0].text
+    assert "Place:" in review[0].text
     assert "Urgency:" in review[0].text
-    assert "Description:" in review[0].text
+    assert "Problem:" in review[0].text
 
     # No complaint created before explicit confirmation!
     created = await repo.list_by_channel_user(
@@ -218,10 +218,10 @@ async def test_editing_preserves_other_fields_and_returns_to_confirmation() -> N
     await handler.handle_event(_cb("1005", "urg:low"))
 
     edit_menu = await handler.handle_event(_cb("1005", "action:edit"))
-    assert "Which field" in edit_menu[0].text
+    assert "What should I change" in edit_menu[0].text
 
     prompt_loc = await handler.handle_event(_cb("1005", "edit:location"))
-    assert "Shivaji Nagar, Nanded taluka" in prompt_loc[0].text
+    assert "Shivaji Nagar, Nanded" in prompt_loc[0].text
     updated_review = await handler.handle_event(_txt("1005", "Library Seminar Room 3"))
 
     assert "Library Seminar Room 3" in updated_review[0].text
@@ -238,7 +238,7 @@ async def test_editing_preserves_other_fields_and_returns_to_confirmation() -> N
 
     confirm_res = await handler.handle_event(_cb("1005", "action:confirm"))
     assert "HF-" in confirm_res[0].text
-    assert "awaiting department review" in confirm_res[0].text.lower()
+    assert "an officer will look at it next" in confirm_res[0].text.lower()
 
 
 async def test_repeated_confirm_taps_do_not_create_duplicate_complaints() -> None:
@@ -260,7 +260,7 @@ async def test_repeated_confirm_taps_do_not_create_duplicate_complaints() -> Non
     assert len(records) == 1
     assert records[0].complaint_id in first[0].text
     assert records[0].complaint_id in second[0].text
-    assert "No duplicate complaint was created" in second[0].text
+    assert "did not make a second copy" in second[0].text
 
 
 async def test_cancel_command_and_button_clear_draft_without_creating_complaint() -> None:
@@ -292,7 +292,7 @@ async def test_cancel_command_and_button_clear_draft_without_creating_complaint(
     await handler.handle_event(_txt("1008", "Library"))
     await handler.handle_event(_cb("1008", "urg:low"))
     btn_cancel = await handler.handle_event(_cb("1008", "action:cancel"))
-    assert "Submission cancelled" in btn_cancel[0].text
+    assert "Nothing was sent" in btn_cancel[0].text
     assert (
         await repo.list_by_channel_user(
             originating_channel=Channel.TELEGRAM,
@@ -330,7 +330,7 @@ async def test_invalid_transitions_rejected_and_expired_sessions_cleared() -> No
 
     clock.advance(400)
     expired_res = await handler.handle_event(_cb("1010", "cat:facilities_maintenance"))
-    assert "expired" in expired_res[0].text.lower()
+    assert "cleared the complaint" in expired_res[0].text.lower()
 
     session = await store.get("1010")
     assert session is not None

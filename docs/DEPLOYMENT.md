@@ -82,7 +82,7 @@ npm run dev
 | `PERSISTENCE_BACKEND` | `postgres` | Yes (`postgres`) | Storage engine (`memory` forbidden in production) |
 | `DATABASE_URL` | `postgresql+asyncpg://...` | Yes | Supabase session pooler address (section 6) |
 | `DATABASE_SSL_MODE` | `require` | Yes | TLS to Supabase |
-| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | `5` / `2` | Yes | Connections of the API. The worker and the Telegram bot use at most 3 each. Together they must stay under the pooler limit (15 on Supabase) |
+| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | `7` / `0` | Yes | Connections of the API, kept open because opening one takes seconds when the database is far away. Run the API in or near the database region. The worker and the Telegram bot use at most 3 each. Together they must stay under the pooler limit (15 on Supabase) |
 | `AUTH_SIGNING_SECRET` | `>=32-char random` | Yes | HMAC-SHA256 JWT & citizen OTP challenge signing secret |
 | `AUTH_DEMO_ACCOUNTS_ENABLED` | `false` | Must be `false` | Disables seeded demo credentials in production |
 | `AUTH_DEV_LOGIN_ENABLED` | `false` | Must be `false` | Sign-in without a password, for development only. Refused in staging too |
@@ -95,6 +95,7 @@ npm run dev
 | `VOICE_PROVIDER` / `TWILIO_*` / `VOICE_*` | `disabled` / `twilio` | When phone calls are enabled | Signed call webhooks and SMS (section 5, Chat Channels) |
 | `LANGFUSE_ENABLED` / `LANGFUSE_HOST` / `LANGFUSE_*_KEY` | `false` | Optional | Sanitized trace export flushed on shutdown |
 | `NEXT_PUBLIC_API_BASE_URL` | `/api/v1` (prod build arg) | Yes (non-localhost) | Frontend API base URL injected at `next build` |
+| `NEXT_PUBLIC_SHOW_PRACTICE_DATA` | off | No | `true` at build time shows the synthetic past cases and the estimates learned from them. |
 
 ---
 

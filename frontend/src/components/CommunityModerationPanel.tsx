@@ -70,25 +70,25 @@ export function CommunityModerationPanel() {
   return (
     <section className="space-y-4">
       <SectionTitle>Community moderation queue</SectionTitle>
-      <p className="text-[16px] text-iron">
+      <p className="text-[14px] text-iron">
         Citizen comments and false-report flags stay hidden from the public feed until an
         administrator reviews them. Decisions are audited and never close the underlying grievance.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
       {notice && <Notice tone="success">{notice}</Notice>}
       {items.length === 0 ? (
-        <p className="text-[16px] text-iron">No pending comments or flags.</p>
+        <p className="text-[14px] text-iron">No pending comments or flags.</p>
       ) : (
-        <ul className="divide-y divide-brand-200 rounded border border-brand-200 bg-white">
+        <ul className="divide-y divide-brand-200 rounded-control border border-brand-200 bg-white">
           {items.map((item) => {
             const selectedReason = reasonById[item.id] ?? "public_safe";
             return (
               <li key={item.id} className="space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">{humanize(item.kind)}</span>
-                  <span className="text-sm text-iron tabular-nums">{item.id.slice(0, 8)}</span>
+                  <span className="text-sm text-iron">{item.id.slice(0, 8)}</span>
                 </div>
-                <p className="whitespace-pre-wrap text-[16px]">
+                <p className="whitespace-pre-wrap text-[14px]">
                   {item.text || "No text supplied."}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">

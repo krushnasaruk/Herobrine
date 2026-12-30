@@ -64,9 +64,9 @@ export function Journey() {
           {/* Decorative echo of the list, which already carries the full story for screen readers. */}
           <div
             aria-hidden
-            className="mt-6 hidden overflow-hidden rounded-[4px] bg-brand-ink lg:block"
+            className="mt-6 hidden overflow-hidden rounded-panel bg-ink lg:block"
           >
-            <div className="relative aspect-[3/2] bg-brand">
+            <div className="relative aspect-[3/2] bg-ink">
               {STEPS.map(({ title, photo }, i) => (
                 <Image
                   key={title}
@@ -79,8 +79,8 @@ export function Journey() {
               ))}
             </div>
             <div className="p-7">
-            <p className="text-brand-pale">Where it stands</p>
-            <p className="mt-2 text-[clamp(32px,3.2vw,48px)] font-bold leading-[1.05] tracking-[-0.02em] text-white">
+            <p className="text-white/80">Where it stands</p>
+            <p className="mt-2 text-[clamp(32px,3.2vw,48px)] font-semibold leading-[1.05] tracking-[-0.02em] text-white">
               <span key={active} className="status-swap">
                 {STEPS[active].status}
               </span>
@@ -96,14 +96,14 @@ export function Journey() {
             {STEPS.map((step, i) => (
               <li key={step.title} className="py-6 lg:flex lg:min-h-[44vh] lg:flex-col lg:justify-center">
                 <h3
-                  className={`text-[26px] font-bold leading-tight tracking-[-0.015em] transition-colors duration-150 md:text-[32px] ${
-                    i === active ? "text-brand" : "text-iron"
+                  className={`text-[26px] font-semibold leading-tight tracking-[-0.015em] transition-colors duration-150 md:text-[32px] ${
+                    i === active ? "text-ink" : "text-iron"
                   }`}
                 >
                   {step.title}
                 </h3>
                 <p className="mt-2 max-w-[60ch] text-iron">{step.body}</p>
-                <div className="relative mt-6 aspect-[3/2] overflow-hidden rounded-[4px] lg:hidden">
+                <div className="relative mt-6 aspect-[3/2] overflow-hidden rounded-panel lg:hidden">
                   <Image src={step.photo.src} alt={step.photo.alt} fill sizes="100vw" className="object-cover" />
                 </div>
               </li>

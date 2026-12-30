@@ -21,6 +21,7 @@ export default function CitizenTrackingListPage() {
     setError(null);
     try {
       const res = await apiFetch<{ items: CitizenComplaintSummary[] }>("/citizen/complaints", {
+        onCached: (previous) => setItems(previous.items),
         token: session.accessToken,
         onUnauthorized: logout,
       });
@@ -69,11 +70,11 @@ export default function CitizenTrackingListPage() {
             width={1500}
             height={800}
             sizes="(min-width: 1024px) 50vw, 100vw"
-            className="rounded-[4px]"
+            className="rounded-panel"
           />
           <div>
-            <h2 className="text-[32px] leading-9 font-bold tracking-tight">No complaints yet</h2>
-            <p className="mt-3 max-w-[50ch] text-[18px] leading-7 text-iron">
+            <h2 className="text-[32px] leading-9 font-semibold tracking-[-0.025em]">No complaints yet</h2>
+            <p className="mt-3 max-w-[50ch] text-[16px] leading-7 text-iron">
               Tell us what is broken and where. You will see every step here, from the first reading
               to the fix.
             </p>
@@ -92,7 +93,7 @@ export default function CitizenTrackingListPage() {
                 className="grid gap-x-16 gap-y-6 py-8 first:pt-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
               >
                 <div>
-                  <h2 className="text-[24px] leading-8 font-bold tracking-tight">
+                  <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.025em]">
                     <Link
                       href={`/track/${item.complaint_id}`}
                       className="underline-offset-4 hover:underline"
@@ -100,14 +101,14 @@ export default function CitizenTrackingListPage() {
                       {shortCategory(item.category_label)}
                     </Link>
                   </h2>
-                  <p className="mt-1.5 text-[17px] leading-6">{item.location}</p>
-                  <p className="mt-1.5 text-[16px] text-iron tabular-nums">
+                  <p className="mt-1.5 text-[16px] leading-6">{item.location}</p>
+                  <p className="mt-1.5 text-[16px] text-iron">
                     {item.complaint_id}, sent {formatDate(item.created_at)}
                   </p>
                 </div>
                 <div>
                   <Progress status={item.status} />
-                  <p className="mt-4 text-[17px] leading-6">{progress.next}</p>
+                  <p className="mt-4 text-[16px] leading-6">{progress.next}</p>
                   <Link
                     href={`/track/${item.complaint_id}`}
                     className={progress.needsAnswer ? "btn btn-primary mt-4" : "text-link mt-2 inline-block py-2 font-medium"}

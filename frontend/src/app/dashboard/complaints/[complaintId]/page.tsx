@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Mic } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
@@ -37,6 +38,7 @@ import {
   WebhookDeliveryItem,
   WorkOrderItem,
 } from "@/lib/types";
+import { SHOW_PRACTICE_DATA, realSuggestions } from "@/lib/practice-data";
 
 const FINISHED: ComplaintStatus[] = ["resolved", "closed", "rejected"];
 const WAITING: Partial<Record<ComplaintStatus, string>> = {
@@ -46,6 +48,12 @@ const WAITING: Partial<Record<ComplaintStatus, string>> = {
   resolution_proposed:
     "The citizen now says if it is really fixed. The case closes only after they confirm.",
 };
+
+/** The number alone says little, so it comes with a word measured against the policy limit. */
+function confidenceWord(value: number, threshold: number): string {
+  if (value < threshold) return "low";
+  return value < threshold + (1 - threshold) / 2 ? "medium" : "high";
+}
 
 export default function ComplaintDetailWorkspacePage() {
   const params = useParams<{ complaintId: string }>();
@@ -96,6 +104,7 @@ export default function ComplaintDetailWorkspacePage() {
     const detailPromise = apiFetch<StaffComplaintDetail>(`/staff/complaints/${complaintId}`, {
       token,
       onUnauthorized: logout,
+      onCached: setDetail,
     });
     const verificationPromise = apiFetch<ExecutionWorkspace>(executionPath, { token })
       .catch(() => null);
@@ -111,10 +120,15 @@ export default function ComplaintDetailWorkspacePage() {
       `/staff/webhooks/deliveries?complaint_id=${encodeURIComponent(complaintId)}&limit=10`,
       { token },
     ).catch(() => []);
-    const reportPromise = apiFetch<ComplaintSummaryReport>(
-      `/staff/complaints/${encodeURIComponent(complaintId)}/summary-report`,
-      { token },
-    ).catch(() => null);
+    // The report repeats the work of the case itself, so it waits and lets the case open first.
+    const reportPromise = detailPromise
+      .then(() =>
+        apiFetch<ComplaintSummaryReport>(
+          `/staff/complaints/${encodeURIComponent(complaintId)}/summary-report`,
+          { token, onCached: setSummaryReport },
+        ),
+      )
+      .catch(() => null);
     const proofsPromise = apiFetch<IncidentProofRecord[]>(
       `/staff/complaints/${encodeURIComponent(complaintId)}/proofs`,
       { token },
@@ -207,7 +221,52 @@ export default function ComplaintDetailWorkspacePage() {
   const finished = detail ? FINISHED.includes(detail.status) : false;
   const confirmed = detail ? citizenConfirmed(detail) : false;
   const prediction = detail?.sla_prediction;
+  const suggestions = realSuggestions(detail?.recommendations ?? []);
+  const voiceNotes = proofs.filter(
+    (proof) => proof.media_kind === "audio" && proof.decoded_analysis.transcript,
+  );
+  const pastCases = (detail?.historical_evidence?.results ?? []).filter(
+    (hit) => SHOW_PRACTICE_DATA || !hit.is_synthetic,
+  );
   const suggestedDepartment = policy?.selected_department?.department_code;
+
+  // Part of the case file. The workspace view hides the file, so it shows the estimate itself.
+  const slaSection = (SHOW_PRACTICE_DATA || prediction?.is_experimental === false) && (
+    <section className="text-[15px] leading-6">
+      <SectionTitle>SLA prediction</SectionTitle>
+      {!prediction ? (
+        <p className="mt-3 text-iron">No estimate for this complaint.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-[17px] font-semibold">
+            <RiskBadge value={prediction.risk_level} />
+            {prediction.sla_breach_probability !== null &&
+              `, ${Math.round(prediction.sla_breach_probability * 100)}% chance`}
+          </p>
+          <p className="mt-1 text-iron">
+            {prediction.prediction_status === "completed"
+              ? `Cases like this took about ${prediction.predicted_resolution_days?.toFixed(1)} days.`
+              : prediction.insufficient_data_reason || "There is not enough data to estimate."}
+          </p>
+          {prediction.contributing_factors.length > 0 && (
+            <>
+              <h3 className="mt-4 font-semibold">Why</h3>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-[14px] leading-6 text-iron">
+                {prediction.contributing_factors.map((factor) => (
+                  <li key={factor}>{factor}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {prediction.is_experimental && (
+            <p className="mt-3 text-[13px] leading-6 text-iron">
+              Experimental estimate from synthetic past cases.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
 
   return (
     <AppShell
@@ -219,7 +278,7 @@ export default function ComplaintDetailWorkspacePage() {
         detail && (
           <Facts
             items={[
-              ["Number", <span key="n" className="tabular-nums">{detail.complaint_id}</span>],
+              ["Number", <span key="n">{detail.complaint_id}</span>],
               ["Status", <StatusBadge key="s" value={detail.status} />],
               [
                 "Target",
@@ -267,13 +326,13 @@ export default function ComplaintDetailWorkspacePage() {
           <div
             role="tablist"
             aria-label="Complaint workspace views"
-            className="flex flex-wrap items-center gap-2 border-b border-brand-200 pb-3 print:hidden"
+            className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full border border-brand-100 p-1 print:hidden"
           >
             {(
               [
-                ["combined", "Full View (Summary Report + Resolution Workspace)"],
-                ["report", "Summary Report & Decoded Proofs"],
-                ["workspace", "Officer Resolution Workspace"],
+                ["combined", "Full view"],
+                ["report", "Summary report and proofs"],
+                ["workspace", "Resolution workspace"],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -282,9 +341,7 @@ export default function ComplaintDetailWorkspacePage() {
                 role="tab"
                 aria-selected={viewTab === key}
                 onClick={() => setViewTab(key)}
-                className={`btn text-[15px] ${
-                  viewTab === key ? "btn-primary" : "btn-ghost"
-                }`}
+                className="pill"
               >
                 {label}
               </button>
@@ -294,6 +351,7 @@ export default function ComplaintDetailWorkspacePage() {
           {summaryReport && viewTab !== "workspace" && (
             <ComplaintSummaryReportPanel
               report={summaryReport}
+              writtenByAi={Boolean(detail.ai_summary)}
               departmentLabel={
                 detail.assigned_department_code
                   ? (departmentName(detail.assigned_department_code) ??
@@ -315,41 +373,70 @@ export default function ComplaintDetailWorkspacePage() {
         <div
           className={
             viewTab === "combined"
-              ? "grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]"
-              : "space-y-12"
+              ? "grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]"
+              : "space-y-10"
           }
         >
-          <div className={viewTab === "workspace" ? "hidden" : "space-y-12 text-[17px] leading-7"}>
+          <div className={viewTab === "workspace" ? "hidden" : "dossier text-[15px] leading-6"}>
             <section>
               <SectionTitle>What the citizen wrote</SectionTitle>
-              <p className="mt-4 max-w-[65ch] text-[20px] leading-8 whitespace-pre-wrap" lang={detail.language}>
+              <p className="mt-4 max-w-[65ch] text-[17px] leading-7 whitespace-pre-wrap" lang={detail.language}>
                 {detail.description}
               </p>
-              <p className="mt-3 text-[16px] text-iron">
+              {voiceNotes.map((note) => (
+                <div key={note.proof_id} className="mt-5 max-w-[65ch] rounded-panel bg-surface p-5">
+                  <h3 className="flex items-center gap-2 text-[14px] font-semibold">
+                    <Mic aria-hidden className="size-4 text-brand" />
+                    Voice note, turned into text
+                  </h3>
+                  {detail.description.includes(note.decoded_analysis.transcript ?? "") ? (
+                    <p className="mt-1.5">The citizen spoke the words above.</p>
+                  ) : (
+                    <p
+                      className="mt-1.5 text-[16px] leading-7 whitespace-pre-wrap"
+                      lang={note.decoded_analysis.detected_language ?? undefined}
+                    >
+                      {note.decoded_analysis.transcript}
+                    </p>
+                  )}
+                  <p className="mt-2 text-[13px] text-iron">
+                    Speech recognition can mishear names. Play the recording below to check.
+                  </p>
+                </div>
+              ))}
+              <p className="mt-3 text-[14px] text-iron">
                 Sent from {CHANNEL_LABEL[detail.originating_channel] ?? detail.originating_channel} in{" "}
                 {LANGUAGE_LABEL[detail.language]}, {formatDateTime(detail.created_at)}
               </p>
-              {detail.ai_summary && (
-                <div className="mt-6 rounded-[4px] bg-brand-100 p-5">
-                  <h3 className="font-semibold">AI summary</h3>
-                  <p className="mt-1">{detail.ai_summary}</p>
-                  <p className="mt-1 text-[15px] text-iron">It can be wrong. The text above counts.</p>
-                </div>
-              )}
+
               {detail.resolution_summary && (
-                <div className="mt-6 rounded-[4px] bg-brand-100 p-5">
+                <div className="mt-6 rounded-panel bg-surface p-5">
                   <h3 className="font-semibold">Proposed fix</h3>
                   <p className="mt-1 whitespace-pre-wrap">{detail.resolution_summary}</p>
                 </div>
               )}
               {detail.last_dispute_reason && (
-                <div className="mt-6 rounded-[4px] border border-danger p-5">
+                <div className="mt-6 rounded-panel border border-danger p-5">
                   <h3 className="font-semibold text-danger">
                     The citizen said it was not fixed ({plural(detail.dispute_count, "time")})
                   </h3>
                   <p className="mt-1 whitespace-pre-wrap">{detail.last_dispute_reason}</p>
                 </div>
               )}
+            </section>
+
+            <section>
+              <SectionTitle>Location and administration</SectionTitle>
+              <div className="mt-4">
+                <Facts
+                  items={[
+                    ["Place", detail.location],
+                    ["Area", policy?.taluka ?? policy?.jurisdiction ?? "Not recorded"],
+                    ["Department", departmentName(detail.assigned_department_code) ?? "None yet"],
+                    ["Officer", detail.assigned_officer_id ?? "Nobody yet"],
+                  ]}
+                />
+              </div>
             </section>
 
             {session?.accessToken && (
@@ -366,7 +453,34 @@ export default function ComplaintDetailWorkspacePage() {
             <CommunityPanel complaintId={complaintId} />
 
             <section>
-              <SectionTitle>What the rules decided</SectionTitle>
+              <SectionTitle>AI assessment</SectionTitle>
+              <p className="mt-3">
+                {detail.ai_summary ?? "No AI summary was written for this complaint."}
+              </p>
+              {detail.ai_summary && (
+                <p className="mt-1 text-[13px] text-iron">
+                  Suggested by AI. It can be wrong. The citizen&apos;s own words count.
+                </p>
+              )}
+              {policy && (
+                <div className="mt-5">
+                  <Facts
+                    items={[
+                      [
+                        "Confidence in the type",
+                        policy.confidence_input === null
+                          ? "Not recorded"
+                          : `${Math.round(policy.confidence_input * 100)}%, ${confidenceWord(policy.confidence_input, policy.confidence_threshold)}`,
+                      ],
+                      ["A person must check below", `${Math.round(policy.confidence_threshold * 100)}%`],
+                    ]}
+                  />
+                </div>
+              )}
+            </section>
+
+            <section>
+              <SectionTitle>Policy evaluation</SectionTitle>
               {!policy ? (
                 <p className="mt-3 text-iron">The rules have not checked this complaint yet.</p>
               ) : (
@@ -381,34 +495,28 @@ export default function ComplaintDetailWorkspacePage() {
                     {suggestedDepartment && <li>It belongs to: {departmentName(suggestedDepartment)}.</li>}
                     {policy.sla_days && <li>Target time: {plural(policy.sla_days, "day")}.</li>}
                   </ul>
-                  <div className="mt-4 border-y border-brand-100">
+                  <div className="mt-4 border-t border-brand-100">
                     <Disclosure title="All reasons">
-                      <ul className="list-disc space-y-1.5 pl-5 text-[16px] leading-6 text-iron">
+                      <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-6 text-iron">
                         {policy.decision_reasons.map((reason) => (
                           <li key={reason}>{policyReason(reason)}</li>
                         ))}
                       </ul>
-                      <p className="mt-3 text-[15px] text-iron">Rules version {policy.policy_version}</p>
+                      <p className="mt-3 text-[13px] text-iron">Rules version {policy.policy_version}</p>
                     </Disclosure>
                   </div>
-                  <h3 className="mt-6 font-semibold">AI confidence</h3>
-                  <p className="text-iron">
-                    {policy.confidence_input === null
-                      ? "Not recorded for this complaint."
-                      : `The AI was ${Math.round(policy.confidence_input * 100)}% sure of the type.`}{" "}
-                    Below {Math.round(policy.confidence_threshold * 100)}%, a person must check it.
-                  </p>
+
                 </>
               )}
             </section>
 
-            {detail.recommendations.length > 0 && (
+            {suggestions.length > 0 && (
               <section>
                 <SectionTitle>AI suggestions</SectionTitle>
                 <ul className="mt-2 divide-y divide-brand-100">
-                  {detail.recommendations.map((rec) => (
+                  {suggestions.map((rec) => (
                     <li key={rec.recommendation_id} className="py-5">
-                      <h3 className="text-[18px] font-semibold">{rec.title}</h3>
+                      <h3 className="text-[16px] font-semibold">{rec.title}</h3>
                       <p className="mt-1 text-iron">{rec.reason}</p>
                       {rec.status === "pending_review" ? (
                         <div className="mt-3 flex flex-wrap gap-3">
@@ -438,13 +546,14 @@ export default function ComplaintDetailWorkspacePage() {
               </section>
             )}
 
-            <section>
-              <SectionTitle>Similar past cases</SectionTitle>
-              {!detail.historical_evidence || detail.historical_evidence.results.length === 0 ? (
-                <p className="mt-3 text-iron">No past case is close enough to compare.</p>
-              ) : (
+            {pastCases.length > 0 && (
+              <section>
+                <SectionTitle>Similar past cases</SectionTitle>
+                <p className="mt-3 text-iron">
+                  Different complaints from other places and dates. They are not part of this one.
+                </p>
                 <ul className="mt-2 divide-y divide-brand-100">
-                  {detail.historical_evidence.results.slice(0, 3).map((hit) => (
+                  {pastCases.slice(0, 3).map((hit) => (
                     <li key={hit.historical_case_id} className="py-4">
                       <h3 className="font-semibold">
                         {hit.historical_case_id}, {humanize(hit.resolution_status).toLowerCase()},{" "}
@@ -457,11 +566,11 @@ export default function ComplaintDetailWorkspacePage() {
                     </li>
                   ))}
                 </ul>
-              )}
-            </section>
+              </section>
+            )}
 
             <section>
-              <SectionTitle>Possible duplicates</SectionTitle>
+              <SectionTitle>Duplicates and incident</SectionTitle>
               {detail.incidents.length > 0 && (
                 <p className="mt-3">
                   Part of incident <strong>{detail.incidents[0].incident_reference}</strong> with{" "}
@@ -491,8 +600,10 @@ export default function ComplaintDetailWorkspacePage() {
               )}
             </section>
 
+            {slaSection}
+
             <section>
-              <SectionTitle>Messages and notes</SectionTitle>
+              <SectionTitle>Messages and history</SectionTitle>
               {detail.communications.length === 0 ? (
                 <p className="mt-3 text-iron">Nothing has been written yet.</p>
               ) : (
@@ -500,7 +611,7 @@ export default function ComplaintDetailWorkspacePage() {
                   {detail.communications.map((c) => (
                     <li key={c.id} className="pb-7 pl-6 last:pb-0">
                       <h3 className="font-semibold">{UPDATE_LABEL[c.entry_type] ?? humanize(c.entry_type)}</h3>
-                      <p className="text-[15px] leading-6 text-iron">
+                      <p className="text-[13px] leading-6 text-iron">
                         {c.author_actor_id}, {formatDateTime(c.created_at)}
                       </p>
                       <p className="mt-1.5 max-w-[65ch] whitespace-pre-wrap">{c.body}</p>
@@ -508,9 +619,9 @@ export default function ComplaintDetailWorkspacePage() {
                   ))}
                 </ol>
               )}
-              <div className="mt-6 border-y border-brand-100">
+              <div className="mt-6 border-t border-brand-100">
                 <Disclosure title={`Full history (${detail.audit_entries.length})`}>
-                  <ol className="space-y-3 text-[16px] leading-6">
+                  <ol className="space-y-3 text-[14px] leading-6">
                     {detail.audit_entries.map((a) => (
                       <li key={a.audit_id}>
                         <span className="font-semibold">{humanize(a.action)}</span>
@@ -535,35 +646,35 @@ export default function ComplaintDetailWorkspacePage() {
             id="officer-resolution-workspace"
             className={viewTab === "report" ? "hidden" : "scroll-mt-24 space-y-10"}
           >
-            <div className="rounded-[4px] border border-brand-200 bg-brand-50/60 p-4">
-              <div className="text-[13px] font-bold tracking-wide text-iron uppercase">
+            <div className="border-b border-brand-100 pb-5">
+              <div className="eyebrow">
                 Officer Resolution Workspace
               </div>
               <div className="mt-2 grid grid-cols-3 gap-2 text-[13px] font-semibold">
                 <div
-                  className={`rounded px-2.5 py-1.5 text-center ${
+                  className={`rounded-control px-2.5 py-1.5 text-center ${
                     ["awaiting_review", "reopened"].includes(detail.status)
-                      ? "bg-brand-ink text-white"
+                      ? "bg-ink text-white"
                       : "bg-white text-iron border border-brand-100"
                   }`}
                 >
                   1. Claim &amp; Assign
                 </div>
                 <div
-                  className={`rounded px-2.5 py-1.5 text-center ${
+                  className={`rounded-control px-2.5 py-1.5 text-center ${
                     ["under_review", "in_progress", "clarification_requested"].includes(
                       detail.status,
                     )
-                      ? "bg-brand-ink text-white"
+                      ? "bg-ink text-white"
                       : "bg-white text-iron border border-brand-100"
                   }`}
                 >
                   2. Work Orders &amp; Proof
                 </div>
                 <div
-                  className={`rounded px-2.5 py-1.5 text-center ${
+                  className={`rounded-control px-2.5 py-1.5 text-center ${
                     ["resolution_proposed", "resolved", "closed"].includes(detail.status)
-                      ? "bg-brand-ink text-white"
+                      ? "bg-ink text-white"
                       : "bg-white text-iron border border-brand-100"
                   }`}
                 >
@@ -572,8 +683,8 @@ export default function ComplaintDetailWorkspacePage() {
               </div>
             </div>
 
-            <section className="rounded-[4px] bg-brand-ink p-6 text-white md:p-7">
-              <h2 className="text-[26px] leading-8 font-bold tracking-tight">
+            <section className="rounded-panel bg-ink p-6 text-white md:p-7">
+              <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
                 {finished
                   ? "Finished"
                   : confirmed
@@ -583,14 +694,14 @@ export default function ComplaintDetailWorkspacePage() {
                       : "Next"}
               </h2>
               {finished ? (
-                <p className="mt-2 text-[17px] leading-7">
+                <p className="mt-2 text-[15px] leading-6">
                   Nothing to do. It opens again if the citizen says the problem is back.
                 </p>
               ) : confirmed && session?.role === "officer" ? (
-                <p className="mt-2 text-[17px] leading-7">A supervisor checks it once more and closes the case.</p>
+                <p className="mt-2 text-[15px] leading-6">A supervisor checks it once more and closes the case.</p>
               ) : confirmed ? (
                 <>
-                  <p className="mt-2 text-[17px] leading-7">Check it once more, then close the case.</p>
+                  <p className="mt-2 text-[15px] leading-6">Check it once more, then close the case.</p>
                   <button
                     type="button"
                     disabled={submitting}
@@ -601,20 +712,20 @@ export default function ComplaintDetailWorkspacePage() {
                         "The case is closed as resolved.",
                       )
                     }
-                    className="btn mt-5 w-full cursor-pointer rounded-[4px] bg-white text-brand-ink hover:bg-brand-pale focus-visible:outline-white"
+                    className="btn mt-5 w-full cursor-pointer rounded-panel bg-white text-ink hover:bg-brand-100 focus-visible:outline-white"
                   >
                     {submitting ? "Saving" : "Close as resolved"}
                   </button>
                 </>
               ) : verification?.latest_review?.decision === null ? (
-                <p className="mt-2 text-[17px] leading-7">
+                <p className="mt-2 text-[15px] leading-6">
                   This fix is waiting for a supervisor. See the evidence and verification section.
                 </p>
               ) : WAITING[detail.status] ? (
-                <p className="mt-2 text-[17px] leading-7">{WAITING[detail.status]}</p>
+                <p className="mt-2 text-[15px] leading-6">{WAITING[detail.status]}</p>
               ) : ["submitted", "awaiting_review", "reopened"].includes(detail.status) ? (
                 <>
-                  <p className="mt-2 text-[17px] leading-7">
+                  <p className="mt-2 text-[15px] leading-6">
                     Read the complaint and the rules. Then take the case and start work.
                   </p>
                   <button
@@ -630,7 +741,7 @@ export default function ComplaintDetailWorkspacePage() {
                         "You took the case. It is now under review.",
                       )
                     }
-                    className="btn mt-5 w-full cursor-pointer rounded-[4px] bg-white text-brand-ink hover:bg-brand-pale focus-visible:outline-white"
+                    className="btn mt-5 w-full cursor-pointer rounded-panel bg-white text-ink hover:bg-brand-100 focus-visible:outline-white"
                   >
                     {submitting ? "Saving" : "Take this case"}
                   </button>
@@ -669,7 +780,7 @@ export default function ComplaintDetailWorkspacePage() {
                     );
                   }}
                 >
-                  <p className="text-[17px] leading-7">
+                  <p className="text-[15px] leading-6">
                     {evidenceReviewRequired
                       ? "Describe the fix for supervisory review. The citizen sees it after approval."
                       : "When the work is done, tell the citizen what you fixed. They confirm it."}
@@ -694,7 +805,7 @@ export default function ComplaintDetailWorkspacePage() {
                         setAiDrafting(false);
                       }
                     }}
-                    className="btn mt-4 cursor-pointer rounded-[4px] border border-white/40 bg-transparent text-[15px] text-white hover:bg-white/10"
+                    className="btn mt-4 cursor-pointer rounded-panel border border-white/40 bg-transparent text-[13px] text-white hover:bg-white/10"
                   >
                     {aiDrafting ? "Preparing checklist…" : "Get inspection checklist"}
                   </button>
@@ -723,7 +834,7 @@ export default function ComplaintDetailWorkspacePage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="btn mt-5 w-full cursor-pointer rounded-[4px] bg-white text-brand-ink hover:bg-brand-pale focus-visible:outline-white"
+                    className="btn mt-5 w-full cursor-pointer rounded-panel bg-white text-ink hover:bg-brand-100 focus-visible:outline-white"
                   >
                     {submitting
                       ? "Sending"
@@ -747,56 +858,23 @@ export default function ComplaintDetailWorkspacePage() {
               />
             )}
 
-            <section className="text-[17px] leading-7">
-              <SectionTitle>Risk of being late</SectionTitle>
-              {!prediction ? (
-                <p className="mt-3 text-iron">No estimate for this complaint.</p>
-              ) : (
-                <>
-                  <p className="mt-3 text-[20px] font-semibold">
-                    <RiskBadge value={prediction.risk_level} />
-                    {prediction.sla_breach_probability !== null &&
-                      `, ${Math.round(prediction.sla_breach_probability * 100)}% chance`}
-                  </p>
-                  <p className="mt-1 text-iron">
-                    {prediction.prediction_status === "completed"
-                      ? `Cases like this took about ${prediction.predicted_resolution_days?.toFixed(1)} days.`
-                      : prediction.insufficient_data_reason || "There is not enough data to estimate."}
-                  </p>
-                  {prediction.contributing_factors.length > 0 && (
-                    <>
-                      <h3 className="mt-4 font-semibold">Why</h3>
-                      <ul className="mt-1 list-disc space-y-1 pl-5 text-[16px] leading-6 text-iron">
-                        {prediction.contributing_factors.map((factor) => (
-                          <li key={factor}>{factor}</li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                  {prediction.is_experimental && (
-                    <p className="mt-3 text-[15px] leading-6 text-iron">
-                      Experimental estimate from synthetic past cases.
-                    </p>
-                  )}
-                </>
-              )}
-            </section>
+            {viewTab === "workspace" && slaSection}
 
             {priorityData && (
-              <section className="text-[16px] leading-7">
+              <section className="text-[14px] leading-6">
                 <SectionTitle>Priority &amp; sentiment</SectionTitle>
-                <p className="mt-3 text-[19px] font-semibold">
+                <p className="mt-3 text-[16px] font-semibold">
                   Score: {(priorityData.breakdown.priority_score * 100).toFixed(0)} / 100
                   {priorityData.sentiment_label && ` · ${humanize(priorityData.sentiment_label)}`}
                 </p>
-                <p className="mt-1 text-[15px] text-iron">{priorityData.breakdown.explanation}</p>
+                <p className="mt-1 text-[13px] text-iron">{priorityData.breakdown.explanation}</p>
               </section>
             )}
 
-            <section className="text-[16px] leading-7">
-              <SectionTitle>Work orders &amp; webhooks</SectionTitle>
+            <section className="text-[14px] leading-6">
+              <SectionTitle>Assignment and work orders</SectionTitle>
               <form
-                className="mt-3 space-y-3 rounded border border-brand-100 p-4"
+                className="mt-3 space-y-3 rounded-control border border-brand-100 p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!session?.accessToken) return;
@@ -835,7 +913,7 @@ export default function ComplaintDetailWorkspacePage() {
                   value={woTitle}
                   onChange={(e) => setWoTitle(e.target.value)}
                   placeholder="Work order title (e.g. Repair main valve)"
-                  className="input text-[15px]"
+                  className="input text-[13px]"
                 />
                 <textarea
                   rows={2}
@@ -844,7 +922,7 @@ export default function ComplaintDetailWorkspacePage() {
                   value={woInstructions}
                   onChange={(e) => setWoInstructions(e.target.value)}
                   placeholder="Field instructions"
-                  className="input text-[15px]"
+                  className="input text-[13px]"
                 />
                 {(session?.role === "supervisor" || session?.role === "admin") && (
                   <label className="block">
@@ -878,7 +956,7 @@ export default function ComplaintDetailWorkspacePage() {
               {workOrders.length > 0 && (
                 <ul className="mt-3 space-y-2 text-[14px]">
                   {workOrders.map((wo) => (
-                    <li key={wo.work_order_id} className="rounded border border-brand-100 p-3">
+                    <li key={wo.work_order_id} className="rounded-control border border-brand-100 p-3">
                       <div className="font-semibold">
                         {wo.work_order_ref} · {wo.title}
                       </div>
@@ -950,7 +1028,7 @@ export default function ComplaintDetailWorkspacePage() {
               <div className="mt-4">
                 <Link
                   href={`/track/${complaintId}/trace`}
-                  className="text-link text-[15px] font-semibold"
+                  className="text-link text-[13px] font-semibold"
                 >
                   Open public read-only trace →
                 </Link>

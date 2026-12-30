@@ -576,7 +576,13 @@ class IncidentProofDecoder:
             "technical": technical.model_dump(mode="json", exclude_none=True),
         }
 
-        if self._ai is not None and self._settings.is_ai_triage_active:
+        # The words of a recording speak for themselves; a model could only distort them.
+        is_transcribed_audio = validated.media_kind == "audio" and transcript is not None
+        if (
+            self._ai is not None
+            and self._settings.is_ai_triage_active
+            and not is_transcribed_audio
+        ):
             call_payload = dict(base_payload)
             used_vision = False
             if preview_jpeg is not None and self._ai.provider_name != "mock":
@@ -714,7 +720,7 @@ class IncidentProofDecoder:
         transcript: str | None,
     ) -> str:
         if transcript:
-            return f"Transcribed {kind} proof: {transcript[:300]}"
+            return f"The citizen said: {transcript[:300]}"
         if caption:
             return f"Citizen {kind} proof with note: {caption[:300]}"
         if kind == "photo" and technical.width and technical.height:

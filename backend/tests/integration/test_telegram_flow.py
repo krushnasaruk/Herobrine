@@ -86,7 +86,8 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
         {"officer-token": ActorContext(actor_id="off-1", role=Role.OFFICER)}
     )
     container = make_test_container(
-        test_settings,
+        # The step-by-step form is what citizens get when the AI is switched off.
+        test_settings.model_copy(update={"ai_triage_enabled": False}),
         clock=fixed_clock,
         auth_verifier=verifier,
     )
@@ -106,7 +107,7 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
         deliver_replies=True,
     )
     assert (
-        "Welcome to TakrarSetu, the Nanded district grievance portal."
+        "I am TakrarSetu, the complaint assistant for Nanded district."
         in reply_sender.sent[-1][0].text
     )
 
@@ -115,7 +116,7 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
         _callback_update(2, user_id=uid, chat_id=cid, data="lang:mr"),
         deliver_replies=True,
     )
-    assert "मराठी भाषा निवडली आहे" in reply_sender.sent[-1][0].text
+    assert "मराठीत बोलूया" in reply_sender.sent[-1][0].text
 
     # 3. Submit grievance description
     grievance_text = "Block B laboratory electrical sockets are sparking during practicals."
@@ -123,21 +124,21 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
         _message_update(3, user_id=uid, chat_id=cid, text=grievance_text),
         deliver_replies=True,
     )
-    assert "तक्रारीची श्रेणी निवडा" in reply_sender.sent[-1][0].text
+    assert "समस्येच्या सर्वात जवळचं" in reply_sender.sent[-1][0].text
 
     # 4. Select category
     await adapter.process_raw_payload(
         _callback_update(4, user_id=uid, chat_id=cid, data="cat:facilities_maintenance"),
         deliver_replies=True,
     )
-    assert "शिवाजी नगर, नांदेड तालुका" in reply_sender.sent[-1][0].text
+    assert "शिवाजी नगर, नांदेड" in reply_sender.sent[-1][0].text
 
     # 5. Enter location
     await adapter.process_raw_payload(
         _message_update(5, user_id=uid, chat_id=cid, text="Block B, Laboratory 2"),
         deliver_replies=True,
     )
-    assert "तातडीची पातळी" in reply_sender.sent[-1][0].text
+    assert "किती तातडीचं" in reply_sender.sent[-1][0].text
 
     # 6. Select urgency
     await adapter.process_raw_payload(
@@ -146,8 +147,8 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
     )
     # 7. Review card in Marathi
     review_action = reply_sender.sent[-1][0]
-    assert "पडताळणी करा" in review_action.text
-    assert "मराठी (Marathi)" in review_action.text
+    assert "बरोबर आहे का" in review_action.text
+    assert "अजून काहीही पाठवलेलं नाही" in review_action.text
     assert "सुविधा व देखभाल" in review_action.text
     assert "Block B, Laboratory 2" in review_action.text
     assert grievance_text in review_action.text
@@ -162,7 +163,7 @@ async def test_complete_marathi_telegram_submission_and_backend_verification(
     match = re.search(r"HF-\d{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}", confirm_text)
     assert match is not None
     complaint_id = match.group(0)
-    assert "यशस्वीरित्या नोंदवली" in confirm_text
+    assert "तुमची तक्रार नोंदवली आहे" in confirm_text
 
     # 10. Retrieve complaint status via Telegram /status
     await adapter.process_raw_payload(

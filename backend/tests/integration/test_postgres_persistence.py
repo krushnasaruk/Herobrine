@@ -439,6 +439,8 @@ async def test_telegram_full_marathi_flow_and_incomplete_session_survive_restart
     pg_settings: Settings,
 ) -> None:
     """Verify full Marathi Telegram intake and mid-draft restart recovery with PostgreSQL."""
+    # The step-by-step form is what citizens get when the AI is switched off.
+    pg_settings = pg_settings.model_copy(update={"ai_triage_enabled": False})
     # Instance 1: Start incomplete Marathi draft and stop at LOCATION.
     c1: ServiceContainer = build_default_container(pg_settings)
     s1 = _RecordingSender()
@@ -673,7 +675,7 @@ async def test_postgres_outage_fails_safely_without_leaking_credentials(
     assert len(tg_actions) == 1
     assert "59999" not in tg_actions[0].text
     assert "hidden_db_pw" not in tg_actions[0].text
-    assert "unexpected error" in tg_actions[0].text.lower()
+    assert "something went wrong" in tg_actions[0].text.lower()
     await container.aclose()
 
 
@@ -815,7 +817,7 @@ async def test_postgres_session_expiry_cancellation_and_concurrent_confirm_prote
                 callback_data="action:confirm",
             )
         )
-        assert "expired" in expired_res[0].text.lower()
+        assert "cleared the complaint" in expired_res[0].text.lower()
         assert (
             await comp_repo.list_by_channel_user(
                 originating_channel=Channel.TELEGRAM,
@@ -888,3 +890,41 @@ async def test_postgres_session_expiry_cancellation_and_concurrent_confirm_prote
         assert len(saved) == 1
     finally:
         await db.dispose()
+
+
+async def test_ai_conversation_keeps_the_chosen_language_after_a_restart(
+    pg_settings: Settings,
+) -> None:
+    """The open question and the picked language both come back from PostgreSQL."""
+
+    def event(kind: IncomingTelegramEventType, **values: str) -> IncomingTelegramEvent:
+        return IncomingTelegramEvent(user_key="77001", chat_id="77001", event_type=kind, **values)
+
+    first = build_default_container(pg_settings)
+    try:
+        handler = first.telegram_handler
+        await handler.handle_event(event(IncomingTelegramEventType.COMMAND, command="start"))
+        await handler.handle_event(
+            event(IncomingTelegramEventType.CALLBACK, callback_data="lang:mr")
+        )
+        await handler.handle_event(
+            event(IncomingTelegramEventType.TEXT, text="There is no water coming in our lane")
+        )
+    finally:
+        await first.aclose()
+
+    second = build_default_container(pg_settings)
+    try:
+        saved = await second.conversation_store.get("77001")
+        assert saved is not None
+        assert saved.state == ConversationState.CLARIFICATION
+        assert saved.language == Language.MR
+        assert saved.language_chosen
+        replies = await second.telegram_handler.handle_event(
+            event(IncomingTelegramEventType.TEXT, text="Near Shivaji Chowk, Bhokar")
+        )
+        after = await second.conversation_store.get("77001")
+        assert after is not None and after.language == Language.MR
+        assert any("\u0900" <= char <= "\u097f" for char in replies[0].text)
+    finally:
+        await second.aclose()

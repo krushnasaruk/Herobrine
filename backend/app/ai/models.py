@@ -84,6 +84,15 @@ class ExtractedLocation(BaseModel):
         """Return True if at least one concrete locality or landmark slot was extracted."""
         return bool(self.locality or self.landmark or self.taluka or self.jurisdiction)
 
+    def is_specific(self) -> bool:
+        """Return True when a crew could find the spot, so not just the district or a taluka."""
+        if self.landmark:
+            return True
+        area = re.sub(
+            r"\b(district|taluka|tehsil|city)\b", "", (self.locality or "").casefold()
+        ).strip(" ,.")
+        return bool(area) and area != "nanded"
+
     def formatted(self) -> str | None:
         """Join extracted location components without adding synthetic placeholders."""
         parts = [

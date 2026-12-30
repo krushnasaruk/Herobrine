@@ -10,6 +10,7 @@ For a fresh coding session, start at [implementation/START_HERE.md](implementati
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, flows, trust boundaries |
 | [DESIGN.md](DESIGN.md) | How triage, policy, states, duplicates and live updates behave |
 | [UI-UX.md](UI-UX.md) | Screens, citizen and officer flows, accessibility |
+| [DESIGN-TOKENS.md](DESIGN-TOKENS.md) | Web colours, type, spacing, charts, shared parts |
 | [DB-SCHEMA.md](DB-SCHEMA.md) | Tables and database rules |
 | [SECURITY.md](SECURITY.md) | Access, privacy, responsible AI, known gaps |
 | [COMMUNITY.md](COMMUNITY.md) | Citizen app, area feed, votes, photos and their limits |

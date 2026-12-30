@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
-import { Field, Notice } from "@/components/ui";
+import { Field, Notice, PillGroup } from "@/components/ui";
 import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
 import { isConnectionError, useAutoResend } from "@/lib/autoResend";
 import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
@@ -57,6 +57,11 @@ const newChatId = () => `webchat-${Date.now()}-${Math.random().toString(36).slic
 const CHAT_ID_KEY = "takrarsetu.chat";
 const CHAT_WELCOME =
   "Namaskar! Describe your civic grievance in English, Hindi, or Marathi, or upload a voice note.";
+
+const INTAKE_MODES = [
+  ["chat", "Guided chat and voice"],
+  ["form", "Form"],
+] as const;
 
 export default function CitizenSubmitGrievancePage() {
   const { session, logout } = useAuth();
@@ -389,13 +394,13 @@ export default function CitizenSubmitGrievancePage() {
         title="We have your report"
         subtitle="Keep this number. You need it to follow your complaint."
         lead={
-          <p className="text-[34px] leading-10 font-bold tracking-tight tabular-nums">
+          <p className="text-[40px] leading-[48px] font-semibold tracking-[-0.03em]">
             {created.complaint_id}
           </p>
         }
       >
         <div>
-          <p className="max-w-[60ch] text-[18px] leading-7">
+          <p className="max-w-[60ch] text-[16px] leading-7">
             An officer will read it next. We tell you here when something changes.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
@@ -443,7 +448,7 @@ export default function CitizenSubmitGrievancePage() {
         <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
       )}
       {(waiting || chatWaiting) && (
-        <p role="status" className="mb-5 rounded border border-brand-200 bg-brand-50 p-4 text-[17px]">
+        <p role="status" className="mb-5 rounded-control border border-brand-200 bg-surface p-4 text-[16px]">
           No connection. Your report is saved on this device and is sent by itself when you are
           back online. Keep this page open, or open it again later.
         </p>
@@ -451,21 +456,12 @@ export default function CitizenSubmitGrievancePage() {
       {error && <Notice tone="error">{error}</Notice>}
 
       <div className="mb-6 flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={() => setIntakeMode("chat")}
-          className={`btn ${intakeMode === "chat" ? "btn-primary" : "btn-ghost"}`}
-        >
-          Guided Chat &amp; Voice
-        </button>
-        <button
-          type="button"
-          onClick={() => setIntakeMode("form")}
-          className={`btn ${intakeMode === "form" ? "btn-primary" : "btn-ghost"}`}
-        >
-          Structured Form
-        </button>
-        <input
+        <PillGroup
+          label="How to report"
+          options={INTAKE_MODES}
+          value={intakeMode}
+          onChange={setIntakeMode}
+        />        <input
           ref={voiceInputRef}
           type="file"
           accept="audio/*,.ogg,.mp3,.wav,.m4a,.webm"
@@ -478,8 +474,9 @@ export default function CitizenSubmitGrievancePage() {
         />
       </div>
 
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
       {intakeMode === "chat" ? (
-        <div className="max-w-[760px] space-y-5 rounded-[4px] border border-brand-100 bg-white p-6">
+        <div className="panel max-w-[820px] space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               {LANGUAGES.map(([code, label]) => (
@@ -490,9 +487,9 @@ export default function CitizenSubmitGrievancePage() {
                     setLanguage(code);
                     setChatLanguage(code);
                   }}
-                  className={`rounded px-3 py-1.5 text-[15px] font-medium ${
-                    chatLanguage === code ? "bg-brand text-white" : "bg-brand-50 text-ink"
-                  }`}
+                  aria-pressed={chatLanguage === code}
+                  lang={code}
+                  className="pill"
                 >
                   {label}
                 </button>
@@ -508,14 +505,14 @@ export default function CitizenSubmitGrievancePage() {
             </button>
           </div>
 
-          <div className="max-h-[380px] space-y-3 overflow-y-auto rounded bg-brand-50/40 p-4">
+          <div className="max-h-[420px] min-h-[220px] space-y-3 overflow-y-auto rounded-panel bg-surface p-4">
             {chatMessages.map((m, i) => (
               <div
                 key={i}
-                className={`rounded p-3.5 text-[16px] leading-6 whitespace-pre-wrap ${
+                className={`w-fit max-w-[85%] rounded-panel px-4 py-3 text-[16px] leading-6 whitespace-pre-wrap ${
                   m.role === "citizen"
-                    ? "ml-8 bg-brand text-white"
-                    : "mr-8 border border-brand-100 bg-white text-ink"
+                    ? "ml-auto bg-ink text-white"
+                    : "mr-auto border border-brand-100 bg-white text-ink"
                 }`}
               >
                 {m.text}
@@ -529,8 +526,8 @@ export default function CitizenSubmitGrievancePage() {
           </div>
 
           {chatState?.requires_confirmation && chatState.draft && (
-            <div className="rounded border border-brand-200 bg-brand-50 p-4 text-[16px]">
-              <p className="font-bold">Structured Draft Ready</p>
+            <div className="rounded-panel bg-brand-pale p-5 text-[16px]">
+              <p className="font-semibold">Is this right?</p>
               <p className="mt-1 text-[15px] text-iron">
                 Category: {chatState.draft.category_label || chatState.draft.category_code} ·
                 Location: {chatState.draft.location} · Urgency: {chatState.draft.urgency}
@@ -578,7 +575,7 @@ export default function CitizenSubmitGrievancePage() {
                   onClick={() => void sendChatAction(editing ? "edit" : "confirm")}
                   className="btn btn-primary"
                 >
-                  {editing ? "Save changes" : busy ? "Submitting…" : "Confirm & Submit Grievance"}
+                  {editing ? "Save changes" : busy ? "Submitting…" : "Correct, send"}
                 </button>
                 <button
                   type="button"
@@ -614,7 +611,8 @@ export default function CitizenSubmitGrievancePage() {
                 }
               }}
               placeholder="Describe your issue (location, what happened)…"
-              className="input flex-1 text-[16px]"
+              aria-label="Your message"
+              className="input min-w-0 flex-[1_1_240px] text-[16px]"
             />
             <button
               type="button"
@@ -635,8 +633,7 @@ export default function CitizenSubmitGrievancePage() {
           </div>
         </div>
       ) : (
-      <div className="grid gap-x-20 gap-y-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <form onSubmit={handleSubmit} className="max-w-[760px] text-[18px]">
+        <form onSubmit={handleSubmit} className="max-w-[760px] text-[16px]">
           {reviewStep ? (
             <dl className="space-y-6">
               {(
@@ -650,7 +647,7 @@ export default function CitizenSubmitGrievancePage() {
               ).map(([term, value]) => (
                 <div key={term}>
                   <dt className="text-[16px] text-iron">{term}</dt>
-                  <dd className="mt-1 text-[20px] leading-8 whitespace-pre-wrap">{value}</dd>
+                  <dd className="mt-1 text-[18px] leading-8 whitespace-pre-wrap">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -687,7 +684,7 @@ export default function CitizenSubmitGrievancePage() {
                     minLength={10}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="input text-[18px]"
+                    className="input text-[16px]"
                   />
                 </Field>
                 <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -710,7 +707,7 @@ export default function CitizenSubmitGrievancePage() {
                   <span className="text-[16px] text-iron">AI reads your words. You decide.</span>
                 </div>
                 {aiDraft && (
-                  <div role="status" className="mt-4 rounded-[4px] bg-brand-100 p-5 text-[17px] leading-7">
+                  <div role="status" className="mt-4 rounded-panel bg-surface p-5 text-[16px] leading-7">
                     <p>
                       <span className="font-semibold">AI suggestion: </span>
                       {suggestedCategory?.labels[language] ??
@@ -733,7 +730,7 @@ export default function CitizenSubmitGrievancePage() {
                   required
                   value={categoryCode}
                   onChange={(e) => setCategoryCode(e.target.value)}
-                  className="input text-[18px]"
+                  className="input text-[16px]"
                 >
                   <option value="" disabled>
                     Choose a type
@@ -746,7 +743,7 @@ export default function CitizenSubmitGrievancePage() {
                 </select>
               </Field>
               {selectedCategory?.is_sensitive && (
-                <p className="rounded-[4px] bg-brand-100 p-5 text-[17px] leading-7">
+                <p className="rounded-panel bg-surface p-5 text-[16px] leading-7">
                   This type is confidential. Your identity is hidden from the officer, and a person
                   always handles it.
                 </p>
@@ -764,7 +761,7 @@ export default function CitizenSubmitGrievancePage() {
                   minLength={2}
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  className="input text-[18px]"
+                  className="input text-[16px]"
                 />
               </Field>
 
@@ -808,19 +805,20 @@ export default function CitizenSubmitGrievancePage() {
           </div>
         </form>
 
+      )}
         <aside className="space-y-10">
-          <div className="rounded-[4px] bg-brand-ink p-7 text-white">
-            <h2 className="text-[24px] leading-8 font-bold tracking-tight">Is someone in danger?</h2>
-            <p className="mt-2 text-[17px] leading-7">
+          <div className="rounded-panel bg-ink p-7 text-white">
+            <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">Is someone in danger?</h2>
+            <p className="mt-2 text-[16px] leading-7">
               Do not wait for this form. Call the emergency number now.
             </p>
-            <a href="tel:112" className="btn mt-5 rounded-[4px] bg-white text-brand-ink focus-visible:outline-white">
+            <a href="tel:112" className="btn mt-5 rounded-panel bg-white text-ink focus-visible:outline-white">
               Call 112
             </a>
           </div>
           <div>
-            <h2 className="text-[22px] font-bold tracking-tight">After you send it</h2>
-            <ul className="mt-3 space-y-3 text-[17px] leading-7 text-iron">
+            <h2 className="text-[20px] font-semibold tracking-[-0.02em]">After you send it</h2>
+            <ul className="mt-3 space-y-3 text-[16px] leading-7 text-iron">
               <li>You get a complaint number.</li>
               <li>An officer in the right department reads it.</li>
               <li>You confirm or reject the fix before it closes.</li>
@@ -828,7 +826,6 @@ export default function CitizenSubmitGrievancePage() {
           </div>
         </aside>
       </div>
-      )}
     </AppShell>
   );
 }

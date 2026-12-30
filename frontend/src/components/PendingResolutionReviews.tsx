@@ -43,7 +43,7 @@ export default function PendingResolutionReviews() {
   if (page?.available === false) return null;
 
   return (
-    <section className="space-y-3">
+    <section className="space-y-3 text-[14px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SectionTitle>Pending resolution verification</SectionTitle>
         <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void load(current)}>
@@ -54,10 +54,10 @@ export default function PendingResolutionReviews() {
       {loading && <p role="status">Loading verifications…</p>}
       {!loading && page?.items.length === 0 && <p>No reviews to show on this page.</p>}
       {page && page.items.length > 0 && (
-        <ul className="divide-y divide-slate-200">
+        <ul className="divide-y divide-brand-100">
           {page.items.map((item) => (
             <li key={item.complaint_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <Link className="font-semibold underline" href={`/dashboard/complaints/${item.complaint_id}`}>
+              <Link className="text-link font-medium tabular-nums" href={`/dashboard/complaints/${item.complaint_id}`}>
                 {item.complaint_id}
               </Link>
               <span>{formatDateTime(item.submitted_at)}</span>

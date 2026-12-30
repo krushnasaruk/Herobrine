@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, CheckCheck, WifiOff } from "lucide-react";
+import { Bell, CheckCheck, Menu, Search, UserRound, WifiOff, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { humanize } from "@/lib/format";
@@ -47,11 +47,11 @@ interface AppShellProps {
   back?: { href: string; label: string };
   /** The page's one main action, beside the title. */
   action?: React.ReactNode;
-  /** Anything else that belongs in the tinted band under the title. */
+  /** Anything else that belongs with the title, for example key facts or filters. */
   lead?: React.ReactNode;
 }
 
-/** On a phone the tabs scroll sideways, so bring the current one into view. */
+/** Between phone and wide desktop the pills can scroll sideways, so bring the current one into view. */
 function showTab(tab: HTMLAnchorElement | null) {
   tab?.scrollIntoView({ block: "nearest", inline: "center" });
 }
@@ -68,7 +68,8 @@ export function AppShell({
   const { session, ready, setSession, logout, realtimeConnected, eventSeq } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [open, setOpen] = useState<"alerts" | "account" | "menu" | null>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [markingId, setMarkingId] = useState<string | null>(null);
@@ -81,6 +82,10 @@ export function AppShell({
     if (!session?.accessToken) return;
     try {
       const res = await apiFetch<NotificationListResponse>("/notifications?limit=20", {
+        onCached: (previous) => {
+          setNotifications(previous.items);
+          setUnreadCount(previous.unread_count);
+        },
         token: session.accessToken,
         onUnauthorized: logout,
       });
@@ -153,6 +158,22 @@ export function AppShell({
     return () => clearTimeout(timer);
   }, [realtimeConnected]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (!headerRef.current?.contains(e.target as Node)) setOpen(null);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open]);
+
   const switchPrototypeContext = async (value: string) => {
     if (switchingContext) return;
     setSwitchingContext(true);
@@ -202,7 +223,7 @@ export function AppShell({
 
   if (!ready || !session || !allowedRoles.includes(session.role)) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center text-[18px] text-iron">
+      <div className="flex min-h-[100dvh] items-center justify-center text-[15px] text-iron">
         Checking your sign-in
       </div>
     );
@@ -214,197 +235,265 @@ export function AppShell({
     .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
+  const departmentName =
+    departments.find((d) => d.department_code === session.departmentCode)?.department_name ??
+    session.departmentCode?.toUpperCase();
+  const scope = isStaff ? (departmentName ?? "All departments") : null;
+  const toggle = (which: NonNullable<typeof open>) => setOpen((now) => (now === which ? null : which));
+
   return (
-    <div className="flex min-h-[100dvh] flex-col">
+    <div className="flex min-h-[100dvh] flex-col md:px-5 md:pb-5">
       <a
         href="#main"
-        className="sr-only bg-white px-4 py-3 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-20"
+        className="sr-only bg-white px-4 py-3 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-30"
       >
         Skip to content
       </a>
-      <div className="bg-brand-ink px-4 py-1.5 text-center text-[12px] font-semibold tracking-wide text-white">
-        DEMO MODE — NOT PRODUCTION AUTHENTICATION (Prototype Persona &amp; Department Context)
-      </div>
-      <header className="z-10 border-b border-brand-100 bg-white lg:sticky lg:top-0">
-        <div className="page-width flex flex-wrap items-center justify-between gap-x-3 md:gap-x-6 lg:h-[72px] lg:flex-nowrap">
-          <Link href="/" className="py-4 text-2xl font-bold tracking-tight">
-            TakrarSetu
-          </Link>
-          <nav
-            aria-label="Main"
-            className="order-last -mx-4 flex w-screen gap-6 overflow-x-auto px-4 md:-mx-12 md:px-12 lg:order-none lg:mx-0 lg:w-auto lg:gap-7 lg:self-stretch lg:px-0"
-          >
-            {nav.map((item) => {
-              const active = item.href === activeHref;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  ref={active ? showTab : undefined}
-                  aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-h-12 shrink-0 items-center border-b-[3px] pt-[3px] text-[16px] -outline-offset-2 transition-colors duration-150 ${
-                    active
-                      ? "border-brand font-semibold"
-                      : "border-transparent text-iron hover:text-[rgb(10,88,202)]"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
-          <div className="flex items-center gap-3 text-[16px] md:gap-5">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              aria-expanded={drawerOpen}
-              aria-controls="alerts"
-              className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium hover:text-[rgb(10,88,202)]"
-            >
-              <Bell aria-hidden className="size-[18px]" />
-              Alerts
-              {unreadCount > 0 && (
-                <span className="rounded-[4px] bg-brand px-1.5 text-[15px] font-semibold text-white tabular-nums">
-                  {unreadCount}
-                  <span className="sr-only"> unread</span>
-                </span>
+      <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
+        <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
+        Prototype persona and department context.
+      </p>
+      <div className="canvas mx-auto flex w-full max-w-[1600px] flex-1 flex-col">
+        <header
+          ref={headerRef}
+          className="sticky top-0 z-10 border-b border-brand-100 bg-white md:rounded-t-canvas print:hidden"
+        >
+          <div className="page-width relative flex flex-wrap items-center gap-x-4 md:flex-nowrap">
+            <Link href="/" className="mr-auto py-3.5 text-[19px] leading-8 font-semibold tracking-[-0.03em] xl:mr-2">
+              TakrarSetu
+            </Link>
+            <nav aria-label="Main" className="hidden min-w-0 gap-0.5 overflow-x-auto p-1 lg:flex xl:mr-auto">
+              {nav.map((item) => {
+                const active = item.href === activeHref;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    ref={active ? showTab : undefined}
+                    aria-current={active ? "page" : undefined}
+                    className="pill"
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="flex items-center gap-0.5">
+              {isStaff && (
+                <>
+                  <form
+                    role="search"
+                    className="relative mr-2 hidden xl:block"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
+                      router.push(`/dashboard/complaints${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+                    }}
+                  >
+                    <Search aria-hidden className="pointer-events-none absolute top-2.5 left-3 size-4 text-iron" />
+                    <input
+                      type="search"
+                      name="q"
+                      maxLength={120}
+                      aria-label="Search complaints"
+                      placeholder="Search complaints"
+                      className="h-9 w-48 rounded-full bg-surface pr-3 pl-9 text-[14px] placeholder:text-iron"
+                    />
+                  </form>
+                  <Link href="/dashboard/complaints" aria-label="Search complaints" className="icon-btn xl:hidden">
+                    <Search aria-hidden className="size-[18px]" />
+                  </Link>
+                </>
               )}
-            </button>
-            {isStaff && (
-              <div className="hidden items-center gap-2 xl:flex">
-                <label htmlFor="prototype-dept-switch" className="sr-only">
-                  Prototype department switcher
-                </label>
-                <select
-                  id="prototype-dept-switch"
-                  aria-label="Prototype department switcher"
-                  disabled={switchingContext}
-                  value={session.departmentCode ?? "__supervisor__"}
-                  onChange={(e) => void switchPrototypeContext(e.target.value)}
-                  className="max-w-[210px] rounded border border-brand-100 bg-brand-50 px-2.5 py-1.5 text-[14px] font-medium text-ink"
-                >
-                  <option value="__supervisor__">Collector / Supervisor (All)</option>
-                  <option value="__admin__">System Admin (Config)</option>
-                  {departments.map((d) => (
-                    <option key={d.department_code} value={d.department_code}>
-                      Dept: {d.department_name}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-[14px] leading-5 text-iron">
-                  {humanize(session.role)}
-                  {session.departmentCode && ` (${session.departmentCode.toUpperCase()})`}
-                </span>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                logout();
-                router.replace("/login");
-              }}
-              className="btn-nav min-h-11 px-4 whitespace-nowrap"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
+              <button
+                type="button"
+                onClick={() => toggle("alerts")}
+                aria-expanded={open === "alerts"}
+                aria-controls="alerts"
+                aria-label={`Alerts, ${unreadCount} unread`}
+                className="icon-btn"
+              >
+                <Bell aria-hidden className="size-[18px]" />
+                {unreadCount > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1 right-0.5 min-w-[18px] rounded-full bg-brand px-1 text-center text-[11px] leading-[18px] font-semibold text-white"
+                  >
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggle("account")}
+                aria-expanded={open === "account"}
+                aria-controls="account"
+                aria-label="Your account"
+                className="icon-btn"
+              >
+                <UserRound aria-hidden className="size-[18px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => toggle("menu")}
+                aria-expanded={open === "menu"}
+                aria-controls="menu"
+                aria-label="Menu"
+                className="icon-btn lg:hidden"
+              >
+                {open === "menu" ? <X aria-hidden className="size-5" /> : <Menu aria-hidden className="size-5" />}
+              </button>
+            </div>
 
-        {drawerOpen && (
-          <section id="alerts" aria-label="Alerts" className="border-t border-brand-100">
-            <div className="page-width py-6">
-              <div className="flex items-baseline justify-between gap-4">
-                <h2 className="text-[22px] font-bold tracking-tight">Alerts</h2>
+            {open === "account" && (
+              <section
+                id="account"
+                aria-label="Your account"
+                className="absolute top-full right-3 z-20 mt-2 w-[min(320px,calc(100vw-24px))] rounded-panel border border-brand-100 bg-white p-5 shadow-pop md:right-9"
+              >
+                <p className="text-[15px] font-semibold">
+                  {isStaff ? humanize(session.role) : "Citizen"}
+                </p>
+                {scope && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
+                {isStaff && (
+                  <div className="mt-4">
+                    <label htmlFor="prototype-dept-switch" className="mb-1.5 block text-[13px] font-medium">
+                      View as (prototype)
+                    </label>
+                    <select
+                      id="prototype-dept-switch"
+                      disabled={switchingContext}
+                      value={
+                        session.departmentCode ?? (session.role === "admin" ? "__admin__" : "__supervisor__")
+                      }
+                      onChange={(e) => void switchPrototypeContext(e.target.value)}
+                      className="input"
+                    >
+                      <option value="__supervisor__">Collector / Supervisor (All)</option>
+                      <option value="__admin__">System Admin (Config)</option>
+                      {departments.map((d) => (
+                        <option key={d.department_code} value={d.department_code}>
+                          Dept: {d.department_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <button
                   type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  className="text-link min-h-11 cursor-pointer"
+                  onClick={() => {
+                    logout();
+                    router.replace("/login");
+                  }}
+                  className="btn btn-nav mt-4 w-full"
                 >
-                  Close
+                  Sign out
                 </button>
-              </div>
-              {notifications.length === 0 ? (
-                <p className="text-[17px] text-iron">
-                  No alerts yet. You see one here when something changes on a complaint.
-                </p>
-              ) : (
-                <ul className="mt-2 max-h-[50dvh] divide-y divide-brand-100 overflow-y-auto">
-                  {notifications.map((n) => (
-                    <li
-                      key={n.notification_id}
-                      className="flex flex-wrap items-start justify-between gap-x-8 gap-y-2 py-4"
-                    >
-                      <div className="max-w-[75ch]">
-                        <p className={n.read_at ? "font-medium" : "font-bold"}>{n.subject}</p>
-                        <p className="mt-0.5 text-[16px] leading-6 text-iron">{n.body}</p>
+              </section>
+            )}
+
+            {open === "alerts" && (
+              <section
+                id="alerts"
+                aria-label="Alerts"
+                className="absolute top-full right-3 z-20 mt-2 w-[min(440px,calc(100vw-24px))] rounded-panel border border-brand-100 bg-white p-5 shadow-pop md:right-9"
+              >
+                <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Alerts</h2>
+                {notifications.length === 0 ? (
+                  <p className="mt-2 text-[14px] leading-6 text-iron">
+                    No alerts yet. You see one here when something changes on a complaint.
+                  </p>
+                ) : (
+                  <ul className="mt-1 max-h-[60dvh] divide-y divide-brand-100 overflow-y-auto">
+                    {notifications.map((n) => (
+                      <li key={n.notification_id} className="py-3.5 text-[14px] leading-5">
+                        <p className={n.read_at ? "" : "font-semibold"}>{n.subject}</p>
+                        <p className="mt-0.5 text-iron">{n.body}</p>
                         {n.is_sensitive_redacted && (
-                          <p className="mt-0.5 text-[15px] text-iron">
+                          <p className="mt-0.5 text-[13px] text-iron">
                             Some details are hidden to protect the citizen.
                           </p>
                         )}
-                      </div>
-                      {!n.read_at && (
-                        <button
-                          type="button"
-                          disabled={markingId === n.notification_id}
-                          onClick={() => void markRead(n.notification_id)}
-                          className="text-link inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-[16px]"
-                        >
-                          <CheckCheck aria-hidden className="size-[18px]" />
-                          {markingId === n.notification_id ? "Saving" : "Mark as read"}
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                        {!n.read_at && (
+                          <button
+                            type="button"
+                            disabled={markingId === n.notification_id}
+                            onClick={() => void markRead(n.notification_id)}
+                            className="text-link inline-flex min-h-9 cursor-pointer items-center gap-1.5"
+                          >
+                            <CheckCheck aria-hidden className="size-4" />
+                            {markingId === n.notification_id ? "Saving" : "Mark as read"}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
+
+          {open === "menu" && (
+            <nav id="menu" aria-label="Main" className="page-width grid gap-1 border-t border-brand-100 py-3 lg:hidden">
+              {nav.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setOpen(null)}
+                  aria-current={item.href === activeHref ? "page" : undefined}
+                  className="pill justify-start text-[16px]"
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          )}
+        </header>
+
+        {showReconnectNotice && !realtimeConnected && (
+          <p role="status" className="late-notice bg-ink text-[14px] text-white">
+            <span className="page-width flex items-center gap-2 py-2.5">
+              <WifiOff aria-hidden className="size-4 shrink-0" />
+              Reconnecting. New changes may show late.
+            </span>
+          </p>
+        )}
+
+        <main id="main" className="page-width flex-1 pt-8 pb-14 md:pt-10">
+          {back && (
+            <Link href={back.href} className="text-link mb-3 inline-block py-1 text-[14px] font-medium">
+              {back.label}
+            </Link>
+          )}
+          <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-5">
+            <div className="max-w-[860px] min-w-0">
+              {scope && <p className="eyebrow mb-2.5">Nanded district / {scope}</p>}
+              <h1 className="text-[32px] leading-[1.08] font-semibold tracking-[-0.035em] text-balance break-words md:text-[44px]">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="mt-3 max-w-[66ch] text-[15px] leading-6 text-iron md:text-[16px]">{subtitle}</p>
               )}
             </div>
-          </section>
-        )}
-      </header>
-
-      {showReconnectNotice && !realtimeConnected && (
-        <p role="status" className="late-notice bg-brand-ink text-[16px] text-white">
-          <span className="page-width flex items-center gap-2 py-2.5">
-            <WifiOff aria-hidden className="size-[18px] shrink-0" />
-            Reconnecting. New changes may show late.
-          </span>
-        </p>
-      )}
-
-      <main id="main" className="flex-1 pb-20">
-        <div className="bg-brand-tint">
-          <div className="page-width py-9 md:py-11">
-            {back && (
-              <Link href={back.href} className="text-link mb-3 inline-block py-1 text-[16px] font-medium">
-                {back.label}
-              </Link>
-            )}
-            <div className="flex flex-wrap items-end justify-between gap-x-16 gap-y-6">
-              <div className="max-w-[1000px]">
-                <h1 className="text-[34px] leading-[1.08] font-bold tracking-tight text-balance break-words md:text-[48px]">
-                  {title}
-                </h1>
-                {subtitle && (
-                  <p className="mt-3 max-w-[70ch] text-[18px] leading-[27px] text-iron">{subtitle}</p>
-                )}
-              </div>
-              {action}
-            </div>
-            {lead && <div className="mt-8">{lead}</div>}
+            {action}
           </div>
-        </div>
-        <div className="page-width space-y-12 pt-9">{children}</div>
-      </main>
+          {lead && <div className="mt-8">{lead}</div>}
+          <div className="mt-10 space-y-10">{children}</div>
+        </main>
 
-      {!isStaff && (
-        <footer className="bg-brand py-7 text-[16px] text-white">
-          <p className="page-width">
-            A hackathon prototype for Nanded district. It uses synthetic data and is not an official
-            government service. In danger right now? Call 112.
-          </p>
-        </footer>
-      )}
+        {!isStaff && (
+          <footer className="border-t border-brand-100 py-6 text-[14px] leading-6 text-iron">
+            <p className="page-width">
+              A hackathon prototype for Nanded district. It uses synthetic data and is not an official
+              government service. In danger right now? Call{" "}
+              <a href="tel:112" className="font-semibold text-ink underline underline-offset-4">
+                112
+              </a>
+              .
+            </p>
+          </footer>
+        )}
+      </div>
     </div>
   );
 }

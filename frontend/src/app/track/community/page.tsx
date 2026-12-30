@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { PublicFrame } from "@/components/PublicFrame";
 import { Notice } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime, humanize } from "@/lib/format";
@@ -49,9 +49,9 @@ function IncidentThread({ issue, token, onChange }: {
   }
 
   return (
-    <article className="space-y-3 rounded border border-brand-100 bg-white p-5">
+    <article className="panel space-y-3">
       <div className="flex flex-wrap justify-between gap-2">
-        <h2 className="text-xl font-semibold">{issue.category}</h2>
+        <h2 className="text-[18px] font-semibold tracking-[-0.015em]">{issue.category}</h2>
         <span>{humanize(issue.status)}</span>
       </div>
       <p>{issue.area} · {issue.reference} · {issue.department?.toUpperCase() || "Routing pending"}</p>
@@ -112,7 +112,7 @@ function IncidentThread({ issue, token, onChange }: {
       }}>
         <label className="block">
           Add a comment
-          <textarea className="input" maxLength={500} required value={text}
+          <textarea className="input mt-1.5" maxLength={500} required value={text}
             onChange={(event) => setText(event.target.value)} />
         </label>
         <button type="submit" className="btn btn-ghost" disabled={busy}>Send comment</button>
@@ -153,12 +153,10 @@ export default function CivicCommunityPage() {
   }, [token, issues]);
 
   return (
-    <main className="page-width space-y-6 py-10">
-      <Link href="/track/explore" className="text-link">Nearby issues</Link>
-      <h1 className="text-3xl font-bold">Civic community</h1>
+    <PublicFrame back={{ href: "/track/explore", label: "Local issues" }} title="Civic community">
       {!token && <p>Open a verified WhatsApp evidence link to comment, vote, or confirm an issue.</p>}
       {token && follows.length > 0 && (
-        <section className="rounded border border-brand-200 bg-white p-4">
+        <section className="panel">
           <h2 className="font-semibold">Incidents you are following ({follows.length})</h2>
           <ul className="mt-2 space-y-1 text-sm text-iron">
             {follows.map((item) => (
@@ -170,18 +168,18 @@ export default function CivicCommunityPage() {
         </section>
       )}
       <div className="grid gap-3 sm:grid-cols-3">
-        <label>Show
-          <select className="input" value={view} onChange={(event) => setView(event.target.value)}>
+        <label className="text-[14px] font-medium">Show
+          <select className="input mt-1.5" value={view} onChange={(event) => setView(event.target.value)}>
             <option value="nearby">Nearby</option><option value="trending">Trending</option>
             <option value="unresolved">Unresolved</option><option value="resolved">Recently resolved</option>
           </select>
         </label>
-        <label>Area<input className="input" value={area} onChange={(event) => setArea(event.target.value)} /></label>
-        <label>Category<input className="input" value={category} onChange={(event) => setCategory(event.target.value)} /></label>
+        <label className="text-[14px] font-medium">Area<input className="input mt-1.5" value={area} onChange={(event) => setArea(event.target.value)} /></label>
+        <label className="text-[14px] font-medium">Category<input className="input mt-1.5" value={category} onChange={(event) => setCategory(event.target.value)} /></label>
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {loaded && !error && !issues.length && <p>No public incidents match these filters.</p>}
       {issues.map((issue) => <IncidentThread key={issue.incident_id} issue={issue} token={token} onChange={load} />)}
-    </main>
+    </PublicFrame>
   );
 }

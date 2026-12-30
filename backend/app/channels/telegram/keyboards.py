@@ -97,9 +97,9 @@ def urgency_keyboard(language: Language) -> KeyboardMarkupSpec:
 def confirmation_keyboard(language: Language) -> KeyboardMarkupSpec:
     """Inline keyboard for Confirm submission, Edit details, and Cancel submission."""
     labels = {
-        Language.EN: ("Confirm submission", "Edit details", "Cancel submission"),
-        Language.HI: ("पुष्टि करें", "विवरण बदलें", "रद्द करें"),
-        Language.MR: ("सबमिशन निश्चित करा", "तपशील बदला", "रद्द करा"),
+        Language.EN: ("✅ Yes, send it", "✏️ Change something", "Cancel"),
+        Language.HI: ("✅ हाँ, भेज दें", "✏️ कुछ बदलना है", "रद्द करें"),
+        Language.MR: ("✅ हो, पाठवा", "✏️ काही बदलायचं आहे", "रद्द करा"),
     }[language]
     return (
         (KeyboardButtonSpec(text=labels[0], callback_data="action:confirm"),),
@@ -114,12 +114,12 @@ def edit_menu_keyboard(language: Language) -> KeyboardMarkupSpec:
     """Inline keyboard allowing targeted edits before confirmation."""
     labels = {
         Language.EN: (
-            "Description",
-            "Category",
-            "Location",
+            "The problem",
+            "Type",
+            "The place",
             "Urgency",
             "Language",
-            "Back to review",
+            "Go back",
         ),
         Language.HI: (
             "विवरण",

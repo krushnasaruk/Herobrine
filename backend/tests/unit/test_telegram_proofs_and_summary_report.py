@@ -13,10 +13,14 @@ from PIL import Image, ImageDraw
 from pydantic import SecretStr
 from telegram import Update
 
+from app.ai.models import ExtractedLocation, StructuredGrievanceExtraction
+from app.ai.orchestration.nodes import _with_grounded_summary
+from app.ai.prompts.clarification import build_clarification_question
 from app.ai.proof_decoder import _ModelProofInsight
 from app.ai.providers.openai_compatible import OpenAICompatibleAIProvider
 from app.api.container import build_default_container
 from app.channels.telegram.adapter import TelegramBotAdapter
+from app.channels.telegram.conversation import ConversationState
 from app.channels.telegram.handlers import (
     IncomingTelegramEvent,
     IncomingTelegramEventType,
@@ -25,7 +29,7 @@ from app.channels.telegram.handlers import (
 )
 from app.core.config import Settings
 from app.main import create_app
-from app.models.enums import ActorType, Environment
+from app.models.enums import ActorType, Channel, Environment, Language
 from tests.official_seed import seed_official
 
 pytestmark = pytest.mark.unit
@@ -148,8 +152,8 @@ async def test_telegram_multimodal_proofs_decoding_and_summary_report() -> None:
     )
     assert photo_update is not None
     actions = await adapter.process_update(photo_update)
-    assert any("Photo proof attached" in a.text for a in actions)
-    assert any("Attached Proofs (1)" in a.text for a in actions)
+    assert any("I have your photo" in a.text for a in actions)
+    assert any("Your proof (1)" in a.text for a in actions)
 
     # 2. Citizen explicitly confirms the draft -> proof is bound to the created complaint
     confirm_res = await container.telegram_handler.handle_event(
@@ -160,8 +164,8 @@ async def test_telegram_multimodal_proofs_decoding_and_summary_report() -> None:
             callback_data="action:confirm",
         )
     )
-    assert "Grievance submitted successfully" in confirm_res[0].text
-    assert "Incident Proofs Attached:</b> 1" in confirm_res[0].text
+    assert "your complaint is registered" in confirm_res[0].text
+    assert "added your proof (1)" in confirm_res[0].text
 
     created_list = await container.complaint_service.list_for_channel_user(
         originating_channel=container.complaint_service._repository and "telegram",  # type: ignore[arg-type]
@@ -205,7 +209,7 @@ async def test_telegram_multimodal_proofs_decoding_and_summary_report() -> None:
     )
     assert video_update is not None
     v_actions = await adapter.process_update(video_update)
-    assert f"Video proof added to Complaint <code>{complaint_id}</code>" in v_actions[0].text
+    assert f"added your video to complaint <code>{complaint_id}</code>" in v_actions[0].text
 
     audio_res = await container.telegram_handler.handle_event(
         IncomingTelegramEvent(
@@ -222,8 +226,8 @@ async def test_telegram_multimodal_proofs_decoding_and_summary_report() -> None:
             ),
         )
     )
-    assert f"Audio proof added to Complaint <code>{complaint_id}</code>" in audio_res[0].text
-    assert "Transcript:" in audio_res[0].text
+    assert f"added your recording to complaint <code>{complaint_id}</code>" in audio_res[0].text
+    assert "What I heard:" in audio_res[0].text
 
     # 4. Different Telegram user cannot attach proofs to 9001's complaint
     denied = await container.telegram_handler.handle_event(
@@ -346,3 +350,174 @@ async def test_openai_compatible_provider_formats_multimodal_image_url() -> None
         "type": "image_url",
         "image_url": {"url": "data:image/jpeg;base64,YWJjZA=="},
     }
+
+
+async def _proof_container(**overrides: Any) -> Any:
+    container = build_default_container(
+        Settings.for_testing(
+            persistence_backend="memory", ai_provider="mock", stt_provider="mock", **overrides
+        )
+    )
+    await seed_official(container)
+    return container
+
+
+def _message(text: str) -> IncomingTelegramEvent:
+    return IncomingTelegramEvent(
+        user_key="42", chat_id="42", event_type=IncomingTelegramEventType.TEXT, text=text
+    )
+
+
+def _tap(data: str) -> IncomingTelegramEvent:
+    return IncomingTelegramEvent(
+        user_key="42",
+        chat_id="42",
+        event_type=IncomingTelegramEventType.CALLBACK,
+        callback_data=data,
+    )
+
+
+def _voice(spoken: str, unique_id: str) -> IncomingTelegramEvent:
+    return IncomingTelegramEvent(
+        user_key="42",
+        chat_id="42",
+        event_type=IncomingTelegramEventType.MEDIA,
+        media=IncomingTelegramMediaPayload(
+            media_kind="audio",
+            external_file_id=unique_id,
+            filename="telegram_voice.ogg",
+            content_type="audio/ogg",
+            payload=b"MOCK_TRANSCRIPT: " + unique_id.encode(),
+            pre_transcribed_text=spoken,
+        ),
+    )
+
+
+def _photo() -> IncomingTelegramEvent:
+    return IncomingTelegramEvent(
+        user_key="42",
+        chat_id="42",
+        event_type=IncomingTelegramEventType.MEDIA,
+        media=IncomingTelegramMediaPayload(
+            media_kind="photo",
+            external_file_id="p1",
+            filename="light.jpg",
+            content_type="image/jpeg",
+            payload=_make_jpeg_bytes(),
+        ),
+    )
+
+
+async def test_bot_asks_for_proof_once_and_a_photo_is_added_to_the_draft() -> None:
+    handler = (await _proof_container()).telegram_handler
+    review, question = await handler.handle_event(
+        _message("Streetlight not working at Vazirabad Chowk Nanded for 4 days")
+    )
+    assert "Here is what I have. Is it right?" in review.text
+    assert "Do you have a photo or a video" in question.text
+
+    replies = await handler.handle_event(_photo())
+    assert "Your proof (1)" in replies[-1].text
+    assert not any("Do you have a photo or a video" in reply.text for reply in replies)
+    done = await handler.handle_event(_tap("action:confirm"))
+    assert "added your proof (1)" in done[0].text
+
+
+async def test_spoken_complaint_and_spoken_place_are_stored_as_text_with_their_audio() -> None:
+    container = await _proof_container()
+    handler = container.telegram_handler
+    said = "Garbage has not been collected for two weeks"
+    await handler.handle_event(_voice(said, "v1"))
+    # A place name is shorter than a complaint, yet it answers the question.
+    replies = await handler.handle_event(_voice("Bhokar", "v2"))
+    assert any("Here is what I have. Is it right?" in reply.text for reply in replies)
+    # A recording is not a picture of the problem, so the question still comes.
+    assert "Do you have a photo or a video" in replies[-1].text
+    done = await handler.handle_event(_tap("action:confirm"))
+    assert "added your proof (2)" in done[0].text
+
+    record = (
+        await container.complaint_service.list_for_channel_user(
+            originating_channel=Channel.TELEGRAM, channel_user_ref="42"
+        )
+    )[0]
+    assert said in record.description
+    assert record.location == "Bhokar"
+    proofs = await container.incident_proof_service._proofs.list_for_complaint(record.complaint_id)
+    assert [proof.decoded_analysis.transcript for proof in proofs] == [said, "Bhokar"]
+
+
+def _extraction(summary: str, **location: str) -> StructuredGrievanceExtraction:
+    return StructuredGrievanceExtraction(
+        language=Language.EN,
+        summary=summary,
+        description="x",
+        location=ExtractedLocation(**location),
+    )
+
+
+def test_summary_never_keeps_a_number_the_citizen_did_not_give() -> None:
+    message = "No water in Shivaji Nagar for 3 days"
+    kept = _with_grounded_summary(_extraction("No water for 3 days."), message, None)
+    assert kept.summary == "No water for 3 days."
+    invented = _with_grounded_summary(_extraction("No water since 12 May 2024."), message, None)
+    assert invented.summary == message
+    marathi = "आमच्या गल्लीत लाईट नाही"
+    cut_off = _with_grounded_summary(_extraction("आमच्या गल्लीत लाई."), marathi, None)
+    assert cut_off.summary == marathi
+
+
+async def test_a_safety_complaint_is_never_pushed_to_take_photos() -> None:
+    handler = (await _proof_container()).telegram_handler
+    replies = await handler.handle_event(
+        _message("A man is stalking and harassing my sister near Yeshwant College Nanded")
+    )
+    assert "do not take any risk" in replies[-1].text
+    assert "112" in replies[-1].text
+
+
+def test_a_district_or_taluka_alone_is_not_an_exact_place() -> None:
+    assert not _extraction("s", taluka="Nanded taluka").location.is_specific()
+    assert not _extraction("s", locality="Nanded district").location.is_specific()
+    assert _extraction("s", landmark="Nanded district court").location.is_specific()
+    assert _extraction("s", locality="Ambajogai").location.is_specific()
+
+
+async def test_start_leads_to_a_conversation_and_a_photo_repeats_the_open_question() -> None:
+    container = await _proof_container()
+    handler = container.telegram_handler
+    await handler.handle_event(
+        IncomingTelegramEvent(
+            user_key="42",
+            chat_id="42",
+            event_type=IncomingTelegramEventType.COMMAND,
+            command="start",
+        )
+    )
+    await handler.handle_event(_tap("lang:en"))
+    asked = await handler.handle_event(_message("There is no water coming in our lane"))
+    session = await container.conversation_store.get("42")
+    assert session is not None and session.state == ConversationState.CLARIFICATION
+    assert asked[0].keyboard is None  # a question in words, not the long list of types
+    question = build_clarification_question(field="location", language=Language.EN)
+    assert question in asked[0].text
+
+    replies = await handler.handle_event(_photo())
+    assert question in replies[-1].text
+    assert "Yes, send it" not in replies[-1].text
+
+
+async def test_the_language_a_citizen_picked_stays_when_they_type_in_another() -> None:
+    handler = (await _proof_container()).telegram_handler
+    await handler.handle_event(
+        IncomingTelegramEvent(
+            user_key="42",
+            chat_id="42",
+            event_type=IncomingTelegramEventType.COMMAND,
+            command="start",
+        )
+    )
+    await handler.handle_event(_tap("lang:mr"))
+    asked = await handler.handle_event(_message("There is no water coming in our lane"))
+    question = build_clarification_question(field="location", language=Language.MR)
+    assert question in asked[0].text

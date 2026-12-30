@@ -63,9 +63,9 @@ export function EscalationPanel({
   if (!loaded || items.length === 0) return null;
 
   return (
-    <section className="mt-6 space-y-3 rounded border border-brand-200 bg-white p-4">
+    <section className="mt-6 space-y-3 rounded-control border border-brand-200 bg-white p-4">
       <SectionTitle>Escalation &amp; effective deadline</SectionTitle>
-      <ul className="space-y-2 text-[15px]">
+      <ul className="space-y-2 text-[13px]">
         {items.map((item, idx) => {
           const isStaff = "owner_id" in item;
           const due = isStaff ? item.due_at : item.effective_due_at;

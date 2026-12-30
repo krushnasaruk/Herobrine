@@ -261,7 +261,7 @@ class PostgreSQLPolicyRepository:
             created_at=decision.created_at,
         )
         try:
-            async with self._db.session_scope() as (session, _), session.begin_nested():
+            async with self._db.session_scope() as (session, _), self._db.savepoint(session):
                 await session.execute(stmt)
         except IntegrityError as exc:
             raise ValidationAppError(

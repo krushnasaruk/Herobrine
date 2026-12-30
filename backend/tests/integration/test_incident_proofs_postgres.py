@@ -103,7 +103,7 @@ async def test_postgres_telegram_proof_persistence_worker_and_summary_report(
             callback_data="action:confirm",
         )
     )
-    assert "Grievance submitted successfully" in confirm[0].text
+    assert "your complaint is registered" in confirm[0].text
 
     records = await container.complaint_service.list_for_channel_user(
         originating_channel=Channel.TELEGRAM,

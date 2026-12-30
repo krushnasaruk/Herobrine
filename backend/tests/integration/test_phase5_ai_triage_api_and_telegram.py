@@ -279,10 +279,11 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 ),
             )
         )
-        assert "Please review your grievance before submission" in r1[0].text
+        assert "Here is what I have. Is it right?" in r1[0].text
         assert "Hostel Maintenance" in r1[0].text
         assert "hostel building b" in r1[0].text.lower()
-        assert "AI Summary:" in r1[0].text
+        # The summary restates the message word for word here, so it is shown once.
+        assert r1[0].text.count("has been broken for four days") == 1
 
         # Confirm submits HF- complaint
         c1 = await handler.handle_event(
@@ -294,7 +295,7 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
             )
         )
         assert "HF-" in c1[0].text
-        assert "Grievance submitted successfully" in c1[0].text
+        assert "your complaint is registered" in c1[0].text
 
         # --- Scenario 2: Marathi Grievance -> Marathi Review -> Edit Urgency -> Cancel -> Retry ---
         u2 = "tg:demo2"
@@ -314,8 +315,8 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 text="कॉलेजच्या ग्रंथालयाजवळ कचरा साचला आहे आणि दुर्गंधी येत आहे.",
             )
         )
-        assert "मराठी" in r2[0].text
-        assert "सबमिट करण्यापूर्वी कृपया तुमच्या तक्रारीची पडताळणी करा" in r2[0].text
+        assert "अजून काहीही पाठवलेलं नाही" in r2[0].text
+        assert "मी हे लिहून घेतलं आहे. बरोबर आहे का?" in r2[0].text
         assert "Sanitation" in r2[0].text
 
         # Edit urgency in review card then cancel safely (zero complaint created)
@@ -352,7 +353,7 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 callback_data="action:cancel",
             )
         )
-        assert "रद्द केले आहे" in cancel_mr[0].text
+        assert "रद्द केलं" in cancel_mr[0].text
 
         # --- Scenario 3: Incomplete Hostel Grievance -> CLARIFICATION persisted in DB ---
         u3 = "tg:demo3"
@@ -397,9 +398,8 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 text="Hostel Block B, ground floor washroom tap leaking since 3 days",
             )
         )
-        assert "Please review your grievance before submission" in r3_fin[0].text
+        assert "Here is what I have. Is it right?" in r3_fin[0].text
         assert "Hostel Block B" in r3_fin[0].text
-        assert "Original Message:" in r3_fin[0].text
         assert "Water problem in hostel." in r3_fin[0].text
 
         # Confirm twice -> idempotent submission
@@ -433,8 +433,8 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 command_args="I faced harassment near block B yesterday",
             )
         )
-        assert "human review" in r4[0].text.lower()
-        assert "confidentiality" in r4[0].text.lower()
+        assert "an officer will read this one personally" in r4[0].text.lower()
+        assert "kept confidential" in r4[0].text.lower()
         c4 = await handler.handle_event(
             IncomingTelegramEvent(
                 user_key=u4,
@@ -456,7 +456,7 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 command_args="मेरे छात्रावास में 3 दिनों से पानी की समस्या है कृपया सहायता करें।",
             )
         )
-        assert "सबमिट करने से पहले कृपया अपनी शिकायत की समीक्षा करें" in r_hi[0].text
+        assert "मैंने यह लिखा है। क्या यह सही है?" in r_hi[0].text
         c_hi = await handler.handle_event(
             IncomingTelegramEvent(
                 user_key=u_hi,
@@ -509,7 +509,7 @@ async def test_phase5_telegram_demo_scenarios_end_to_end_postgres(
                 command_args="Laboratory equipment fan broken in Lab 2",
             )
         )
-        assert "manual selection" in r5_fallback[0].text.lower()
+        assert "a few quick questions" in r5_fallback[0].text.lower()
         sess5 = await store.get(u5)
         assert sess5 is not None
         assert sess5.state == ConversationState.CATEGORY
