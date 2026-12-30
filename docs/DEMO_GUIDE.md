@@ -38,15 +38,18 @@ The Sarvam phone agent is set up outside this repository. Its complaints arrive 
 
 The collector's sign-off and every instruction are saved on the case and in the audit log. They change no status, person or deadline.
 
-## Main story, about six minutes
+## Main story
 
 1. **Citizen:** report a pothole. Show the number and the deadline. Potholes belong to the Road Inspection Cell.
-2. **Supervisor** (all departments): open **Team**. The case is under **Without an officer**. Open it, then **Give to an officer**.
-3. **Officer** of the Road Inspection Cell: open **Workspace**, start the case, add the proof photo and send the report.
-4. **Supervisor:** check the fix if it asks for a check. Private and uncertain cases always do.
-5. **Citizen:** the message "solved" appears on the channel they used. Answer **no, not fixed**.
-6. **Supervisor:** the case is under **Moved up to you**, with the same number and history. Give it to the officer again.
-7. **Citizen:** after the second fix, answer **yes**. Only now is it resolved.
+2. **Local supervisor**, all departments: open **Team**. The case is under **Without an officer**. Open it, then **Give to an officer**.
+3. **Local officer**, Road Inspection Cell: open the case in **Workspace** and send the proof. A pothole needs a photo before and a photo after the work.
+4. **Local supervisor:** open the case, compare the photos and approve. Nobody can approve their own work.
+5. **Citizen:** the solved message appears on the channel they used. Answer **No, it is not fixed** with a reason.
+6. **Local supervisor:** the case is under **Moved up to you**, with the same number and history. Give it to the officer again.
+7. **Officer and supervisor:** proof and approval again.
+8. **Citizen:** answer **Yes, it is fixed**.
+9. **Local supervisor:** the policy wants a person to check these cases, so press **Close as solved**. Only now is it resolved.
+10. **Collector:** open **District** and show that every step was visible from above.
 
 ## Escalation
 
