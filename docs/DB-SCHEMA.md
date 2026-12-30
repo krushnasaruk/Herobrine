@@ -107,6 +107,7 @@ The history file has no Devanagari text, so search with Hindi or Marathi complai
 | `complaint_votes` | One row for each complaint and account, value -1 or 1 |
 | `complaint_photos` | One JPEG for each complaint, with place, accuracy, time taken and received, and who hid it |
 | `complaint_photo_flags` | One flag for each complaint and account |
+| `complaint_fix_checks` | One "is it fixed" answer for each complaint and account; only answers after the latest proposed fix count |
 
 `complaints.is_public` is false by default, so older complaints stay private.
 
@@ -125,4 +126,4 @@ The history file has no Devanagari text, so search with Hindi or Marathi complai
 3. No raw personal data in audit, trace or prediction tables.
 4. Test the migration up and down on an empty database (`tests/integration/test_migrations.py`).
 
-Three lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, `0016_resolution_review` to `0023_incident_community`, and the two agent migrations above. `0024_merge_heads` and `0025_merge_agent_heads` join them and change no table. `0026_citizen_incident_proofs` adds `complaint_incident_proofs`: a citizen's photo, video or voice proof, its hash and the model's reading. `0027_proof_constraint_names` renames its checks. `0028_community_photos_follows` is the only head: `incident_community` rows can hold a reviewed `photo`, and a follow keeps `recipient_ref` and `notified_status` while it is active. Its downgrade deletes community photos.
+Three lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, `0016_resolution_review` to `0023_incident_community`, and the two agent migrations above. `0024_merge_heads` and `0025_merge_agent_heads` join them and change no table. `0026_citizen_incident_proofs` adds `complaint_incident_proofs`: a citizen's photo, video or voice proof, its hash and the model's reading. `0027_proof_constraint_names` renames its checks. `0029_fix_checks` is the only head and adds `complaint_fix_checks`. `0028_community_photos_follows`: `incident_community` rows can hold a reviewed `photo`, and a follow keeps `recipient_ref` and `notified_status` while it is active. Its downgrade deletes community photos.

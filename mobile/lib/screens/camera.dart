@@ -5,22 +5,46 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../format.dart';
 import '../language.dart';
 import '../models.dart';
+import '../state.dart';
 import '../style.dart';
 
-/// The server refuses anything less exact.
-const _maxAccuracy = 200.0;
+/// The server refuses anything less exact, and a finished-work photo from further away.
+const _maxAccuracy = 200.0, _maxCompletionAccuracy = 50.0, maxCompletionDistance = 100.0;
 const _maxAge = Duration(minutes: 1);
 
 /// Opens the camera and returns the photo the user accepted. There is no gallery.
 Future<SpotPhoto?> takeSpotPhoto(BuildContext context) =>
     Navigator.push(context, MaterialPageRoute<SpotPhoto>(builder: (_) => const CameraScreen()));
 
+/// The same camera for officers. It opens only near the place of the citizen's photo.
+Future<SpotPhoto?> takeCompletionPhoto(BuildContext context, FieldCase target) => Navigator.push(
+  context,
+  MaterialPageRoute<SpotPhoto>(builder: (_) => CameraScreen(target: target)),
+);
+
+/// Metres from the citizen's photo, or null when the complaint has no photo place.
+double? distanceTo(FieldCase target, double latitude, double longitude) => target.hasPlace
+    ? Geolocator.distanceBetween(target.latitude!, target.longitude!, latitude, longitude)
+    : null;
+
+Future<void> openDirections(FieldCase target) => launchUrl(
+  Uri.https('www.google.com', '/maps/dir/', {
+    'api': '1',
+    'destination': '${target.latitude},${target.longitude}',
+  }),
+  mode: LaunchMode.externalApplication,
+);
+
 class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
+  const CameraScreen({super.key, this.target});
+
+  /// The case whose finished work is photographed, or null for a new complaint.
+  final FieldCase? target;
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -117,8 +141,19 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   bool get _isReady {
     final place = _place;
-    return place != null && !place.isMocked && place.accuracy <= _maxAccuracy;
+    return place != null && !place.isMocked && place.accuracy <= _accuracyLimit && !_isFar;
   }
+
+  double get _accuracyLimit => widget.target == null ? _maxAccuracy : _maxCompletionAccuracy;
+
+  double? get _distance {
+    final target = widget.target, place = _place;
+    return target == null || place == null
+        ? null
+        : distanceTo(target, place.latitude, place.longitude);
+  }
+
+  bool get _isFar => (_distance ?? 0) > maxCompletionDistance;
 
   Future<void> _take() async {
     final camera = _camera, place = _place;
@@ -142,7 +177,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       if (!mounted) return;
       final accepted = await Navigator.push(
         context,
-        MaterialPageRoute<bool>(builder: (_) => CheckPhotoScreen(photo)),
+        MaterialPageRoute<bool>(builder: (_) => CheckPhotoScreen(photo, target: widget.target)),
       );
       if (accepted == true && mounted) Navigator.pop(context, photo);
     } on CameraException {
@@ -155,7 +190,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     final blocked = _blocked, camera = _camera, place = _place;
-    if (blocked != null) return _BlockedScreen(blocked, retry: _start);
+    if (blocked != null) {
+      return _BlockedScreen(blocked, retry: _start, isStaff: widget.target != null);
+    }
+    final target = widget.target, isFar = _isFar && !(place?.isMocked ?? false);
     final white = t16.copyWith(color: Colors.white);
     return AnnotatedRegion(
       value: SystemUiOverlayStyle.light,
@@ -177,7 +215,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                     ),
                     Expanded(
                       child: Text(
-                        context.t('Take a photo of the problem'),
+                        context.t(
+                          target == null
+                              ? 'Take a photo of the problem'
+                              : 'Photo of the finished work',
+                        ),
                         style: t20.copyWith(color: Colors.white),
                       ),
                     ),
@@ -201,7 +243,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                       )
                     else
                       const Center(child: CircularProgressIndicator(color: Colors.white)),
-                    Positioned(left: 24, right: 24, bottom: 24, child: _placeNote(place)),
+                    if (target != null && target.hasPlace)
+                      Positioned(left: 24, top: 16, child: _ReportedPhoto(target)),
+                    if (isFar) ...[
+                      const ColoredBox(color: Color(0x9917191d)),
+                      Center(child: _FarAway(_distance!)),
+                    ] else
+                      Positioned(left: 24, right: 24, bottom: 24, child: _placeNote(place)),
                   ],
                 ),
               ),
@@ -224,22 +272,39 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white, width: 4),
                           ),
-                          child: DecoratedBox(
+                          child: Container(
+                            alignment: Alignment.center,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: _isReady && camera != null && !_taking
                                   ? Colors.white
                                   : Colors.white24,
                             ),
+                            child: isFar ? const AppIcon(Glyph.lock, color: Colors.white) : null,
                           ),
                         ),
                       ),
                     ),
-                    Text(
-                      context.t('Stand at the problem. No gallery photos.'),
-                      style: white,
-                      textAlign: TextAlign.center,
-                    ),
+                    if (isFar)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white),
+                        ),
+                        onPressed: () => openDirections(target!),
+                        icon: const AppIcon(Glyph.pin, color: Colors.white),
+                        label: Text(context.t('Open directions')),
+                      )
+                    else
+                      Text(
+                        context.t(
+                          target == null
+                              ? 'Stand at the problem. No gallery photos.'
+                              : 'Stand where the reported photo was taken. No gallery photos.',
+                        ),
+                        style: white,
+                        textAlign: TextAlign.center,
+                      ),
                   ],
                 ),
               ),
@@ -256,22 +321,50 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       Position(isMocked: true) => context.t(
         'This phone is using a fake location. Turn it off to continue.',
       ),
-      Position(accuracy: > _maxAccuracy) => context.t(
+      Position(:final accuracy) when accuracy > _accuracyLimit => context.t(
         'Location is only within {} m. Go outside, or allow exact location in settings.',
         place.accuracy.round(),
       ),
       _ => context.t('Location found, within {} m', place.accuracy.ceil()),
     };
+    final metres = _distance;
+    if (_isReady && metres != null) {
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: const BoxDecoration(color: good, borderRadius: radius),
+          child: Row(
+            spacing: 12,
+            children: [
+              const AppIcon(Glyph.check, color: Colors.white),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.t('You are at the place'),
+                      style: t16b.copyWith(color: Colors.white),
+                    ),
+                    Text(
+                      context.t('{} from the reported photo', distance(metres)),
+                      style: t14.copyWith(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Align(
       alignment: Alignment.bottomLeft,
       child: Semantics(
         liveRegion: true,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xf21c3049),
-            borderRadius: BorderRadius.circular(4),
-          ),
+          decoration: BoxDecoration(color: const Color(0xf217191d), borderRadius: radius),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
@@ -288,15 +381,79 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 }
 
-class _BlockedScreen extends StatelessWidget {
-  const _BlockedScreen(this.reason, {required this.retry});
+/// The citizen's photo, so the officer can take the same view.
+class _ReportedPhoto extends StatelessWidget {
+  const _ReportedPhoto(this.target);
 
+  final FieldCase target;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 132,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: ink,
+      borderRadius: radius,
+      border: Border.all(color: Colors.white, width: 2),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ServerPhoto('/staff/complaints/${target.id}/photo', showTag: false, rounded: false),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            context.t('Reported photo'),
+            style: t14.copyWith(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _FarAway extends StatelessWidget {
+  const _FarAway(this.metres);
+
+  final double metres;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      margin: const EdgeInsets.fromLTRB(24, 120, 24, 24),
+      padding: const EdgeInsets.all(20),
+      decoration: const BoxDecoration(color: Colors.white, borderRadius: radius),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Text(distance(metres), style: t40.copyWith(color: danger)),
+          Text(context.t('You are too far away'), style: t20),
+          Text(
+            context.t(
+              'Go within {} m of the reported photo. The camera opens there.',
+              maxCompletionDistance.round(),
+            ),
+            style: t16.copyWith(color: iron),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _BlockedScreen extends StatelessWidget {
+  const _BlockedScreen(this.reason, {required this.retry, required this.isStaff});
+
+  final bool isStaff;
   final _Blocked reason;
   final VoidCallback retry;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: pageBar(context.t('Report a problem')),
+    appBar: pageBar(context.t(isStaff ? 'Photo of the finished work' : 'Report a problem')),
     body: SafeArea(
       child: Column(
         children: [
@@ -344,92 +501,81 @@ class _BlockedScreen extends StatelessWidget {
   );
 }
 
-/// Shows the new photo and its place before it is used.
+/// Shows the new photo with its geotag before it is used.
 class CheckPhotoScreen extends StatelessWidget {
-  const CheckPhotoScreen(this.photo, {super.key});
+  const CheckPhotoScreen(this.photo, {super.key, this.target});
 
   final SpotPhoto photo;
+  final FieldCase? target;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    extendBodyBehindAppBar: true,
-    appBar: AppBar(
-      backgroundColor: Colors.transparent,
-      systemOverlayStyle: SystemUiOverlayStyle.light,
-      leading: const BackIcon(color: Colors.white),
-    ),
-    body: SafeArea(
-      top: false,
-      child: CustomScrollView(
-        slivers: [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Column(
-              children: [
-                Expanded(
-                  child: Container(
-                    width: double.infinity,
-                    constraints: const BoxConstraints(minHeight: 240),
-                    color: deep,
-                    foregroundDecoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment(0, -0.4),
-                        colors: [Color(0xe61c3049), Color(0x001c3049)],
-                      ),
-                    ),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Image.memory(
-                            photo.bytes,
-                            fit: BoxFit.cover,
-                            semanticLabel: context.t('The photo you just took'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(context.t('Is the problem clear?'), style: t32),
-                      const SizedBox(height: 8),
-                      Fact(context.t('Taken'), dayAndTime(photo.takenAt, locale: context.language)),
-                      Fact(context.t('Location'), coordinates(photo.latitude, photo.longitude)),
-                      Fact(
-                        context.t('Accuracy'),
-                        context.t('Within {} m', photo.accuracy.ceil()),
-                        last: true,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        context.t(
-                          'Neighbours see the photo if you share the complaint. Only officers see the location.',
-                        ),
-                        style: t14,
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(context.t('Use this photo')),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(context.t('Take it again')),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+  Widget build(BuildContext context) {
+    final target = this.target;
+    return PhotoPage(
+      photo: PhotoWithTag(photo, place: target?.areaName),
+      bottom: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(context.t('Use this photo')),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.t('Take it again')),
           ),
         ],
       ),
-    ),
-  );
+      children: [
+        Text(
+          context.t(target == null ? 'Is the problem clear?' : 'Is the finished work clear?'),
+          style: t32,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          context.t(
+            target == null
+                ? 'Neighbours see the photo if you share the complaint, with the village and date only. Officers also see the exact place.'
+                : 'A supervisor compares it with the photo of the citizen.',
+          ),
+          style: t16.copyWith(color: iron),
+        ),
+      ],
+    );
+  }
+}
+
+/// A photo that is still on the phone, with the tag that the server will draw on it.
+class PhotoWithTag extends StatelessWidget {
+  const PhotoWithTag(this.photo, {super.key, this.place});
+
+  final SpotPhoto photo;
+
+  /// The village of the case. A citizen's own area is used without it.
+  final String? place;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = place ?? AppScope.of(context).session.profile?.area?.name;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.memory(
+          photo.bytes,
+          fit: BoxFit.cover,
+          cacheWidth: 1080,
+          semanticLabel: context.t('The photo you just took'),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Geotag([
+            ?name,
+            '${coordinates(photo.latitude, photo.longitude)} (${photo.accuracy.ceil()} m)',
+            dayAndTime(photo.takenAt, locale: context.language),
+          ]),
+        ),
+      ],
+    );
+  }
 }

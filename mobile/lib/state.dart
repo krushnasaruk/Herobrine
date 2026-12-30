@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -15,10 +17,13 @@ class Session extends ChangeNotifier {
   }
 
   static const _storage = FlutterSecureStorage();
-  static const _key = 'token';
+  static const _key = 'token', _staffKey = 'staff';
 
   final Api api;
   Profile? profile;
+
+  /// Set when an officer or supervisor is signed in, instead of [profile].
+  Staff? staff;
   SampleThreads? samples;
   bool ready = false;
 
@@ -31,7 +36,9 @@ class Session extends ChangeNotifier {
     startError = null;
     try {
       api.token ??= await _storage.read(key: _key);
-      if (api.token != null) await _loadProfile();
+      final saved = await _storage.read(key: _staffKey);
+      if (saved != null) staff = Staff.fromJson(jsonDecode(saved) as Map<String, dynamic>);
+      if (api.token != null && staff == null) await _loadProfile();
     } on PlatformException {
       // The saved key cannot be read on this phone any more, so sign in again.
       api.token = null;
@@ -55,6 +62,16 @@ class Session extends ChangeNotifier {
     api.token = answer['access_token'] as String;
     await _storage.write(key: _key, value: api.token);
     await _loadProfile();
+    notifyListeners();
+  }
+
+  Future<void> signInStaff(String username, String password) async {
+    final answer = await api.post('/auth/login', {'username': username, 'password': password});
+    final person = Staff.fromJson(answer);
+    await _storage.write(key: _staffKey, value: jsonEncode(person.toJson()));
+    api.token = answer['access_token'] as String;
+    await _storage.write(key: _key, value: api.token);
+    staff = person;
     notifyListeners();
   }
 
@@ -83,14 +100,16 @@ class Session extends ChangeNotifier {
   Future<void> signOut() async {
     api.token = null;
     profile = null;
+    staff = null;
     samples = null;
     startError = null;
     notifyListeners();
     await _storage.delete(key: _key);
+    await _storage.delete(key: _staffKey);
   }
 }
 
-enum FeedSort { newest, top }
+enum FeedSort { waiting, top, fixed }
 
 /// One loaded list of the feed.
 class FeedPage {
@@ -99,7 +118,7 @@ class FeedPage {
   ApiException? error;
 }
 
-/// The area feed. Both lists share one copy of each post, so a vote shows everywhere at once.
+/// The area feed. All lists share one copy of each post, so a vote shows everywhere at once.
 class Feed extends ChangeNotifier {
   Feed(this.api);
 
@@ -110,16 +129,36 @@ class Feed extends ChangeNotifier {
   final _voting = <String>{};
   var _pages = {for (final s in FeedSort.values) s: FeedPage()};
 
+  /// Null until loaded, or when the server could not count.
+  AreaSummary? summary;
+
   FeedPage page(FeedSort sort) => _pages[sort]!;
 
   /// Forget everything, for example after the area changed.
   void clear() {
     posts.clear();
+    summary = null;
     _pages = {for (final s in FeedSort.values) s: FeedPage()};
     notifyListeners();
   }
 
   Future<void> refresh(FeedSort sort) => _load(sort, fromStart: true);
+
+  /// Everything on the Home page.
+  Future<void> refreshHome() =>
+      Future.wait([_loadSummary(), for (final sort in FeedSort.values) refresh(sort)]);
+
+  Future<void> _loadSummary() async {
+    final pages = _pages;
+    try {
+      final loaded = AreaSummary.fromJson(await api.get('/community/area-summary'));
+      if (pages != _pages) return;
+      summary = loaded;
+      notifyListeners();
+    } on ApiException {
+      // The lists below show the problem and offer a retry.
+    }
+  }
 
   Future<void> loadMore(FeedSort sort) async {
     if (page(sort).hasMore && page(sort).error == null) await _load(sort, fromStart: false);
@@ -134,7 +173,7 @@ class Feed extends ChangeNotifier {
     notifyListeners();
     try {
       final answer = await api.get('/community/area-feed', {
-        'sort': sort == FeedSort.top ? 'top' : 'new',
+        'sort': sort.name,
         'limit': '$_pageSize',
         'offset': '${fromStart ? 0 : target.ids.length}',
       });
@@ -153,6 +192,19 @@ class Feed extends ChangeNotifier {
     } finally {
       target.loading = false;
       if (target == page(sort)) notifyListeners();
+    }
+  }
+
+  /// Saves a neighbour's answer to "Is it really fixed?". Returns the reason if it failed.
+  Future<String?> checkFix(Post post, bool? fixed) async {
+    try {
+      posts[post.id] = Post.fromJson(
+        await api.put('/community/posts/${post.id}/fix-check', {'fixed': fixed}),
+      );
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
     }
   }
 

@@ -7,8 +7,8 @@ import 'api.dart';
 import 'language.dart';
 import 'models.dart';
 import 'screens/area.dart';
-import 'screens/language_picker.dart';
 import 'screens/shell.dart';
+import 'screens/staff.dart';
 import 'screens/welcome.dart';
 import 'state.dart';
 import 'style.dart';
@@ -68,11 +68,11 @@ class _TakrarSetuAppState extends State<TakrarSetuApp> {
     try {
       await widget.app.language.restore();
     } on PlatformException {
-      // Prompt again if the saved preference cannot be read.
+      // The phone's language is used when the saved one cannot be read.
     }
     if (!mounted) return;
     setState(() => _languageLoaded = true);
-    if (widget.app.language.value != null) await _session.restore();
+    await _session.restore();
   }
 
   @override
@@ -97,7 +97,7 @@ class _TakrarSetuAppState extends State<TakrarSetuApp> {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: widget.app.language,
     builder: (context, code, _) => MaterialApp(
-      locale: Locale(code ?? 'en'),
+      locale: Locale(code ?? phoneLanguage()),
       supportedLocales: [for (final code in languages.keys) Locale(code)],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       title: 'TakrarSetu',
@@ -107,8 +107,6 @@ class _TakrarSetuAppState extends State<TakrarSetuApp> {
       builder: (_, child) => AppScope(app: widget.app, child: child!),
       home: !_languageLoaded
           ? const Scaffold(body: Center(child: LogoMark(size: 88)))
-          : code == null
-          ? const LanguagePicker()
           : ListenableBuilder(
               listenable: _session,
               builder: (_, _) => switch (_session) {
@@ -121,6 +119,7 @@ class _TakrarSetuAppState extends State<TakrarSetuApp> {
                   ),
                 ),
                 Session(isSignedIn: false) => const WelcomeScreen(),
+                Session(staff: _?) => const StaffShell(),
                 Session(profile: null) ||
                 Session(profile: Profile(area: null)) => const AreaScreen(),
                 _ => const ShellScreen(),

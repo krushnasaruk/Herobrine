@@ -6,7 +6,7 @@
 
 - Official files in `datasets/official/` are the source of categories, departments and policy. One category code per sheet row (`c001` to `c030`).
 - Six logical agents share one model (`backend/app/ai/agent_contracts.py`). Since 2026-12-30 the owner uses Gemini (`gemini-3.5-flash-lite`, `AI_PROVIDER=openai_compatible`). The Qwen/Ollama path was removed. Phone numbers and e-mails are removed before text is sent. The model only proposes; backend tools decide. Closure needs citizen confirmation.
-- Web, WhatsApp, Telegram and phone use the shared intake and complaint workflow.
+- All channels share the complaint workflow. WhatsApp runs the Telegram conversation (`TelegramUpdateHandler`).
 - Phone calls: Twilio keypad webhooks, or a Sarvam voice agent using the web chat API. Both need paid accounts.
 - Technical identifiers keep `hackfusion`. Complaint IDs keep `HF-`.
 - All pages share the landing page design ([docs/UI-UX.md](docs/UI-UX.md)).

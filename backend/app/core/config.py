@@ -172,7 +172,7 @@ class Settings(BaseSettings):
     whatsapp_business_account_id: str | None = Field(default=None, max_length=64)
     whatsapp_verify_token: SecretStr | None = None
     whatsapp_app_secret: SecretStr | None = None
-    whatsapp_api_version: str = Field(default="v21.0", min_length=2, max_length=16)
+    whatsapp_api_version: str = Field(default="v27.0", min_length=2, max_length=16)
     whatsapp_api_base_url: str = Field(default="https://graph.facebook.com", max_length=255)
     whatsapp_request_timeout_seconds: float = Field(default=15.0, gt=0.0, le=120.0)
     whatsapp_max_retries: int = Field(default=2, ge=0, le=5)

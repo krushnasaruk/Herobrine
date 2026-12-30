@@ -7,6 +7,7 @@ import '../models.dart';
 import '../state.dart';
 import '../style.dart';
 import 'post.dart';
+import 'votes.dart';
 
 /// Open complaints of the area, most supported first. Officers see the same ranking.
 class TopScreen extends StatefulWidget {
@@ -83,77 +84,84 @@ class _TopScreenState extends State<TopScreen> {
   );
 
   Widget _header(Post? first) {
-    final white = t16.copyWith(color: Colors.white);
-    return ColoredBox(
-      color: ink,
-      child: SafeArea(
-        bottom: false,
-        child: InkWell(
-          onTap: first == null ? null : () => openPost(context, first.id),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  context.t('Top in {}', app.session.profile?.area?.name ?? ''),
-                  style: t32.copyWith(color: Colors.white),
-                ),
-                const SizedBox(height: 4),
-                Text(context.t('Open complaints with the most support'), style: white),
-                if (first != null) ...[
-                  const Divider(color: Color(0x40ffffff), height: 32),
-                  if (first.hasPhoto) ...[
-                    ServerPhoto('/community/posts/${first.id}/photo', ratio: 364 / 180),
-                    const SizedBox(height: 16),
-                  ],
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 16,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 8,
-                          children: [
-                            Text(
-                              '1.  ${context.t(first.title)}',
-                              style: t20.copyWith(color: Colors.white),
-                            ),
-                            Text(
-                              first.text,
-                              style: white,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              '${ago(first.createdAt, locale: context.language)}  ·  ${context.t(statusLabel(first.status))}',
-                              style: t14.copyWith(color: sky),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Semantics(
-                        label: context.t('{} points', first.score),
-                        excludeSemantics: true,
-                        child: Column(
-                          children: [
-                            const AppIcon(Glyph.up, color: sky, size: 32, filled: true),
-                            Text('${first.score}', style: t32.copyWith(color: Colors.white)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
+    final title = SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              context.t('Top in {}', app.session.profile?.area?.name ?? ''),
+              style: t32.copyWith(color: Colors.white),
             ),
+            Text(
+              context.t('Open complaints with the most support'),
+              style: t16.copyWith(color: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (first == null) return ColoredBox(color: ink, child: title);
+    final words = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      spacing: 16,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '1.  ${context.t(first.title)}',
+                style: t20.copyWith(color: Colors.white, fontSize: 24, height: 1.25),
+              ),
+              Text(_when(context, first), style: t14.copyWith(color: Colors.white)),
+            ],
           ),
         ),
+        Score(first.score, style: t32),
+      ],
+    );
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () => openPost(context, first.id),
+        child: first.hasPhoto
+            ? AspectRatio(
+                aspectRatio: 1.05,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ServerPhoto(
+                      '/community/posts/${first.id}/photo',
+                      ratio: null,
+                      rounded: false,
+                      showTag: false,
+                    ),
+                    const Fade(top: true, height: 170),
+                    const Fade(height: 200),
+                    Align(alignment: Alignment.topCenter, child: title),
+                    Positioned(left: 24, right: 24, bottom: 16, child: words),
+                  ],
+                ),
+              )
+            : ColoredBox(
+                color: ink,
+                child: Column(
+                  children: [
+                    title,
+                    Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 20), child: words),
+                  ],
+                ),
+              ),
       ),
     );
   }
 }
+
+String _when(BuildContext context, Post post) =>
+    '${ago(post.createdAt, locale: context.language)}  ·  ${context.t(statusLabel(post.status))}';
 
 class _RankRow extends StatelessWidget {
   const _RankRow(this.rank, this.post);
@@ -162,35 +170,35 @@ class _RankRow extends StatelessWidget {
   final Post post;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: lineColor)),
-    ),
-    child: InkWell(
-      onTap: () => openPost(context, post.id),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-        child: Row(
-          spacing: 16,
-          children: [
-            Text('$rank', style: t32.copyWith(color: brand)),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 4,
-                children: [
-                  Text(context.t(post.title), style: t16b),
-                  Text(
-                    '${ago(post.createdAt, locale: context.language)}  ·  ${context.t(statusLabel(post.status))}',
-                    style: t14,
-                  ),
-                ],
-              ),
+  Widget build(BuildContext context) => InkWell(
+    onTap: () => openPost(context, post.id),
+    child: Container(
+      margin: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: lineColor)),
+      ),
+      child: Row(
+        spacing: 14,
+        children: [
+          SizedBox(width: 26, child: OneLine('$rank', style: t20.copyWith(fontSize: 24))),
+          SizedBox(
+            width: 72,
+            child: post.hasPhoto
+                ? ServerPhoto('/community/posts/${post.id}/photo', ratio: 1, showTag: false)
+                : NoPhoto(context.t('No photo'), ratio: 1),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(context.t(post.title), style: t16b.copyWith(height: 1.3)),
+                Text(_when(context, post), style: t14),
+              ],
             ),
-            const AppIcon(Glyph.up, color: iron, size: 20),
-            Text('${post.score}', style: t20, semanticsLabel: context.t('{} points', post.score)),
-          ],
-        ),
+          ),
+          Score(post.score, color: brand),
+        ],
       ),
     ),
   );

@@ -19,6 +19,15 @@ EvidenceRole = Literal[
 EvidenceVerdict = Literal["matched", "suspicious", "uncertain"]
 
 
+class PhotoCapture(BaseModel):
+    """Where and when the app took a photo, as the phone reported it."""
+
+    latitude: float
+    longitude: float
+    accuracy_m: float
+    captured_at: datetime
+
+
 class EvidenceFingerprint(BaseModel):
     schema_version: int = 1
     sha256: str
@@ -31,6 +40,10 @@ class EvidenceFingerprint(BaseModel):
     # Too dark, too bright or too blurred to compare.
     unclear: bool = False
     provenance: str = "authorized_staff_upload"
+    # Set only for photos taken with the app's camera.
+    capture: PhotoCapture | None = None
+    # From the citizen's photo to this one. Empty when the complaint has no photo place.
+    distance_m: float | None = None
 
 
 class EvidenceAssessment(BaseModel):

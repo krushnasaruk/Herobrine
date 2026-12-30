@@ -5,52 +5,47 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from app.ai.models import AIExecutionStatus, AITriageResult
-from app.channels.base import NormalizedChannelMessage, NormalizedMessageKind
+from app.ai.stt import SpeechToTextProvider
+from app.channels.base import (
+    NormalizedChannelMessage,
+    NormalizedMedia,
+    NormalizedMessageKind,
+)
 from app.channels.intake_service import UnifiedChannelIntakeService
+from app.channels.media import document_proof_kind, resolve_audio_event
 from app.channels.telegram.conversation import (
-    ACTIVE_DRAFT_STATES,
     ConversationSession,
     ConversationState,
     ConversationStore,
-    assert_valid_transition,
 )
+from app.channels.telegram.handlers import (
+    IncomingTelegramEvent,
+    IncomingTelegramEventType,
+    IncomingTelegramMediaPayload,
+    OutgoingTelegramAction,
+    TelegramUpdateHandler,
+)
+from app.channels.telegram.keyboards import KeyboardMarkupSpec, encode_category_callback_data
 from app.channels.telegram.messages import (
-    ai_clarification_prompt,
-    ai_fallback_manual_notice,
-    cancelled_message,
-    completion_message,
-    description_prompt,
-    expired_session_prompt,
-    format_single_status,
-    help_message,
-    location_prompt,
     no_active_draft_message,
-    status_denied_or_not_found_message,
-    triage_welcome_prompt,
-    validation_feedback,
+    proof_upload_error_message,
+    voice_heard_message,
 )
-from app.channels.whatsapp.templates import (
-    format_whatsapp_category_prompt,
-    format_whatsapp_confirmation_card,
-    format_whatsapp_urgency_prompt,
-    parse_language_input,
-    parse_whatsapp_urgency,
-    whatsapp_status_summary,
-    whatsapp_unsupported_media_message,
-    whatsapp_welcome_prompt,
+from app.channels.whatsapp.client import (
+    WhatsAppCloudTransport,
+    WhatsAppMediaTooLargeError,
+    WhatsAppTransportError,
 )
+from app.channels.whatsapp.templates import parse_language_input, parse_whatsapp_urgency
 from app.channels.whatsapp.verified_drafts import VerifiedWhatsAppDrafts
 from app.core.config import Settings
-from app.core.errors import AuthorizationError, NotFoundError, ValidationAppError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_phone
 from app.interfaces.clock import Clock
@@ -59,13 +54,68 @@ from app.models.enums import (
     Channel,
     Language,
     NotificationDeliveryStatus,
-    UrgencyLevel,
     WebhookProcessingStatus,
 )
-from app.models.ids import is_valid_complaint_id
+from app.models.incident_proofs import MAX_INCIDENT_PROOF_BYTES, ProofMediaKind
 from app.models.phase8 import WebhookEventRecord
 
 _wa_logger = logging.getLogger(f"{APP_LOGGER_NAME}.whatsapp.handler")
+
+# Commands also work without "/", but "help, there is no water" is a complaint, not a command.
+_PLAIN_COMMANDS = {"start", "menu", "triage", "status", "help", "cancel", "language", "proof"}
+
+_CONFIRMATION_WORDS = {
+    "confirm": "action:confirm",
+    "yes": "action:confirm",
+    "हाँ": "action:confirm",
+    "हां": "action:confirm",
+    "हो": "action:confirm",
+    "होय": "action:confirm",
+    "edit": "action:edit",
+    "no": "action:cancel",
+}
+
+_MEDIA_DEFAULTS: dict[ProofMediaKind, tuple[str, str]] = {
+    "photo": ("image/jpeg", "whatsapp_photo.jpg"),
+    "video": ("video/mp4", "whatsapp_video.mp4"),
+    "audio": ("audio/ogg", "whatsapp_voice.ogg"),
+}
+
+
+def _is_plain_command(word: str, args: str) -> bool:
+    if word not in _PLAIN_COMMANDS:
+        return False
+    if not args or word == "triage":
+        return True
+    if word == "language":
+        return parse_language_input(args) is not None
+    # A mistyped number also counts, so the citizen is told that it is wrong.
+    return word in {"status", "proof"} and args.upper().startswith("HF-")
+
+
+def _parse_media(msg_type: str, msg: Mapping[str, Any]) -> tuple[NormalizedMedia, str] | None:
+    """Return the file of a media message and its caption, or None if we cannot use it."""
+    raw = msg.get(msg_type)
+    if not isinstance(raw, dict) or not str(raw.get("id") or "").strip():
+        return None
+    # A recording can arrive as "audio/ogg; codecs=opus".
+    mime = str(raw.get("mime_type") or "").split(";", 1)[0].strip().lower()
+    filename = str(raw.get("filename") or "").strip()
+    kinds: dict[str, ProofMediaKind] = {"image": "photo", "video": "video", "audio": "audio"}
+    kind = (
+        document_proof_kind(mime, filename) if msg_type == "document" else kinds.get(msg_type)
+    )
+    if kind is None:
+        return None
+    default_mime, default_name = _MEDIA_DEFAULTS[kind]
+    media = NormalizedMedia(
+        media_id=str(raw["id"]).strip(),
+        kind=kind,
+        mime_type=mime or default_mime,
+        filename=filename or default_name,
+        is_voice_note=bool(raw.get("voice")),
+    )
+    return media, str(raw.get("caption") or "").strip()
 
 
 class OutgoingWhatsAppAction(BaseModel):
@@ -75,10 +125,11 @@ class OutgoingWhatsAppAction(BaseModel):
 
     to_wa_id: str
     text: str
-    template_name: str | None = None
-    language_code: str | None = None
-    body_parameters: tuple[str, ...] = ()
+    keyboard: KeyboardMarkupSpec | None = None
     complaint_id: str | None = None
+
+
+WhatsAppProgressSender = Callable[[OutgoingWhatsAppAction], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +206,8 @@ def parse_whatsapp_webhook_payload(
                 for msg in raw_messages:
                     if not isinstance(msg, dict):
                         continue
-                    from_id = str(msg.get("from", "")).strip()
+                    # Meta leaves out the number of people who use a WhatsApp username.
+                    from_id = str(msg.get("from") or msg.get("from_user_id") or "").strip()
                     raw_msg_id = str(msg.get("id", "")).strip()
                     if not raw_msg_id:
                         digest = hashlib.sha256(
@@ -169,6 +221,9 @@ def parse_whatsapp_webhook_payload(
                     ts = _parse_unix_timestamp(msg.get("timestamp"), now)
                     conv_ref = f"wa:{phone_number_id}:{mask_phone(from_id)}"
                     msg_type = str(msg.get("type", "unknown")).strip().lower()
+                    media = _parse_media(msg_type, msg)
+                    if msg_type == "reaction":
+                        continue  # An emoji on our message needs no answer.
 
                     if msg_type == "text":
                         text_obj = msg.get("text")
@@ -179,21 +234,10 @@ def parse_whatsapp_webhook_payload(
                         first_token = stripped.split(maxsplit=1)[0].lower() if stripped else ""
                         has_slash = first_token.startswith("/")
                         cmd_token = first_token.lstrip("/")
+                        args = stripped.split(maxsplit=1)[1].strip() if " " in stripped else ""
                         is_cmd = bool(cmd_token) and (
-                            has_slash
-                            or cmd_token
-                            in {
-                                "start",
-                                "menu",
-                                "triage",
-                                "status",
-                                "help",
-                                "cancel",
-                            }
+                            has_slash or _is_plain_command(cmd_token, args)
                         )
-                        args = ""
-                        if is_cmd and " " in stripped:
-                            args = stripped.split(maxsplit=1)[1].strip()
                         messages_out.append(
                             NormalizedChannelMessage(
                                 channel=Channel.WHATSAPP,
@@ -207,7 +251,7 @@ def parse_whatsapp_webhook_payload(
                                 ),
                                 original_message=body_text,
                                 command=cmd_token if is_cmd else None,
-                                command_args=args,
+                                command_args=args if is_cmd else "",
                                 submission_timestamp=ts,
                             )
                         )
@@ -235,6 +279,19 @@ def parse_whatsapp_webhook_payload(
                                 event_kind=NormalizedMessageKind.INTERACTIVE,
                                 original_message=reply_title or reply_id,
                                 interactive_id=reply_id,
+                                submission_timestamp=ts,
+                            )
+                        )
+                    elif media is not None:
+                        messages_out.append(
+                            NormalizedChannelMessage(
+                                channel=Channel.WHATSAPP,
+                                channel_user_ref=from_id,
+                                external_message_id=msg_id,
+                                conversation_reference=conv_ref,
+                                event_kind=NormalizedMessageKind.MEDIA,
+                                original_message=media[1] or None,
+                                media=media[0],
                                 submission_timestamp=ts,
                             )
                         )
@@ -286,22 +343,13 @@ def parse_whatsapp_webhook_payload(
     return messages_out, statuses_out
 
 
-@dataclass(frozen=True, slots=True)
-class _PendingWhatsAppAITriage:
-    session_snapshot: ConversationSession
-    raw_message: str
-    known_location: str | None
-    known_duration: str | None
-    asked_fields: tuple[str, ...]
-    request_id: str | None
-
-
 class WhatsAppUpdateHandler:
-    """Orchestrate WhatsApp Cloud API conversation turns over UnifiedChannelIntakeService."""
+    """Feed WhatsApp Cloud API messages into the conversation shared with Telegram."""
 
     def __init__(
         self,
         *,
+        conversation: TelegramUpdateHandler,
         intake_service: UnifiedChannelIntakeService,
         conversation_store: ConversationStore,
         webhook_repo: WebhookEventRepository,
@@ -309,7 +357,12 @@ class WhatsAppUpdateHandler:
         clock: Clock,
         settings: Settings,
         verified_drafts: VerifiedWhatsAppDrafts | None = None,
+        transport: WhatsAppCloudTransport | None = None,
+        stt_provider: SpeechToTextProvider | None = None,
     ) -> None:
+        self._conversation = conversation
+        self._transport = transport
+        self._stt_provider = stt_provider
         self._intake = intake_service
         self._store = conversation_store
         self._webhooks = webhook_repo
@@ -324,6 +377,7 @@ class WhatsAppUpdateHandler:
         *,
         request_id: str | None = None,
         signed_sender: bool = False,
+        on_progress: WhatsAppProgressSender | None = None,
     ) -> WhatsAppWebhookProcessSummary:
         """Process all messages and delivery statuses idempotently."""
         now = self._clock.now_utc()
@@ -371,13 +425,28 @@ class WhatsAppUpdateHandler:
                 continue
 
             try:
-                msg_actions = await self.handle_message(msg, request_id=request_id)
+                # "RESUME" asks for a new evidence link. It is not part of the complaint text.
+                resume = signed_sender and self._is_resume(msg)
+                msg_actions = (
+                    ()
+                    if resume
+                    else await self.handle_message(
+                        msg, request_id=request_id, on_progress=on_progress
+                    )
+                )
                 if signed_sender:
                     evidence_link = await self._verified_link(msg)
                     if evidence_link is not None:
                         msg_actions += (OutgoingWhatsAppAction(
                             to_wa_id=msg.channel_user_ref,
                             text=f"Open in 60 seconds to add private evidence: {evidence_link}",
+                        ),)
+                    elif resume:
+                        session = await self._store.get(msg.channel_user_ref)
+                        lang = session.language if session and session.language else Language.EN
+                        msg_actions = (OutgoingWhatsAppAction(
+                            to_wa_id=msg.channel_user_ref,
+                            text=no_active_draft_message(lang),
                         ),)
                 created_complaint_id = next(
                     (a.complaint_id for a in msg_actions if a.complaint_id is not None),
@@ -464,14 +533,17 @@ class WhatsAppUpdateHandler:
             stale_events=stale_events,
         )
 
+    def _is_resume(self, msg: NormalizedChannelMessage) -> bool:
+        if self._verified_drafts is None or not self._settings.whatsapp_evidence_origin:
+            return False
+        return (msg.original_message or "").strip().casefold() in {"resume", "/resume"}
+
     async def _verified_link(self, msg: NormalizedChannelMessage) -> str | None:
         origin = self._settings.whatsapp_evidence_origin
         if self._verified_drafts is None or not origin:
             return None
         raw = (msg.original_message or "").strip()
-        resume = (msg.command or "").casefold() == "resume" or raw.casefold() in {
-            "resume", "/resume",
-        }
+        resume = self._is_resume(msg)
         if not resume and msg.event_kind is not NormalizedMessageKind.TEXT:
             return None
         async with self._store.user_lock(msg.channel_user_ref):
@@ -496,906 +568,157 @@ class WhatsAppUpdateHandler:
         msg: NormalizedChannelMessage,
         *,
         request_id: str | None = None,
+        on_progress: WhatsAppProgressSender | None = None,
     ) -> tuple[OutgoingWhatsAppAction, ...]:
-        """Process a normalized WhatsApp message safely without holding locks across LLM calls."""
-        async with self._store.user_lock(msg.channel_user_ref):
-            outcome = await self._process_locked_message(msg, request_id=request_id)
-        if not isinstance(outcome, _PendingWhatsAppAITriage):
-            return outcome
+        """Answer one message with the same conversation that Telegram uses."""
+        event = await self._to_event(msg)
+        spoken: str | None = None
+        if msg.media is not None:
+            resolved, spoken = await self._resolve_media(event, msg.media, msg.original_message)
+            if isinstance(resolved, OutgoingTelegramAction):
+                return (self._to_action(resolved),)
+            event = resolved
 
-        snap = outcome.session_snapshot
-        try:
-            ai_result = await self._intake.run_channel_ai_triage(
-                channel=Channel.WHATSAPP,
-                user_key=msg.channel_user_ref,
-                message=outcome.raw_message,
-                language_hint=snap.language,
-                known_location=outcome.known_location,
-                known_duration=outcome.known_duration,
-                clarification_count=snap.clarification_count,
-                asked_fields=outcome.asked_fields,
-                request_id=outcome.request_id,
-            )
-        except ValidationAppError as exc:
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=validation_feedback(
-                        snap.language or Language.EN,
-                        error_code=exc.code,
-                        min_length=self._settings.complaint_description_min_length,
-                        max_length=self._settings.complaint_description_max_length,
-                    ),
-                ),
-            )
+        async def report_progress(action: OutgoingTelegramAction) -> None:
+            if on_progress is not None:
+                await on_progress(self._to_action(action))
 
-        async with self._store.user_lock(msg.channel_user_ref):
-            latest = await self._store.get(msg.channel_user_ref)
-            if (
-                latest is None
-                or latest.submission_idempotency_key != snap.submission_idempotency_key
-                or latest.state
-                not in {ConversationState.DESCRIPTION, ConversationState.CLARIFICATION}
-            ):
-                fallback_lang = (
-                    latest.language
-                    if latest is not None and latest.language is not None
-                    else Language.EN
-                )
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=no_active_draft_message(fallback_lang),
-                    ),
-                )
-            return await self._finalize_ai_triage(
-                msg,
-                session=latest,
-                result=ai_result,
-                raw_message=outcome.raw_message,
-                known_location=outcome.known_location,
-                known_duration=outcome.known_duration,
-            )
-
-    async def _process_locked_message(
-        self,
-        msg: NormalizedChannelMessage,
-        *,
-        request_id: str | None = None,
-    ) -> tuple[OutgoingWhatsAppAction, ...] | _PendingWhatsAppAITriage:
-        if True:
-            now = self._clock.now_utc()
-            session = await self._store.get(msg.channel_user_ref)
-            lang = session.language if session and session.language else Language.EN
-            command = msg.command.lower() if msg.command else None
-
-            if (
-                session is not None
-                and session.is_expired(now, self._settings.whatsapp_conversation_ttl_seconds)
-                and command not in {"start", "menu", "triage"}
-            ):
-                cleared = session.clear_draft(now=now, next_state=ConversationState.IDLE)
-                await self._store.save(cleared)
-                session = cleared
-                if command not in {"help", "status"}:
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=expired_session_prompt(lang),
-                        ),
-                    )
-
-            if msg.event_kind == NormalizedMessageKind.COMMAND:
-                return await self._handle_command(
-                    msg, session=session, lang=lang, request_id=request_id
-                )
-
-            if msg.event_kind == NormalizedMessageKind.UNSUPPORTED:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=whatsapp_unsupported_media_message(lang),
-                    ),
-                )
-
-            if session is None or session.state in {
-                ConversationState.IDLE,
-                ConversationState.COMPLETED,
-                ConversationState.CANCELLED,
-            }:
-                fresh = ConversationSession(
-                    user_key=msg.channel_user_ref,
-                    state=ConversationState.LANGUAGE_SELECTION,
-                    intake_mode="manual",
-                    submission_idempotency_key=uuid4().hex,
-                    created_at=now,
-                    updated_at=now,
-                )
-                await self._store.save(fresh)
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=whatsapp_welcome_prompt(),
-                    ),
-                )
-
-            raw_text = (msg.interactive_id or msg.original_message or "").strip()
-            return await self._step_active(
-                msg,
-                session=session,
-                lang=lang,
-                raw_text=raw_text,
-                request_id=request_id,
-            )
-
-    async def _handle_command(
-        self,
-        msg: NormalizedChannelMessage,
-        *,
-        session: ConversationSession | None,
-        lang: Language,
-        request_id: str | None,
-    ) -> tuple[OutgoingWhatsAppAction, ...] | _PendingWhatsAppAITriage:
-        now = self._clock.now_utc()
-        cmd = (msg.command or "").lower()
-
-        if cmd in {"start", "menu"}:
-            fresh = ConversationSession(
-                user_key=msg.channel_user_ref,
-                state=ConversationState.LANGUAGE_SELECTION,
-                intake_mode="manual",
-                submission_idempotency_key=uuid4().hex,
-                created_at=now,
-                updated_at=now,
-            )
-            await self._store.save(fresh)
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=whatsapp_welcome_prompt(),
-                ),
-            )
-
-        if cmd == "triage":
-            fresh_ai = ConversationSession(
-                user_key=msg.channel_user_ref,
-                state=ConversationState.DESCRIPTION,
-                intake_mode="ai",
-                language=lang,
-                submission_idempotency_key=uuid4().hex,
-                created_at=now,
-                updated_at=now,
-            )
-            await self._store.save(fresh_ai)
-            if msg.command_args.strip():
-                return _PendingWhatsAppAITriage(
-                    session_snapshot=fresh_ai,
-                    raw_message=msg.command_args.strip(),
-                    known_location=None,
-                    known_duration=None,
-                    asked_fields=(),
-                    request_id=request_id,
-                )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=triage_welcome_prompt(lang),
-                ),
-            )
-
-        if cmd == "cancel":
-            if session is None or session.state not in ACTIVE_DRAFT_STATES:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=no_active_draft_message(lang),
-                    ),
-                )
-            assert_valid_transition(session.state, ConversationState.CANCELLED)
-            await self._store.save(
-                session.clear_draft(now=now, next_state=ConversationState.CANCELLED)
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=cancelled_message(lang),
-                ),
-            )
-
-        if cmd == "help":
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=help_message(lang),
-                ),
-            )
-
-        if cmd == "status":
-            arg = msg.command_args.strip().upper()
-            if arg:
-                if not is_valid_complaint_id(arg):
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text="Invalid Complaint ID format. Expected HF-YYYY-XXXXXXXX.",
-                        ),
-                    )
-                try:
-                    rec = await self._intake.get_status_for_user(
-                        complaint_id=arg,
-                        originating_channel=Channel.WHATSAPP,
-                        channel_user_ref=msg.channel_user_ref,
-                    )
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=format_single_status(lang, rec),
-                            complaint_id=rec.complaint_id,
-                        ),
-                    )
-                except (NotFoundError, AuthorizationError):
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=status_denied_or_not_found_message(lang),
-                        ),
-                    )
-            records = await self._intake.list_for_user(
-                originating_channel=Channel.WHATSAPP,
-                channel_user_ref=msg.channel_user_ref,
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=whatsapp_status_summary(lang, records),
-                ),
-            )
-
-        if cmd == "language":
-            arg_lang = parse_language_input(msg.command_args)
-            if arg_lang is None:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=whatsapp_welcome_prompt(),
-                    ),
-                )
-            if session is None or session.state not in ACTIVE_DRAFT_STATES:
-                fresh_lang = ConversationSession(
-                    user_key=msg.channel_user_ref,
-                    state=ConversationState.DESCRIPTION,
-                    intake_mode="manual",
-                    language=arg_lang,
-                    submission_idempotency_key=uuid4().hex,
-                    created_at=now,
-                    updated_at=now,
-                )
-                await self._store.save(fresh_lang)
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=description_prompt(arg_lang),
-                    ),
-                )
-            refreshed_label = session.category_label
-            if session.category_code:
-                resolved_cat = await self._intake.resolve_category(session.category_code)
-                if resolved_cat is not None:
-                    refreshed_label = resolved_cat.label_for(arg_lang)
-            updated_lang_sess = session.model_copy(
-                update={
-                    "language": arg_lang,
-                    "category_label": refreshed_label,
-                    "updated_at": now,
-                }
-            )
-            await self._store.save(updated_lang_sess)
-            if updated_lang_sess.state == ConversationState.CONFIRMATION:
-                return (self._build_confirmation_action(msg.channel_user_ref, updated_lang_sess),)
-            if updated_lang_sess.state == ConversationState.CATEGORY:
-                cats = list(await self._intake.list_categories())
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=format_whatsapp_category_prompt(cats, arg_lang),
-                    ),
-                )
-            if updated_lang_sess.state == ConversationState.LOCATION:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=location_prompt(arg_lang),
-                    ),
-                )
-            if updated_lang_sess.state == ConversationState.URGENCY:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=format_whatsapp_urgency_prompt(arg_lang),
-                    ),
-                )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=description_prompt(arg_lang),
-                ),
-            )
-
-        return (
-            OutgoingWhatsAppAction(
-                to_wa_id=msg.channel_user_ref,
-                text=help_message(lang),
-            ),
+        actions = await self._conversation.handle_event(
+            event, request_id=request_id, on_progress=report_progress
         )
+        if spoken:
+            heard = OutgoingTelegramAction(chat_id=event.chat_id, text=voice_heard_message(spoken))
+            actions = (heard, *actions)
+        return tuple(self._to_action(action) for action in actions)
 
-    async def _step_active(
-        self,
-        msg: NormalizedChannelMessage,
-        *,
-        session: ConversationSession,
-        lang: Language,
-        raw_text: str,
-        request_id: str | None,
-    ) -> tuple[OutgoingWhatsAppAction, ...] | _PendingWhatsAppAITriage:
-        now = self._clock.now_utc()
-
-        if session.state == ConversationState.LANGUAGE_SELECTION:
-            selected = parse_language_input(raw_text)
-            if selected is None:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=whatsapp_welcome_prompt(),
-                    ),
-                )
-            assert_valid_transition(session.state, ConversationState.DESCRIPTION)
-            await self._store.save(
-                session.model_copy(
-                    update={
-                        "state": ConversationState.DESCRIPTION,
-                        "language": selected,
-                        "updated_at": now,
-                    }
-                )
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=description_prompt(selected),
-                ),
-            )
-
-        if session.state == ConversationState.DESCRIPTION:
-            if session.intake_mode == "ai" and self._intake.has_ai_triage:
-                if not raw_text:
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=validation_feedback(
-                                lang,
-                                error_code="description_too_short",
-                                min_length=self._settings.complaint_description_min_length,
-                                max_length=self._settings.complaint_description_max_length,
-                            ),
-                        ),
-                    )
-                return _PendingWhatsAppAITriage(
-                    session_snapshot=session,
-                    raw_message=raw_text,
-                    known_location=session.location,
-                    known_duration=session.reported_duration,
-                    asked_fields=(),
-                    request_id=request_id,
-                )
-            try:
-                valid_desc = self._intake.validate_description(raw_text)
-            except ValidationAppError as exc:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=validation_feedback(
-                            lang,
-                            error_code=exc.code,
-                            min_length=self._settings.complaint_description_min_length,
-                            max_length=self._settings.complaint_description_max_length,
-                        ),
-                    ),
-                )
-            assert_valid_transition(session.state, ConversationState.CATEGORY)
-            await self._store.save(
-                session.model_copy(
-                    update={
-                        "state": ConversationState.CATEGORY,
-                        "description": valid_desc,
-                        "ai_decision_id": None,  # it was scored on the old text
-                        "ai_summary": None,
-                        "original_message": msg.original_message or valid_desc,
-                        "updated_at": now,
-                    }
-                )
-            )
-            cats = await self._intake.list_categories()
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=format_whatsapp_category_prompt(cats, lang),
-                ),
-            )
-
-        if session.state == ConversationState.CLARIFICATION:
-            if not raw_text:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=validation_feedback(
-                            lang,
-                            error_code="description_too_short",
-                            min_length=self._settings.complaint_description_min_length,
-                            max_length=self._settings.complaint_description_max_length,
-                        ),
-                    ),
-                )
-            field = session.pending_clarification_field
-            known_loc = session.location
-            if field == "location":
-                try:
-                    known_loc = self._intake.validate_location(raw_text)
-                except ValidationAppError as exc:
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=validation_feedback(
-                                lang,
-                                error_code=exc.code,
-                                min_length=self._settings.complaint_location_min_length,
-                                max_length=self._settings.complaint_location_max_length,
-                            ),
-                        ),
-                    )
-            base_text = session.description or session.original_message or ""
-            combined = (
-                raw_text
-                if not base_text or base_text == raw_text
-                else f"{base_text}\n{raw_text}"
-            )[: self._settings.complaint_description_max_length]
-            known_dur = raw_text if field == "reported_duration" else session.reported_duration
-            return _PendingWhatsAppAITriage(
-                session_snapshot=session,
-                raw_message=combined,
-                known_location=known_loc,
-                known_duration=known_dur,
-                asked_fields=((field,) if field else ()),
-                request_id=request_id,
-            )
-
-        if session.state == ConversationState.CATEGORY:
-            cats = list(await self._intake.list_categories())
-            selected_cat = None
-            cleaned = raw_text.strip().lower().removeprefix("cat:")
-            if cleaned.isdigit():
-                idx = int(cleaned) - 1
-                if 0 <= idx < len(cats):
-                    selected_cat = cats[idx]
-            else:
-                selected_cat = await self._intake.resolve_category(cleaned)
-            if selected_cat is None:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=format_whatsapp_category_prompt(cats, lang),
-                    ),
-                )
-            next_state = (
-                ConversationState.CONFIRMATION
-                if (session.return_to_confirmation and session.location and session.urgency)
-                else ConversationState.LOCATION
-            )
-            assert_valid_transition(session.state, next_state)
-            updated = session.model_copy(
-                update={
-                    "state": next_state,
-                    "category_code": selected_cat.code,
-                    "category_label": selected_cat.label_for(lang),
-                    "updated_at": now,
-                }
-            )
-            await self._store.save(updated)
-            if next_state == ConversationState.CONFIRMATION:
-                return (self._build_confirmation_action(msg.channel_user_ref, updated),)
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=location_prompt(lang),
-                ),
-            )
-
-        if session.state == ConversationState.LOCATION:
-            try:
-                valid_loc = self._intake.validate_location(raw_text)
-            except ValidationAppError as exc:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=validation_feedback(
-                            lang,
-                            error_code=exc.code,
-                            min_length=self._settings.complaint_location_min_length,
-                            max_length=self._settings.complaint_location_max_length,
-                        ),
-                    ),
-                )
-            if (
-                session.intake_mode == "ai"
-                and session.urgency is not None
-                and session.category_code
-            ):
-                assert_valid_transition(session.state, ConversationState.CONFIRMATION)
-                updated = session.model_copy(
-                    update={
-                        "state": ConversationState.CONFIRMATION,
-                        "location": valid_loc,
-                        "updated_at": now,
-                    }
-                )
-                await self._store.save(updated)
-                return (self._build_confirmation_action(msg.channel_user_ref, updated),)
-
-            assert_valid_transition(session.state, ConversationState.URGENCY)
-            await self._store.save(
-                session.model_copy(
-                    update={
-                        "state": ConversationState.URGENCY,
-                        "location": valid_loc,
-                        "updated_at": now,
-                    }
-                )
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=format_whatsapp_urgency_prompt(lang),
-                ),
-            )
-
-        if session.state == ConversationState.URGENCY:
-            parsed_urg = parse_whatsapp_urgency(raw_text)
-            if parsed_urg is None:
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=format_whatsapp_urgency_prompt(lang),
-                    ),
-                )
-            assert_valid_transition(session.state, ConversationState.CONFIRMATION)
-            updated = session.model_copy(
-                update={
-                    "state": ConversationState.CONFIRMATION,
-                    "urgency": parsed_urg,
-                    "updated_at": now,
-                }
-            )
-            await self._store.save(updated)
-            return (self._build_confirmation_action(msg.channel_user_ref, updated),)
-
-        if session.state == ConversationState.CONFIRMATION:
-            decision_token = raw_text.strip().upper()
-            if decision_token in {"CONFIRM", "ACTION:CONFIRM", "YES"}:
-                if (
-                    session.language is None
-                    or session.category_code is None
-                    or session.description is None
-                    or session.location is None
-                    or session.urgency is None
-                ):
-                    return (self._build_confirmation_action(msg.channel_user_ref, session),)
-                try:
-                    record = await self._intake.submit_confirmed_complaint(
-                        originating_channel=Channel.WHATSAPP,
-                        channel_user_ref=msg.channel_user_ref,
-                        language=session.language,
-                        category_code=session.category_code,
-                        description=session.description,
-                        location=session.location,
-                        urgency=session.urgency,
-                        idempotency_key=session.submission_idempotency_key,
-                        ai_decision_id=session.ai_decision_id,
-                        ai_summary=session.ai_summary,
-                        original_message=session.original_message,
-                        request_id=request_id,
-                    )
-                except ValidationAppError as exc:
-                    return (
-                        OutgoingWhatsAppAction(
-                            to_wa_id=msg.channel_user_ref,
-                            text=validation_feedback(
-                                lang,
-                                error_code=exc.code,
-                                min_length=self._settings.complaint_description_min_length,
-                                max_length=self._settings.complaint_description_max_length,
-                            ),
-                        ),
-                    )
-                assert_valid_transition(session.state, ConversationState.COMPLETED)
-                await self._store.save(
-                    session.clear_draft(
-                        now=now,
-                        next_state=ConversationState.COMPLETED,
-                        completed_complaint_id=record.complaint_id,
-                    )
-                )
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=completion_message(lang, record.complaint_id),
-                        complaint_id=record.complaint_id,
-                    ),
-                )
-            if decision_token in {"CANCEL", "ACTION:CANCEL", "NO"}:
-                assert_valid_transition(session.state, ConversationState.CANCELLED)
-                await self._store.save(
-                    session.clear_draft(now=now, next_state=ConversationState.CANCELLED)
-                )
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=cancelled_message(lang),
-                    ),
-                )
-            if decision_token in {"EDIT", "ACTION:EDIT"}:
-                assert_valid_transition(session.state, ConversationState.DESCRIPTION)
-                await self._store.save(
-                    session.model_copy(
-                        update={
-                            "state": ConversationState.DESCRIPTION,
-                            "intake_mode": "manual",
-                            "updated_at": now,
-                        }
-                    )
-                )
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=description_prompt(lang),
-                    ),
-                )
-            return (self._build_confirmation_action(msg.channel_user_ref, session),)
-
-        return (
-            OutgoingWhatsAppAction(
-                to_wa_id=msg.channel_user_ref,
-                text=whatsapp_welcome_prompt(),
-            ),
-        )
-
-    async def _run_ai_triage(
-        self,
-        msg: NormalizedChannelMessage,
-        *,
-        session: ConversationSession,
-        raw_message: str,
-        known_location: str | None,
-        known_duration: str | None,
-        asked_fields: tuple[str, ...],
-        request_id: str | None,
-    ) -> tuple[OutgoingWhatsAppAction, ...]:
-        try:
-            result = await self._intake.run_channel_ai_triage(
-                channel=Channel.WHATSAPP,
-                user_key=msg.channel_user_ref,
-                message=raw_message,
-                language_hint=session.language,
-                known_location=known_location,
-                known_duration=known_duration,
-                clarification_count=session.clarification_count,
-                asked_fields=asked_fields,
-                request_id=request_id,
-            )
-        except ValidationAppError as exc:
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=validation_feedback(
-                        session.language or Language.EN,
-                        error_code=exc.code,
-                        min_length=self._settings.complaint_description_min_length,
-                        max_length=self._settings.complaint_description_max_length,
-                    ),
-                ),
-            )
-        return await self._finalize_ai_triage(
-            msg,
-            session=session,
-            result=result,
-            raw_message=raw_message,
-            known_location=known_location,
-            known_duration=known_duration,
-        )
-
-    async def _finalize_ai_triage(
-        self,
-        msg: NormalizedChannelMessage,
-        *,
-        session: ConversationSession,
-        result: AITriageResult | None,
-        raw_message: str,
-        known_location: str | None,
-        known_duration: str | None,
-    ) -> tuple[OutgoingWhatsAppAction, ...]:
-        now = self._clock.now_utc()
-        lang = result.detected_language if result is not None else (session.language or Language.EN)
-        if (
-            result is None
-            or result.fallback_to_manual
-            or result.status
-            in {
-                AIExecutionStatus.DISABLED,
-                AIExecutionStatus.FALLBACK_TO_MANUAL,
-            }
-        ):
-            try:
-                valid_desc = self._intake.validate_description(raw_message)
-            except ValidationAppError as exc:
-                await self._store.save(
-                    session.model_copy(
-                        update={
-                            "intake_mode": "manual",
-                            "updated_at": now,
-                        }
-                    )
-                )
-                return (
-                    OutgoingWhatsAppAction(
-                        to_wa_id=msg.channel_user_ref,
-                        text=validation_feedback(
-                            lang,
-                            error_code=exc.code,
-                            min_length=self._settings.complaint_description_min_length,
-                            max_length=self._settings.complaint_description_max_length,
-                        ),
-                    ),
-                )
-            assert_valid_transition(session.state, ConversationState.CATEGORY)
-            await self._store.save(
-                session.model_copy(
-                    update={
-                        "state": ConversationState.CATEGORY,
-                        "intake_mode": "manual",
-                        "language": lang,
-                        "description": valid_desc,
-                        "ai_decision_id": None,
-                        "ai_summary": None,
-                        "original_message": session.original_message or msg.original_message,
-                        "updated_at": now,
-                    }
-                )
-            )
-            cats = await self._intake.list_categories()
-            cat_prompt = format_whatsapp_category_prompt(cats, lang)
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=f"{ai_fallback_manual_notice(lang)}\n\n{cat_prompt}",
-                ),
-            )
-
-        extracted = result.extraction
-        loc = known_location or (
-            extracted.location.formatted() if extracted and extracted.location.is_usable() else None
-        )
-        if result.status == AIExecutionStatus.NEEDS_CLARIFICATION and result.clarification:
-            assert_valid_transition(session.state, ConversationState.CLARIFICATION)
-            await self._store.save(
-                session.model_copy(
-                    update={
-                        "state": ConversationState.CLARIFICATION,
-                        "intake_mode": "ai",
-                        "language": lang,
-                        "description": raw_message,
-                        "original_message": session.original_message or raw_message,
-                        "location": loc,
-                        "pending_clarification_field": result.clarification.field,
-                        "clarification_count": result.clarification_count,
-                        "updated_at": now,
-                    }
-                )
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=ai_clarification_prompt(lang, result.clarification.question),
-                ),
-            )
-
-        try:
-            valid_desc = self._intake.validate_description(raw_message)
-        except ValidationAppError as exc:
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=validation_feedback(
-                        lang,
-                        error_code=exc.code,
-                        min_length=self._settings.complaint_description_min_length,
-                        max_length=self._settings.complaint_description_max_length,
-                    ),
-                ),
-            )
-        cat_code = (
-            result.classification.category_code
-            if result.classification and result.classification.validated_against_master_data
-            else None
-        )
-        resolved_cat = await self._intake.resolve_category(cat_code) if cat_code else None
-        decision = result.policy_decision
-        urg = extracted.urgency if extracted else UrgencyLevel.NORMAL
-
-        base = {
-            "intake_mode": "ai",
-            "language": lang,
-            "description": valid_desc,
-            "original_message": session.original_message or raw_message,
-            "ai_summary": extracted.summary if extracted else None,
-            "ai_decision_id": str(decision.decision_id) if decision else None,
-            "ai_requires_human_review": bool(decision.requires_human_review) if decision else True,
-            "ai_identity_hiding": bool(decision.identity_hiding_required) if decision else False,
-            "pending_clarification_field": None,
-            "clarification_count": result.clarification_count,
-            "category_code": resolved_cat.code if resolved_cat else None,
-            "category_label": resolved_cat.label_for(lang) if resolved_cat else None,
-            "location": loc,
-            "urgency": urg,
-            "updated_at": now,
-        }
-        if resolved_cat is None:
-            assert_valid_transition(session.state, ConversationState.CATEGORY)
-            await self._store.save(
-                session.model_copy(update={**base, "state": ConversationState.CATEGORY})
-            )
-            cats = await self._intake.list_categories()
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=format_whatsapp_category_prompt(cats, lang),
-                ),
-            )
-        if not loc:
-            assert_valid_transition(session.state, ConversationState.LOCATION)
-            await self._store.save(
-                session.model_copy(update={**base, "state": ConversationState.LOCATION})
-            )
-            return (
-                OutgoingWhatsAppAction(
-                    to_wa_id=msg.channel_user_ref,
-                    text=location_prompt(lang),
-                ),
-            )
-        assert_valid_transition(session.state, ConversationState.CONFIRMATION)
-        updated = session.model_copy(update={**base, "state": ConversationState.CONFIRMATION})
-        await self._store.save(updated)
-        return (self._build_confirmation_action(msg.channel_user_ref, updated),)
-
-    def _build_confirmation_action(
-        self,
-        to_wa_id: str,
-        session: ConversationSession,
-    ) -> OutgoingWhatsAppAction:
-        lang = session.language or Language.EN
-        if (
-            not session.category_label
-            or not session.description
-            or not session.location
-            or session.urgency is None
-        ):
-            return OutgoingWhatsAppAction(to_wa_id=to_wa_id, text=whatsapp_welcome_prompt())
+    @staticmethod
+    def _to_action(action: OutgoingTelegramAction) -> OutgoingWhatsAppAction:
         return OutgoingWhatsAppAction(
-            to_wa_id=to_wa_id,
-            text=format_whatsapp_confirmation_card(
-                lang=lang,
-                category_label=session.category_label,
-                description=session.description,
-                location=session.location,
-                urgency=session.urgency,
-                ai_summary=session.ai_summary,
-                requires_human_review=bool(session.ai_requires_human_review),
+            to_wa_id=action.chat_id,
+            text=action.text,
+            keyboard=action.keyboard,
+            complaint_id=action.complaint_id,
+        )
+
+    async def _to_event(self, msg: NormalizedChannelMessage) -> IncomingTelegramEvent:
+        ref = msg.channel_user_ref
+        event = IncomingTelegramEvent(
+            user_key=ref,
+            chat_id=ref,
+            event_type=IncomingTelegramEventType.UNSUPPORTED,
+            text=msg.original_message,
+        )
+        if msg.event_kind == NormalizedMessageKind.COMMAND:
+            command = (msg.command or "").lower()
+            return event.model_copy(
+                update={
+                    "event_type": IncomingTelegramEventType.COMMAND,
+                    "command": "start" if command == "menu" else command,
+                    "command_args": msg.command_args,
+                }
+            )
+        choice = msg.interactive_id
+        if msg.event_kind == NormalizedMessageKind.TEXT:
+            session = await self._store.get(ref)
+            if session is None and not self._conversation.starts_ai_conversation(
+                event.model_copy(update={"event_type": IncomingTelegramEventType.TEXT})
+            ):
+                # WhatsApp has no Start button, so a first "hello" opens the conversation.
+                return event.model_copy(
+                    update={"event_type": IncomingTelegramEventType.COMMAND, "command": "start"}
+                )
+            choice = await self._typed_choice(session, msg.original_message or "")
+            if choice is None:
+                return event.model_copy(update={"event_type": IncomingTelegramEventType.TEXT})
+        if choice is not None:
+            return event.model_copy(
+                update={"event_type": IncomingTelegramEventType.CALLBACK, "callback_data": choice}
+            )
+        return event
+
+    async def _typed_choice(self, session: ConversationSession | None, text: str) -> str | None:
+        """Return the button that a typed number or word stands for."""
+        word = text.strip().casefold()
+        if session is None or not word:
+            return None
+        if word.isdecimal():
+            word = str(int(word))  # Hindi and Marathi keyboards can type १ for 1.
+        if session.state == ConversationState.LANGUAGE_SELECTION:
+            language = parse_language_input(word)
+            return f"lang:{language.value}" if language else None
+        if session.state == ConversationState.URGENCY:
+            urgency = parse_whatsapp_urgency(word)
+            return f"urg:{urgency.value}" if urgency else None
+        if session.state == ConversationState.CATEGORY:
+            categories = await self._intake.list_categories()
+            for number, category in enumerate(categories, start=1):
+                if word in {str(number), category.code.casefold()}:
+                    return encode_category_callback_data(category.code)
+        if session.state == ConversationState.CONFIRMATION:
+            # Numbers are not accepted here: "1" after the edit list must not send the complaint.
+            return _CONFIRMATION_WORDS.get(word)
+        return None
+
+    async def _resolve_media(
+        self,
+        event: IncomingTelegramEvent,
+        media: NormalizedMedia,
+        caption: str | None,
+    ) -> tuple[IncomingTelegramEvent | OutgoingTelegramAction, str | None]:
+        """Download a photo, video or recording and turn it into a conversation event."""
+        session = await self._store.get(event.user_key)
+        lang = session.language if session and session.language else Language.EN
+        has_proofs = self._conversation.has_proof_service
+        is_audio = media.kind == "audio"
+        if self._transport is None or not (has_proofs or is_audio):
+            return event, None
+        try:
+            payload = await self._transport.download_media(
+                media.media_id, max_bytes=MAX_INCIDENT_PROOF_BYTES
+            )
+        except WhatsAppTransportError as exc:
+            detail = (
+                "The file is larger than 15 MB."
+                if isinstance(exc, WhatsAppMediaTooLargeError)
+                else "The download failed. Please send it again."
+            )
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id, text=proof_upload_error_message(lang, detail)
+                ),
+                None,
+            )
+        if is_audio:
+            return await resolve_audio_event(
+                event,
+                payload=payload,
+                filename=media.filename,
+                content_type=media.mime_type,
+                caption=caption,
+                duration_seconds=None,
+                external_file_id=media.media_id,
+                in_proof_flow=has_proofs
+                and (
+                    not media.is_voice_note
+                    or await self._conversation.has_active_draft_or_proof_target(event.user_key)
+                ),
+                has_proof_service=has_proofs,
+                stt_provider=self._stt_provider,
+                settings=self._settings,
+            )
+        return (
+            event.model_copy(
+                update={
+                    "event_type": IncomingTelegramEventType.MEDIA,
+                    "media": IncomingTelegramMediaPayload(
+                        media_kind=media.kind,
+                        external_file_id=media.media_id,
+                        filename=media.filename,
+                        content_type=media.mime_type,
+                        payload=payload,
+                        caption=caption,
+                    ),
+                }
             ),
+            None,
         )

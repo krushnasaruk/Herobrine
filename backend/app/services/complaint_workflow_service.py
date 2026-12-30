@@ -101,6 +101,15 @@ class StaffComplaintDetail:
     recommendations: tuple[Any, ...]
 
 
+# The department has to act. A proposed fix waits for the citizen instead.
+_OFFICER_STATUSES = {
+    ComplaintStatus.AWAITING_REVIEW,
+    ComplaintStatus.UNDER_REVIEW,
+    ComplaintStatus.CLARIFICATION_REQUESTED,
+    ComplaintStatus.REOPENED,
+}
+
+
 def _is_sensitive_or_review_protected(
     decisions: tuple[PolicyDecision, ...],
 ) -> tuple[bool, bool, bool]:
@@ -320,6 +329,20 @@ class ComplaintWorkflowService:
             if len(batch) < _SCAN_BATCH_SIZE:
                 return
             offset += _SCAN_BATCH_SIZE
+
+    async def list_open_cases(
+        self, actor: ActorContext
+    ) -> list[tuple[ComplaintRecord, PolicyDecision | None, bool]]:
+        """Cases the caller's department still works on, with the latest decision and protection."""
+        scoped = actor.role in {Role.OFFICER, Role.SUPERVISOR} and actor.department_code
+        department = actor.department_code.strip().lower() if scoped else None  # type: ignore[union-attr]
+        async with self._tx.read_session():
+            return [
+                (rec, decs[0] if decs else None, sensitive or hidden)
+                async for rec, decs in self._scan_with_decisions(routed_department_code=department)
+                if rec.status in _OFFICER_STATUSES
+                for sensitive, _, hidden in (_is_sensitive_or_review_protected(decs),)
+            ]
 
     async def get_dashboard_summary(self, actor: ActorContext) -> OfficerDashboardSummary:
         """Compute live operational dashboard counts scoped to the caller."""

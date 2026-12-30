@@ -7,7 +7,19 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, Select, and_, case, delete, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    Select,
+    and_,
+    case,
+    cast,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 
@@ -17,8 +29,11 @@ from app.database.tables import (
     administrative_units_table,
     categories_table,
     citizen_accounts_table,
+    complaint_fix_checks_table,
     complaint_photo_flags_table,
     complaint_photos_table,
+    complaint_resolution_reviews_table,
+    complaint_runtime_policies_table,
     complaint_votes_table,
     complaints_table,
     departments_table,
@@ -34,9 +49,22 @@ _complaints = complaints_table
 _votes = complaint_votes_table
 _photos = complaint_photos_table
 _flags = complaint_photo_flags_table
+_checks = complaint_fix_checks_table
 _units = administrative_units_table
+_reviews = complaint_resolution_reviews_table
+_policies = complaint_runtime_policies_table
 
 _OPEN = _complaints.c.status.notin_(("resolved", "closed"))
+_confirmed = _complaints.c.citizen_resolution_confirmed_at
+# The reporter confirmed the latest fix and did not dispute it afterwards.
+_FIXED = and_(
+    ~_OPEN,
+    _confirmed.is_not(None),
+    _confirmed >= func.coalesce(_complaints.c.resolution_proposed_at, _confirmed),
+    _confirmed >= func.coalesce(_complaints.c.last_disputed_at, _confirmed),
+)
+_FIXED_AT = case((_FIXED, _confirmed), else_=None)
+_MIN_FIXES_FOR_USUAL = 3
 
 
 def _shared() -> ColumnElement[bool]:
@@ -74,6 +102,22 @@ def _flag_count() -> ColumnElement[int]:
 _UP = _vote_count(1)
 _DOWN = _vote_count(-1)
 _SCORE = _UP - _DOWN
+
+
+def _current_checks() -> ColumnElement[bool]:
+    """Answers about the latest proposed fix. Older ones were about another repair."""
+    return and_(
+        _checks.c.complaint_id == _complaints.c.id,
+        _checks.c.answered_at >= _complaints.c.resolution_proposed_at,
+    )
+
+
+def _check_count(is_fixed: bool) -> ColumnElement[int]:
+    return (
+        select(func.count())
+        .where(_current_checks(), _checks.c.is_fixed.is_(is_fixed))
+        .scalar_subquery()
+    )
 
 
 def _ranked_columns() -> Select[Any]:
@@ -229,6 +273,13 @@ class PostgresCommunityRepository:
                 func.coalesce(my_vote, 0).label("my_vote"),
                 (_complaints.c.channel_user_key == str(account_id)).label("is_own"),
                 visible_photo.label("has_photo"),
+                _FIXED_AT.label("fixed_at"),
+                _check_count(True).label("fix_yes"),
+                _check_count(False).label("fix_no"),
+                select(_checks.c.is_fixed)
+                .where(_current_checks(), _checks.c.citizen_id == account_id)
+                .scalar_subquery()
+                .label("my_fix_check"),
             )
             .where(_shared(), _in_area(unit_id))
         )
@@ -238,7 +289,7 @@ class PostgresCommunityRepository:
         *,
         account_id: UUID,
         unit_id: UUID,
-        sort: Literal["new", "top"],
+        sort: Literal["new", "top", "waiting", "fixed"],
         limit: int,
         offset: int,
     ) -> Sequence[dict[str, Any]]:
@@ -246,6 +297,10 @@ class PostgresCommunityRepository:
         stmt = self._posts(account_id=account_id, unit_id=unit_id)
         if sort == "top":
             stmt = stmt.where(_OPEN, _SCORE > 0).order_by(_SCORE.desc())
+        elif sort == "waiting":
+            stmt = stmt.where(_OPEN)
+        elif sort == "fixed":
+            stmt = stmt.where(_FIXED).order_by(_FIXED_AT.desc())
         stmt = (
             stmt.order_by(_complaints.c.created_at.desc(), _complaints.c.id)
             .limit(limit)
@@ -253,6 +308,50 @@ class PostgresCommunityRepository:
         )
         async with self._db.session_scope() as (session, _):
             return [_masked(row) for row in (await session.execute(stmt)).mappings()]
+
+    async def area_summary(
+        self, *, unit_id: UUID, month_start: datetime, now: datetime
+    ) -> dict[str, int | None]:
+        """Count the shared complaints of an area. Private ones are never part of a number."""
+        week = now - timedelta(days=7)
+        recent = and_(_FIXED, _confirmed >= now - timedelta(days=90))
+        seconds = func.extract("epoch", _confirmed - _complaints.c.created_at)
+        stmt = select(
+            func.count().filter(_FIXED, _confirmed >= month_start).label("fixed_this_month"),
+            func.count().filter(_OPEN).label("waiting"),
+            func.count().filter(_complaints.c.created_at >= week).label("new_this_week"),
+            func.count().filter(_FIXED, _confirmed >= week).label("fixed_this_week"),
+            func.count().filter(recent).label("recent"),
+            func.percentile_cont(0.5).within_group(seconds).filter(recent).label("middle"),
+        ).where(_shared(), _in_area(unit_id))
+        async with self._db.session_scope() as (session, _):
+            row = dict((await session.execute(stmt)).mappings().one())
+        recent_count, middle = row.pop("recent"), row.pop("middle")
+        enough = recent_count >= _MIN_FIXES_FOR_USUAL
+        return {**row, "usual_days": max(1, round(middle / 86_400)) if enough else None}
+
+    async def set_fix_check(
+        self, *, account_id: UUID, post_id: UUID, fixed: bool | None, now: datetime
+    ) -> None:
+        """Save, change or (with None) remove an answer to "Is it really fixed?"."""
+        async with self._db.session_scope() as (session, _):
+            if fixed is None:
+                await session.execute(
+                    delete(_checks).where(
+                        _checks.c.complaint_id == post_id, _checks.c.citizen_id == account_id
+                    )
+                )
+                return
+            await session.execute(
+                pg_insert(_checks)
+                .values(
+                    complaint_id=post_id, citizen_id=account_id, is_fixed=fixed, answered_at=now
+                )
+                .on_conflict_do_update(
+                    index_elements=[_checks.c.complaint_id, _checks.c.citizen_id],
+                    set_={"is_fixed": fixed, "answered_at": now},
+                )
+            )
 
     async def get_post(
         self, *, account_id: UUID, unit_id: UUID, post_id: UUID
@@ -311,18 +410,78 @@ class PostgresCommunityRepository:
             if photo is not None:
                 await session.execute(pg_insert(_photos).values(complaint_id=row_id, **photo))
 
-    async def photo_bytes(
+    async def photo(
         self, *, post_id: UUID | None = None, complaint_id: str | None = None
-    ) -> bytes | None:
-        """Read a stored JPEG. The caller must have checked access first."""
+    ) -> RowMapping | None:
+        """Read a stored JPEG with its place and area. The caller must have checked access first."""
         match = (
             _complaints.c.id == post_id
             if post_id is not None
             else _complaints.c.complaint_id == complaint_id
         )
-        stmt = select(_photos.c.image).join(_complaints, _complaints.c.id == _photos.c.complaint_id)
+        parent = _units.alias("parent")
+        stmt = (
+            select(
+                _photos.c.image,
+                _photos.c.latitude,
+                _photos.c.longitude,
+                _photos.c.accuracy_m,
+                _photos.c.captured_at,
+                _units.c.name.label("area_name"),
+                parent.c.name.label("parent_name"),
+            )
+            .join(_complaints, _complaints.c.id == _photos.c.complaint_id)
+            .outerjoin(_units, _units.c.id == _complaints.c.administrative_unit_id)
+            .outerjoin(parent, parent.c.id == _units.c.parent_id)
+            .where(match)
+        )
         async with self._db.session_scope() as (session, _):
-            return (await session.execute(stmt.where(match))).scalar_one_or_none()
+            return (await session.execute(stmt)).mappings().one_or_none()
+
+    async def area_names(self, complaint_id: str) -> tuple[str | None, str | None]:
+        """The names of a complaint's area and of the unit above it."""
+        parent = _units.alias("parent")
+        stmt = (
+            select(_units.c.name, parent.c.name)
+            .select_from(_complaints)
+            .outerjoin(_units, _units.c.id == _complaints.c.administrative_unit_id)
+            .outerjoin(parent, parent.c.id == _units.c.parent_id)
+            .where(_complaints.c.complaint_id == complaint_id)
+        )
+        async with self._db.session_scope() as (session, _):
+            row = (await session.execute(stmt)).one_or_none()
+        return (row[0], row[1]) if row is not None else (None, None)
+
+    async def field_details(self, complaint_ids: Sequence[str]) -> dict[str, RowMapping]:
+        """Photo place, votes, area and waiting review of several cases, for their department."""
+        stmt = (
+            select(
+                _complaints.c.complaint_id,
+                _units.c.name.label("area_name"),
+                _UP.label("upvotes"),
+                _photos.c.latitude,
+                _photos.c.longitude,
+                select(_reviews.c.review_id)
+                .where(
+                    _reviews.c.complaint_id == _complaints.c.complaint_id,
+                    _reviews.c.decision.is_(None),
+                )
+                .exists()
+                .label("review_pending"),
+                select(cast(_policies.c.effective["due_at"].astext, DateTime(timezone=True)))
+                .where(_policies.c.complaint_id == _complaints.c.complaint_id)
+                .order_by(_policies.c.applied_at.desc(), _policies.c.policy_version.desc())
+                .limit(1)
+                .scalar_subquery()
+                .label("due_at"),
+            )
+            .outerjoin(_photos, _photos.c.complaint_id == _complaints.c.id)
+            .outerjoin(_units, _units.c.id == _complaints.c.administrative_unit_id)
+            .where(_complaints.c.complaint_id.in_(complaint_ids))
+        )
+        async with self._db.session_scope() as (session, _):
+            rows = (await session.execute(stmt)).mappings()
+            return {row["complaint_id"]: row for row in rows}
 
     async def complaint_details(self, complaint_id: str) -> RowMapping | None:
         """Sharing, votes and photo details of one complaint. The caller checks access."""
@@ -332,6 +491,8 @@ class PostgresCommunityRepository:
                 _shared().label("is_shown"),
                 _UP.label("upvotes"),
                 _DOWN.label("downvotes"),
+                _check_count(True).label("fix_yes"),
+                _check_count(False).label("fix_no"),
                 _flag_count().label("flags"),
                 _photos.c.latitude,
                 _photos.c.longitude,

@@ -17,7 +17,6 @@ from app.channels.whatsapp.client import (
     WhatsAppRateLimitError,
 )
 from app.channels.whatsapp.handlers import parse_whatsapp_webhook_payload
-from app.channels.whatsapp.templates import whatsapp_unsupported_media_message
 from app.core.config import Settings
 from app.core.security import (
     ActorContext,
@@ -220,7 +219,6 @@ def test_whatsapp_signature_and_payload_parsing() -> None:
     assert msgs[0].external_message_id == "wamid.msg.1"
     assert msgs[0].original_message == "Water leak in hostel bathroom"
     assert msgs[1].unsupported_media_type == "audio"
-    assert "Audio, voice notes" in whatsapp_unsupported_media_message(Language.EN)
     assert len(statuses) == 1
     assert statuses[0].status == NotificationDeliveryStatus.DELIVERED
 

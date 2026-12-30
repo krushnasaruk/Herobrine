@@ -116,7 +116,7 @@ def test_demo_staff_own_tasks_loops_and_escalations(
     assert applied.is_success, applied.text
     first, again = _seed(client)
     assert first["staff"] == 2 * first["departments"] >= 4
-    assert first["assignments"] == 17
+    assert first["assignments"] == 81
     assert (again["staff"], again["assignments"]) == (0, 0)
 
     case = _submit(client, "extension-citizen", "Station road, Loha")

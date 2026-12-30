@@ -8,11 +8,14 @@ import '../samples.dart';
 import '../state.dart';
 import '../style.dart';
 import 'area.dart';
+import 'fixed.dart';
 import 'post.dart';
 import 'sample_row.dart';
+import 'share.dart';
 import 'shell.dart';
+import 'votes.dart';
 
-/// The area feed: complaints that neighbours chose to share, newest first.
+/// The area: its biggest problem, its numbers, what was fixed and what still waits.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -22,11 +25,19 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late final app = AppScope.of(context);
+  final _waiting = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => app.feed.refresh(FeedSort.newest));
+    WidgetsBinding.instance.addPostFrameCallback((_) => app.feed.refreshHome());
+  }
+
+  void _showWaiting() {
+    final target = _waiting.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 300));
+    }
   }
 
   @override
@@ -35,127 +46,363 @@ class _HomeScreenState extends State<HomeScreen> {
     child: ListenableBuilder(
       listenable: Listenable.merge([app.feed, app.session]),
       builder: (context, _) {
-        final feed = app.feed, page = feed.page(FeedSort.newest);
+        final feed = app.feed, page = feed.page(FeedSort.waiting);
         final area = app.session.profile?.area;
+        // The area is gone for one moment while the user signs out.
         if (area == null) return const SizedBox();
-        // A new area empties the list while this screen stays open.
+        // The list is empty again after the area changed.
         if (!page.loaded && !page.loading && page.error == null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => feed.refresh(FeedSort.newest));
+          WidgetsBinding.instance.addPostFrameCallback((_) => feed.refreshHome());
         }
+        final waiting = [for (final id in page.ids) feed.posts[id]!];
+        final top = [for (final id in feed.page(FeedSort.top).ids) feed.posts[id]!];
+        final fixed = [for (final id in feed.page(FeedSort.fixed).ids) feed.posts[id]!];
         final threads = app.session.samples;
-        final sampleCount = threads == null ? 0 : samples.length;
-        if (page.loaded && page.ids.isEmpty && sampleCount == 0) return _Empty(area);
-        return Column(
-          children: [
-            _AreaHeader(area, height: 104),
-            Expanded(
-              child: !page.loaded
-                  ? page.error != null
-                        ? CenterMessage.failed(
-                            page.error!.message,
-                            offline: page.error!.status == 0,
-                            retry: () => feed.refresh(FeedSort.newest),
-                          )
-                        : const Center(child: CircularProgressIndicator())
-                  : RefreshIndicator(
-                      onRefresh: () => feed.refresh(FeedSort.newest),
-                      child: ListView.builder(
-                        key: const PageStorageKey('feed'),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.zero,
-                        itemCount: page.ids.length + sampleCount + 1,
-                        itemBuilder: (context, i) {
-                          if (i < page.ids.length) return PostRow(feed.posts[page.ids[i]]!);
-                          final index = i - page.ids.length;
-                          if (threads != null && index < sampleCount) {
-                            return SampleRow(samples[index], threads);
-                          }
-                          if (page.error != null) {
-                            return TextButton(
-                              onPressed: () => feed.refresh(FeedSort.newest),
-                              child: Text(context.t('Could not load more. Try again')),
-                            );
-                          }
-                          if (!page.hasMore) return const SizedBox(height: 24);
-                          WidgetsBinding.instance.addPostFrameCallback(
-                            (_) => feed.loadMore(FeedSort.newest),
-                          );
-                          return const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(child: CircularProgressIndicator()),
-                          );
-                        },
+        final shown = threads == null ? const <SampleComplaint>[] : samples;
+        if (page.loaded && waiting.isEmpty && fixed.isEmpty && shown.isEmpty) return _Empty(area);
+        final hero = [...top, ...waiting].where((p) => p.hasPhoto && !isPast(p.status)).firstOrNull;
+        final summary = feed.summary;
+        return RefreshIndicator(
+          onRefresh: feed.refreshHome,
+          child: CustomScrollView(
+            key: const PageStorageKey('home'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _Hero(area, hero)),
+              if (page.error != null)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: CenterMessage.failed(
+                    page.error!.message,
+                    offline: page.error!.status == 0,
+                    retry: feed.refreshHome,
+                  ),
+                )
+              else if (!page.loaded)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else ...[
+                if (summary != null)
+                  SliverToBoxAdapter(child: _Numbers(summary, onWaiting: _showWaiting)),
+                if (fixed.isNotEmpty) SliverToBoxAdapter(child: _FixedStrip(fixed)),
+                if (summary != null) SliverToBoxAdapter(child: _Week(area, summary)),
+                SliverPadding(
+                  key: _waiting,
+                  padding: const EdgeInsets.fromLTRB(24, 32, 24, 0),
+                  sliver: SliverToBoxAdapter(child: _heading(context.t('Still waiting'))),
+                ),
+                if (waiting.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        context.t('Nothing is waiting here now.'),
+                        style: t16.copyWith(color: iron),
                       ),
                     ),
-            ),
-          ],
+                  ),
+                SliverList.builder(
+                  itemCount: waiting.length,
+                  itemBuilder: (_, i) => PostCard(waiting[i]),
+                ),
+                if (page.hasMore)
+                  SliverToBoxAdapter(
+                    child: TextButton(
+                      onPressed: page.loading ? null : () => feed.loadMore(FeedSort.waiting),
+                      child: Text(context.t('Show more')),
+                    ),
+                  ),
+                if (threads != null)
+                  SliverList.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) => SampleRow(shown[i], threads),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 24)),
+              ],
+            ],
+          ),
         );
       },
     ),
   );
 }
 
-class _AreaHeader extends StatelessWidget {
-  const _AreaHeader(this.area, {required this.height, this.photo = 'street'});
+Widget _heading(String text) => Semantics(header: true, child: Text(text, style: t20));
+
+class _Hero extends StatelessWidget {
+  const _Hero(this.area, this.post);
 
   final Area area;
-  final double height;
-  final String photo;
+  final Post? post;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: deep,
-      image: DecorationImage(image: AssetImage('assets/photos/$photo.jpg'), fit: BoxFit.cover),
-    ),
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: [0, 0.4, 1],
-          colors: [Color(0x991c3049), Color(0x661c3049), Color(0xf21c3049)],
+  Widget build(BuildContext context) {
+    final post = this.post;
+    final header = _AreaName(area);
+    if (post == null) return ColoredBox(color: ink, child: header);
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () => openPost(context, post.id),
+        child: AspectRatio(
+          aspectRatio: 1.08,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ServerPhoto(
+                '/community/posts/${post.id}/photo',
+                ratio: null,
+                rounded: false,
+                showTag: false,
+              ),
+              const Fade(top: true, height: 160),
+              const Fade(height: 180),
+              Align(alignment: Alignment.topCenter, child: header),
+              Positioned(
+                left: 24,
+                right: 24,
+                bottom: 16,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  spacing: 16,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (post.score > 0)
+                            Text(
+                              context.t('Most supported'),
+                              style: t14.copyWith(color: Colors.white),
+                            ),
+                          Text(
+                            context.t(post.title),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: t20.copyWith(color: Colors.white, fontSize: 24, height: 1.25),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Score(post.score, style: t32),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-      child: SafeArea(
-        bottom: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: height),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              spacing: 8,
+    );
+  }
+}
+
+class _AreaName extends StatelessWidget {
+  const _AreaName(this.area);
+
+  final Area area;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(area.name, style: t32.copyWith(color: Colors.white)),
-                      Text(
-                        area.isTaluka ? context.t('All villages and towns') : area.parentName ?? '',
-                        style: t16.copyWith(color: Colors.white),
-                      ),
-                    ],
-                  ),
-                ),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 48),
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white),
-                  ),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(builder: (_) => const AreaScreen()),
-                  ),
-                  child: Text(context.t('Change'), semanticsLabel: context.t('Change area')),
+                Text(area.name, style: t32.copyWith(color: Colors.white)),
+                Text(
+                  area.isTaluka ? context.t('All villages and towns') : area.parentName ?? '',
+                  style: t16.copyWith(color: Colors.white),
                 ),
               ],
             ),
           ),
+          const _ChangeArea(),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ChangeArea extends StatelessWidget {
+  const _ChangeArea();
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+    style: OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 48),
+      backgroundColor: const Color(0x6617191d),
+      foregroundColor: Colors.white,
+      side: const BorderSide(color: Colors.white),
+    ),
+    onPressed: () =>
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const AreaScreen())),
+    child: Text(context.t('Change'), semanticsLabel: context.t('Change area')),
+  );
+}
+
+/// Three numbers. Each opens the complaints behind it.
+class _Numbers extends StatelessWidget {
+  const _Numbers(this.summary, {required this.onWaiting});
+
+  final AreaSummary summary;
+  final VoidCallback onWaiting;
+
+  @override
+  Widget build(BuildContext context) {
+    final usual = summary.usualDays;
+    void showFixed() => openFixed(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 20, 12, 0),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _number(context, '${summary.fixedThisMonth}', 'Fixed this month', showFixed),
+            const VerticalDivider(width: 1, color: lineColor, indent: 6, endIndent: 6),
+            _number(
+              context,
+              usual == null ? '–' : days(context, usual),
+              usual == null ? 'Usual time: not enough data' : 'Usual time to fix',
+              showFixed,
+            ),
+            const VerticalDivider(width: 1, color: lineColor, indent: 6, endIndent: 6),
+            _number(context, '${summary.waiting}', 'Still waiting', onWaiting),
+          ],
         ),
+      ),
+    );
+  }
+
+  Widget _number(BuildContext context, String value, String label, VoidCallback onTap) => Expanded(
+    child: Semantics(
+      button: true,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              OneLine(value, style: t40),
+              Text(context.t(label), style: t14),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _FixedStrip extends StatelessWidget {
+  const _FixedStrip(this.posts);
+
+  final List<Post> posts;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 28),
+    child: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 24, right: 12),
+          child: Row(
+            children: [
+              Expanded(child: _heading(context.t('Fixed near you'))),
+              TextButton(onPressed: () => openFixed(context), child: Text(context.t('See all'))),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              for (final post in posts.take(8))
+                SizedBox(
+                  width: 176,
+                  child: Semantics(
+                    button: true,
+                    child: InkWell(
+                      borderRadius: radius,
+                      onTap: () => openPost(context, post.id),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          if (post.hasPhoto)
+                            ServerPhoto('/community/posts/${post.id}/photo', showTag: false)
+                          else
+                            NoPhoto(context.t('No photo'), ratio: 4 / 3),
+                          const SizedBox(height: 2),
+                          Text(context.t(post.title), style: t16b.copyWith(height: 1.3)),
+                          Text(
+                            fixedIn(context, post),
+                            style: t14.copyWith(color: good, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The week in one sentence. It stays in the app: the phone numbers are not verified.
+class _Week extends StatelessWidget {
+  const _Week(this.area, this.summary);
+
+  final Area area;
+  final AreaSummary summary;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 28, 24, 0),
+    child: Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: _heading(context.t('This week'))),
+              TextButton.icon(
+                onPressed: () => shareCard(
+                  context,
+                  ShareCard(
+                    intro: context.t('This week'),
+                    number: context.t('{} fixed', summary.fixedThisWeek),
+                    title: context.t('{} still waiting', summary.waiting),
+                    area: area.name,
+                    note: context.t('Prototype with sample data. Not a government service.'),
+                  ),
+                ),
+                icon: const AppIcon(Glyph.share, color: brand, size: 20),
+                label: Text(context.t('Share')),
+              ),
+            ],
+          ),
+          Text(
+            '${context.t('{} new', summary.newThisWeek)}, '
+            '${context.t('{} fixed', summary.fixedThisWeek)}, '
+            '${context.t('{} still waiting', summary.waiting)}.',
+          ),
+        ],
       ),
     ),
   );
@@ -169,7 +416,23 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CustomScrollView(
     slivers: [
-      SliverToBoxAdapter(child: _AreaHeader(area, height: 300, photo: 'tank')),
+      SliverToBoxAdapter(
+        child: SizedBox(
+          height: 320,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const Image(
+                image: AssetImage('assets/photos/tank.jpg'),
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+              ),
+              const Fade(top: true, height: 220),
+              Align(alignment: Alignment.topCenter, child: _AreaName(area)),
+            ],
+          ),
+        ),
+      ),
       SliverFillRemaining(
         hasScrollBody: false,
         child: Padding(
@@ -186,6 +449,8 @@ class _Empty extends StatelessWidget {
                 ),
                 style: t16.copyWith(color: iron),
               ),
+              const SizedBox(height: 8),
+              Text(context.t('The photo shows another place.'), style: t14),
               const Spacer(),
               const SizedBox(height: 24),
               FilledButton(
@@ -200,104 +465,43 @@ class _Empty extends StatelessWidget {
   );
 }
 
-/// One complaint in the feed, with its votes on the left.
-class PostRow extends StatelessWidget {
-  const PostRow(this.post, {super.key});
+/// One shared complaint in a list.
+class PostCard extends StatelessWidget {
+  const PostCard(this.post, {super.key});
 
   final Post post;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: lineColor)),
-    ),
-    child: InkWell(
-      onTap: () => openPost(context, post.id),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 16, 24, 16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 12,
-          children: [
-            SizedBox(width: 56, child: _Votes(post)),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 8,
-                  children: [
-                    Text(context.t(post.title), style: t16b),
-                    if (post.hasPhoto) ServerPhoto('/community/posts/${post.id}/photo'),
-                    Text(
-                      post.text,
-                      maxLines: post.hasPhoto ? 2 : 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      '${post.isOwn ? context.t('Your complaint') : ago(post.createdAt, locale: context.language)}  ·  '
-                      '${context.t(statusLabel(post.status))}',
-                      style: t14,
-                    ),
-                  ],
-                ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        InkWell(
+          borderRadius: radius,
+          onTap: () => openPost(context, post.id),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 4,
+            children: [
+              if (post.hasPhoto)
+                ServerPhoto('/community/posts/${post.id}/photo')
+              else
+                NoPhoto(context.t('No photo'), ratio: 3),
+              const SizedBox(height: 4),
+              Text(context.t(post.title), style: t20),
+              Text(post.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text(
+                '${post.isOwn ? context.t('Your complaint') : ago(post.createdAt, locale: context.language)}  ·  '
+                '${context.t(statusLabel(post.status))}',
+                style: t14,
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        VoteButtons(post),
+      ],
     ),
   );
-}
-
-class _Votes extends StatelessWidget {
-  const _Votes(this.post);
-
-  final Post post;
-
-  @override
-  Widget build(BuildContext context) {
-    final score = Text(
-      '${post.score}',
-      textAlign: TextAlign.center,
-      semanticsLabel: context.t('{} points', post.score),
-      style: t20.copyWith(color: post.myVote == 0 ? ink : brand),
-    );
-    if (!post.canVote) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Column(
-          children: [
-            score,
-            Text(context.t('votes'), style: t14),
-          ],
-        ),
-      );
-    }
-    return Column(children: [_arrow(context, 1), score, _arrow(context, -1)]);
-  }
-
-  Widget _arrow(BuildContext context, int value) {
-    final chosen = post.myVote == value;
-    return Semantics(
-      selected: chosen,
-      child: IconButton(
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        tooltip: value == 1 ? context.t('Upvote') : context.t('Downvote'),
-        onPressed: () => castVote(context, post, value),
-        icon: AppIcon(
-          value == 1 ? Glyph.up : Glyph.downvote,
-          size: 26,
-          color: chosen ? brand : iron,
-          filled: chosen,
-        ),
-      ),
-    );
-  }
-}
-
-/// Save a vote, or remove it when the same arrow is tapped again.
-Future<void> castVote(BuildContext context, Post post, int value) async {
-  final problem = await AppScope.of(context).feed.vote(post, post.myVote == value ? 0 : value);
-  if (problem != null && context.mounted) showMessage(context, problem);
 }

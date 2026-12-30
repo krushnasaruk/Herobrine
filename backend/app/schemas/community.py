@@ -65,6 +65,21 @@ class SetAreaRequest(BaseModel):
     unit_id: UUID
 
 
+class DetectAreaRequest(BaseModel):
+    """Place names that the phone found for its own position. No coordinates are sent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    places: list[Annotated[str, Field(max_length=120)]] = Field(max_length=6)
+    district: str = Field(max_length=120)
+
+
+class DetectAreaResponse(BaseModel):
+    """The stored area that the names mean, or nothing when it is not certain."""
+
+    area: CitizenArea | None
+
+
 class PublicTextPreviewRequest(BaseModel):
     """Complaint text to check before sending."""
 
@@ -95,6 +110,22 @@ class CommunityPost(BaseModel):
     my_vote: Literal[-1, 0, 1]
     is_own: bool
     has_photo: bool
+    # When the reporter confirmed the fix.
+    fixed_at: datetime | None
+    fix_yes: int
+    fix_no: int
+    my_fix_check: bool | None
+
+
+class AreaSummaryResponse(BaseModel):
+    """Numbers for the shared complaints of an area."""
+
+    fixed_this_month: int
+    # Middle value over 90 days. Empty when fewer than three were fixed.
+    usual_days: int | None
+    waiting: int
+    new_this_week: int
+    fixed_this_week: int
 
 
 class CommunityFeedResponse(BaseModel):
@@ -111,6 +142,14 @@ class VoteRequest(BaseModel):
     value: Literal[-1, 0, 1]
 
 
+class FixCheckRequest(BaseModel):
+    """True: it is fixed. False: it is not. Null removes the answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fixed: bool | None
+
+
 class CommunityComplaintResponse(BaseModel):
     """Receipt for a complaint sent from the app."""
 
@@ -125,6 +164,8 @@ class OwnComplaintCommunityResponse(BaseModel):
     upvotes: int
     downvotes: int
     has_photo: bool
+    fix_yes: int
+    fix_no: int
 
 
 class StaffRankedComplaint(BaseModel):
@@ -167,6 +208,8 @@ class StaffComplaintCommunityResponse(BaseModel):
     is_public: bool
     upvotes: int
     downvotes: int
+    fix_yes: int
+    fix_no: int
     photo: ComplaintPhotoDetails | None
 
 
@@ -176,3 +219,28 @@ class PhotoVisibilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hidden: bool
+
+
+class FieldCase(BaseModel):
+    """An open case in the officers' app."""
+
+    complaint_id: str
+    category_label: str
+    description: str
+    area_name: str | None
+    status: ComplaintStatus
+    created_at: datetime
+    due_at: datetime
+    upvotes: int
+    # Where the citizen took the photo. Empty for complaints without one.
+    latitude: float | None
+    longitude: float | None
+    is_protected: bool
+    review_pending: bool
+
+
+class FieldWorkResponse(BaseModel):
+    """Open cases of the caller's department, the earliest deadline first."""
+
+    department_name: str | None
+    items: list[FieldCase]

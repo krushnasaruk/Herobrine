@@ -1,15 +1,38 @@
 """Authenticated staff API for resolution evidence and supervisory review."""
 
+import asyncio
+from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, unquote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 
 from app.api.container import ServiceContainer
-from app.api.dependencies import get_container, require_canonical_roles
+from app.api.dependencies import get_container, get_photo_view, require_canonical_roles
 from app.core.errors import AppError, ServiceUnavailableError
+from app.core.photos import (
+    MAX_PHOTO_BYTES,
+    PhotoView,
+    check_capture,
+    clean_photo,
+    draw_geotag,
+    full_geotag,
+    place_label,
+)
 from app.core.security import ActorContext
+from app.infrastructure.postgres_community_repository import PostgresCommunityRepository
 from app.models.enums import CanonicalRole
 from app.models.execution import (
     MAX_EVIDENCE_BYTES,
@@ -18,6 +41,7 @@ from app.models.execution import (
     EvidenceRole,
     ExecutionWorkspace,
     PendingReviewPage,
+    PhotoCapture,
     ResolutionReview,
     SubmitResolutionReview,
 )
@@ -120,8 +144,28 @@ async def download_evidence(
     evidence_id: UUID,
     actor: StaffActor,
     service: ExecutionService,
+    container: Container,
+    view: Annotated[PhotoView, Depends(get_photo_view)],
 ) -> Response:
     item, content = await service.download(actor, complaint_id, evidence_id)
+    mark = item.verification
+    if mark is not None and mark.capture is not None and container.database_manager is not None:
+        # The stored file stays as it was sent; the geotag is drawn on the copy.
+        place = mark.capture
+        names = await PostgresCommunityRepository(container.database_manager).area_names(
+            complaint_id.strip().upper()
+        )
+        lines = full_geotag(
+            place_label(*names),
+            place.latitude,
+            place.longitude,
+            place.accuracy_m,
+            place.captured_at,
+        )
+        if mark.distance_m is not None:
+            lines.append(f"{mark.distance_m:.0f} m from the reported photo")
+        kind = "Completed" if item.role == "repair_after" else "Reported"
+        content = await asyncio.to_thread(draw_geotag, content, lines, kind=kind, view=view)
     return Response(
         content=content,
         media_type="application/octet-stream",
@@ -130,6 +174,41 @@ async def download_evidence(
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.post(
+    "/staff/complaints/{complaint_id}/completion",
+    response_model=ResolutionReview,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_completion(
+    complaint_id: str,
+    actor: StaffActor,
+    service: ExecutionService,
+    container: Container,
+    photo: Annotated[UploadFile, File()],
+    latitude: Annotated[float, Form(ge=-90, le=90, allow_inf_nan=False)],
+    longitude: Annotated[float, Form(ge=-180, le=180, allow_inf_nan=False)],
+    accuracy_m: Annotated[float, Form(ge=0, allow_inf_nan=False)],
+    captured_at: Annotated[datetime, Form()],
+    resolution_summary: Annotated[str, Form(min_length=5, max_length=3000)],
+    operation_id: Annotated[UUID, Form()],
+) -> ResolutionReview:
+    """Submit finished work with a photo from the place. A supervisor must check it."""
+    cid = complaint_id.strip().upper()
+    await service.authorize(actor, cid, action=ComplaintAccessAction.MANAGE)
+    taken = check_capture(captured_at, accuracy_m, container.clock.now_utc())
+    image = await asyncio.to_thread(clean_photo, await photo.read(MAX_PHOTO_BYTES + 1))
+    return await service.complete(
+        actor,
+        cid,
+        operation_id,
+        image,
+        PhotoCapture(
+            latitude=latitude, longitude=longitude, accuracy_m=accuracy_m, captured_at=taken
+        ),
+        SubmitResolutionReview(resolution_summary=resolution_summary),
     )
 
 

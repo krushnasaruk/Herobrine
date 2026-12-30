@@ -8,6 +8,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import Channel
+from app.models.incident_proofs import ProofMediaKind
 
 
 class NormalizedMessageKind(StrEnum):
@@ -16,7 +17,20 @@ class NormalizedMessageKind(StrEnum):
     COMMAND = "command"
     TEXT = "text"
     INTERACTIVE = "interactive"
+    MEDIA = "media"
     UNSUPPORTED = "unsupported"
+
+
+class NormalizedMedia(BaseModel):
+    """A photo, video or recording that the channel still has to download."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    media_id: str = Field(min_length=1, max_length=256)
+    kind: ProofMediaKind
+    mime_type: str
+    filename: str
+    is_voice_note: bool = False
 
 
 class NormalizedChannelMessage(BaseModel):
@@ -33,6 +47,7 @@ class NormalizedChannelMessage(BaseModel):
     command: str | None = None
     command_args: str = ""
     interactive_id: str | None = None
+    media: NormalizedMedia | None = None
     unsupported_media_type: str | None = None
     submission_timestamp: datetime
 
