@@ -83,9 +83,9 @@ export default function CitizenPreferencesPage() {
       {!prefs ? (
         !error && <ListSkeleton rows={3} label="Loading your settings" />
       ) : (
-        <form onSubmit={handleSave} className="max-w-[680px] space-y-10 text-[18px]">
+        <form onSubmit={handleSave} className="max-w-[680px] space-y-10 text-[16px]">
           <fieldset>
-            <legend className="mb-3 text-[22px] font-bold tracking-tight">Language of alerts</legend>
+            <legend className="mb-3 text-[22px] font-semibold tracking-[-0.025em]">Language of alerts</legend>
             <div className="flex flex-wrap gap-3">
               {LANGUAGES.map(([code, label]) => (
                 <label key={code} className="choice" lang={code}>
@@ -103,7 +103,7 @@ export default function CitizenPreferencesPage() {
           </fieldset>
 
           <fieldset>
-            <legend className="mb-1 text-[22px] font-bold tracking-tight">Where to tell you</legend>
+            <legend className="mb-1 text-[22px] font-semibold tracking-[-0.025em]">Where to tell you</legend>
             {(
               [
                 ["in_app_enabled", "On this website", "Under Alerts, when you are signed in"],

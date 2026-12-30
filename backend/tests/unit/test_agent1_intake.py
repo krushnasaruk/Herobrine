@@ -16,7 +16,7 @@ from app.ai.stt import SpeechTranscriptionResult, build_stt_provider
 from app.api.container import ServiceContainer, build_default_container
 from app.channels.telegram import handlers as telegram_handlers
 from app.channels.telegram.adapter import TelegramBotAdapter
-from app.channels.telegram.conversation import ConversationState
+from app.channels.telegram.conversation import ConversationSession, ConversationState
 from app.channels.telegram.handlers import (
     IncomingTelegramEvent,
     IncomingTelegramEventType,
@@ -138,7 +138,9 @@ async def test_second_message_during_triage_is_added_and_only_the_last_run_answe
     gate.release(first)
     assert await run1 == ()
     gate.release(combined)
-    assert len(await run2) == 1
+    review, proof_question = await run2
+    assert combined in review.text
+    assert "Do you have a photo or a video" in proof_question.text
     session = await container.conversation_store.get("1")
     assert session is not None
     assert session.description == combined
@@ -221,7 +223,7 @@ async def test_model_failure_falls_back_to_manual_selection_without_losing_the_t
     assert session is not None
     assert session.state == ConversationState.CATEGORY
     assert session.description == GARBAGE_MR
-    assert "मॅन्युअल" in actions[0].text
+    assert "जतन केलं आहे" in actions[0].text
 
 
 async def test_slow_triage_sends_one_working_notice(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,6 +237,35 @@ async def test_slow_triage_sends_one_working_notice(monkeypatch: pytest.MonkeyPa
         gate.release(GARBAGE_MR)
 
     await container.telegram_handler.handle_event(_event("1", GARBAGE_MR), on_progress=on_progress)
+    assert [n.text for n in notices] == [triage_working_message(Language.MR)]
+
+
+async def test_working_notice_uses_the_language_the_citizen_picked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(telegram_handlers, "_WORKING_NOTICE_AFTER_SECONDS", 0.01)
+    container = await _container()
+    now = container.clock.now_utc()
+    await container.conversation_store.save(
+        ConversationSession(
+            user_key="1",
+            state=ConversationState.DESCRIPTION,
+            intake_mode="ai",
+            language=Language.MR,
+            language_chosen=True,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    text = "Garbage has not been collected in our lane"
+    gate = _gate_provider(container, monkeypatch)
+    notices: list[OutgoingTelegramAction] = []
+
+    async def on_progress(action: OutgoingTelegramAction) -> None:
+        notices.append(action)
+        gate.release(text)
+
+    await container.telegram_handler.handle_event(_event("1", text), on_progress=on_progress)
     assert [n.text for n in notices] == [triage_working_message(Language.MR)]
 
 
@@ -327,17 +358,17 @@ class _FixedSTT:
         ),
         (
             SpeechTranscriptionResult(transcript="canned", provider_name="m", is_mock=True),
-            "Voice notes cannot be read right now",
+            "I cannot listen to voice notes right now",
             False,
         ),
         (
             ServiceUnavailableError("down", code="stt_unavailable"),
-            "Voice notes cannot be read right now",
+            "I cannot listen to voice notes right now",
             False,
         ),
         (
             ValidationAppError("quiet", code="empty_transcript"),
-            "could not make out that voice note",
+            "I could not hear that clearly",
             False,
         ),
     ],

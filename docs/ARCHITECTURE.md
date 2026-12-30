@@ -71,6 +71,8 @@ The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `compone
 
 `datasets/official/*.csv` to the adapter, to `MasterDataService` and `HistoricalImportService`, to PostgreSQL. The admin page uses the same services. Triage reads the active categories on each run, so new data takes effect at once.
 
+**Database distance:** each query is one round trip, about 150 ms from India to the current region (Tokyo). GET requests and read sessions therefore use autocommit (`backend/app/database/engine.py`), and independent lookups go through `gather_reads`. Writes keep real transactions. The website shows its last answer at once (`onCached` in `frontend/src/lib/api.ts`) and then refreshes it.
+
 ## 5. Trust boundaries
 
 | Boundary | Control |

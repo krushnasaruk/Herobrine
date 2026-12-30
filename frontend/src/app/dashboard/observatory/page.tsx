@@ -62,6 +62,7 @@ export default function AIObservatoryPage() {
   const [executions, setExecutions] = useState<ExecutionSummaryItem[]>([]);
   const [selectedExecutionId, setSelectedExecutionId] = useState<string>("");
   const [executionDetail, setExecutionDetail] = useState<ExecutionDetailResponse | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -73,10 +74,12 @@ export default function AIObservatoryPage() {
     try {
       const [topoRes, execRes] = await Promise.all([
         apiFetch<ObservatoryTopologyResponse>("/observability/topology", {
+          onCached: setTopology,
           token: session.accessToken,
           onUnauthorized: logout,
         }),
         apiFetch<ExecutionListResponse>("/observability/executions?limit=25", {
+          onCached: (res) => setExecutions(res.items),
           token: session.accessToken,
           onUnauthorized: logout,
         }),
@@ -104,15 +107,18 @@ export default function AIObservatoryPage() {
       return;
     }
     let cancelled = false;
+    setDetailFailed(false);
     void apiFetch<ExecutionDetailResponse>(
       `/observability/executions/${encodeURIComponent(selectedExecutionId)}`,
-      { token: session.accessToken, onUnauthorized: logout }
+      { token: session.accessToken, onUnauthorized: logout, onCached: setExecutionDetail }
     )
       .then((res) => {
         if (!cancelled) setExecutionDetail(res);
       })
       .catch(() => {
-        if (!cancelled) setExecutionDetail(null);
+        if (cancelled) return;
+        setExecutionDetail(null);
+        setDetailFailed(true);
       });
     return () => {
       cancelled = true;
@@ -185,6 +191,8 @@ export default function AIObservatoryPage() {
     return executionDetail.spans.filter((s) => s.component_id === selectedNodeId);
   }, [executionDetail, selectedNodeId]);
 
+  const slowest = Math.max(1, ...(executionDetail?.spans.map((s) => s.latency_ms ?? 0) ?? []));
+
   const nodeName = (id: string) =>
     topology?.nodes.find((n) => n.component_id === id)?.label ??
     humanize(id.replace(/^langgraph:/, ""));
@@ -193,7 +201,7 @@ export default function AIObservatoryPage() {
   return (
     <AppShell
       allowedRoles={["supervisor", "admin"]}
-      title="AI steps"
+      title="AI observatory"
       subtitle="Every step the system took on a complaint, so you can check why it suggested what it did."
     >
       {error && (
@@ -298,7 +306,7 @@ export default function AIObservatoryPage() {
             </div>
 
             <div
-              className="mt-5 overflow-auto rounded-[4px] border border-brand-200 bg-brand-tint"
+              className="mt-5 overflow-auto rounded-panel border border-brand-100 bg-surface"
               tabIndex={0}
               role="region"
               aria-label="Map of the steps. Scroll to see all of it."
@@ -327,8 +335,8 @@ export default function AIObservatoryPage() {
                       key={edge.edge_id}
                       d={`M ${x1} ${y1} C ${bend} ${y1}, ${bend} ${y2}, ${x2} ${y2}`}
                       fill="none"
-                      className={active ? "stroke-brand" : "stroke-line"}
-                      strokeWidth={active ? 4 : 1.5}
+                      className={active ? "stroke-brand" : "stroke-brand-300"}
+                      strokeWidth={active ? 2.5 : 1.25}
                       strokeDasharray={LINE_STYLES[RELATION_LINE[edge.relation_type] ?? 0].dash}
                       opacity={shown ? 1 : 0.15}
                     />
@@ -364,18 +372,18 @@ export default function AIObservatoryPage() {
                       <rect
                         width={NODE_WIDTH}
                         height={NODE_HEIGHT}
-                        rx={4}
-                        className={`${chosen ? "fill-brand-ink" : used ? "fill-brand-pale" : "fill-white"} ${
-                          broken ? "stroke-danger" : used || chosen ? "stroke-brand" : "stroke-line"
+                        rx={10}
+                        className={`${chosen ? "fill-ink" : used ? "fill-brand-pale" : "fill-white"} ${
+                          broken ? "stroke-danger" : chosen ? "stroke-ink" : used ? "stroke-brand" : "stroke-brand-200"
                         }`}
-                        strokeWidth={used || chosen || broken ? 2.5 : 1}
+                        strokeWidth={used || chosen || broken ? 1.75 : 1.25}
                       />
                       <text
                         x={14}
                         y={31}
                         fontSize={16}
                         fontWeight={600}
-                        className={chosen ? "fill-white" : "fill-brand-ink"}
+                        className={chosen ? "fill-white" : "fill-ink"}
                       >
                         {node.label.length > 25 ? `${node.label.slice(0, 24)}…` : node.label}
                       </text>
@@ -394,15 +402,15 @@ export default function AIObservatoryPage() {
               </svg>
             </div>
 
-            <ul className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-[16px] text-iron">
+            <ul className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-[14px] text-iron">
               <li className="flex items-center gap-2.5">
-                <span aria-hidden className="h-5 w-8 rounded-[4px] border-2 border-brand bg-brand-pale" />
+                <span aria-hidden className="h-4 w-7 rounded-[5px] border-[1.5px] border-brand bg-brand-pale" />
                 Used in this run
               </li>
               {LINE_STYLES.map((line) => (
                 <li key={line.label} className="flex items-center gap-2.5">
                   <svg aria-hidden width="36" height="4">
-                    <line x2="36" y1="2" y2="2" strokeWidth="2" strokeDasharray={line.dash} className="stroke-line" />
+                    <line x2="36" y1="2" y2="2" strokeWidth="2" strokeDasharray={line.dash} className="stroke-brand-300" />
                   </svg>
                   {line.label}
                 </li>
@@ -410,14 +418,32 @@ export default function AIObservatoryPage() {
             </ul>
           </section>
 
-          <div className="grid gap-x-16 gap-y-12 lg:grid-cols-2">
+          <div className="grid gap-x-12 gap-y-10 lg:grid-cols-2">
             <section>
               <SectionTitle>What happened in this run</SectionTitle>
+              {executionDetail && (
+                <div className="mt-4">
+                  <Facts
+                    items={[
+                      ["Started", formatDateTime(executionDetail.started_at)],
+                      ["Steps", executionDetail.spans.length],
+                      ["Tool calls", executionDetail.spans.filter((s) => s.component_type.includes("tool")).length],
+                      ["Measured time", `${executionDetail.spans.reduce((sum, s) => sum + (s.latency_ms ?? 0), 0)} ms`],
+                    ]}
+                  />
+                </div>
+              )}
               {!executionDetail ? (
-                <p className="mt-3 text-[17px] text-iron">Choose a run above to see its steps.</p>
+                <p className="mt-3 text-[15px] text-iron">
+                  {!selectedExecutionId
+                    ? "Choose a run above to see its steps."
+                    : detailFailed
+                      ? "This run could not be loaded. Choose it again to retry."
+                      : "Loading this run"}
+                </p>
               ) : (
                 <>
-                  <p className="mt-2 text-[17px] leading-7">
+                  <p className="mt-2 text-[15px] leading-6">
                     {humanize(executionDetail.status)}.{" "}
                     {executionDetail.human_review_required === null
                       ? "The rules were not checked in this run."
@@ -433,28 +459,40 @@ export default function AIObservatoryPage() {
                       </Link>
                     )}
                   </p>
-                  <ol className="mt-3 divide-y divide-brand-100 border-y border-brand-100">
+                  <ol className="mt-4 max-h-[640px] divide-y divide-brand-100 overflow-y-auto border-y border-brand-100">
                     {executionDetail.spans.map((span) => (
                       <li key={span.event_id}>
                         <button
                           type="button"
                           onClick={() => setSelectedNodeId(span.component_id)}
                           aria-pressed={selectedNodeId === span.component_id}
-                          className={`flex min-h-12 w-full cursor-pointer items-center justify-between gap-4 px-3 py-2.5 text-left text-[17px] ${
-                            selectedNodeId === span.component_id
-                              ? "bg-brand-100 font-semibold"
-                              : "hover:bg-brand-tint"
+                          className={`grid min-h-12 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-3 py-2.5 text-left text-[14px] leading-5 ${
+                            selectedNodeId === span.component_id ? "bg-brand-pale" : "hover:bg-surface"
                           }`}
                         >
-                          {nodeName(span.component_id)}
-                          <span className="shrink-0 text-[16px] font-normal text-iron tabular-nums">
+                          <span className="min-w-0">
+                            <span className="font-medium">{nodeName(span.component_id)}</span>
+                            <span className="block text-[13px] break-words text-iron">
+                              {[humanize(span.component_type), span.provider_name, span.model_name]
+                                .filter(Boolean)
+                                .join(" / ")}
+                            </span>
+                          </span>
+                          <span className={`text-right tabular-nums ${span.status === "failed" ? "text-danger" : "text-iron"}`}>
                             {span.status === "failed"
                               ? "Failed"
                               : span.latency_ms !== null
                                 ? `${span.latency_ms} ms`
                                 : humanize(span.status)}
                           </span>
-                        </button>
+                          {span.latency_ms !== null && (
+                            <span aria-hidden className="col-span-2 mt-2 h-1">
+                              <span
+                                className={`block h-full rounded-r-[2px] ${span.status === "failed" ? "bg-danger" : "bg-brand-300"}`}
+                                style={{ width: `${(span.latency_ms / slowest) * 100}%` }}
+                              />
+                            </span>
+                          )}                        </button>
                       </li>
                     ))}
                   </ol>
@@ -466,14 +504,14 @@ export default function AIObservatoryPage() {
               {!selectedNode ? (
                 <>
                   <SectionTitle>About a step</SectionTitle>
-                  <p className="mt-3 text-[17px] leading-7 text-iron">
+                  <p className="mt-3 text-[15px] leading-6 text-iron">
                     Choose a step in the map or the list to see what it does.
                   </p>
                 </>
               ) : (
                 <>
                   <SectionTitle>{selectedNode.label}</SectionTitle>
-                  <p className="mt-2 mb-6 max-w-[65ch] text-[17px] leading-7">{selectedNode.purpose}</p>
+                  <p className="mt-2 mb-6 max-w-[65ch] text-[15px] leading-6">{selectedNode.purpose}</p>
                   <Facts
                     items={[
                       ["State", HEALTH_LABEL[selectedNode.health] ?? humanize(selectedNode.health)],
@@ -491,13 +529,13 @@ export default function AIObservatoryPage() {
                         : []),
                     ]}
                   />
-                  <dl className="mt-6 space-y-3 text-[17px] leading-6">
+                  <dl className="mt-6 space-y-3 text-[15px] leading-6">
                     <div>
-                      <dt className="text-[15px] text-iron">Gets work from</dt>
+                      <dt className="text-[13px] text-iron">Gets work from</dt>
                       <dd>{names(selectedNode.upstream_ids, "Nothing, it is the first step")}</dd>
                     </div>
                     <div>
-                      <dt className="text-[15px] text-iron">Passes work to</dt>
+                      <dt className="text-[13px] text-iron">Passes work to</dt>
                       <dd>{names(selectedNode.downstream_ids, "Nothing, it is the last step")}</dd>
                     </div>
                   </dl>
@@ -529,12 +567,12 @@ export default function AIObservatoryPage() {
 
 function Values({ values }: { values: Record<string, unknown> }) {
   const entries = Object.entries(values);
-  if (entries.length === 0) return <p className="text-[16px] text-iron">Nothing was recorded.</p>;
+  if (entries.length === 0) return <p className="text-[14px] text-iron">Nothing was recorded.</p>;
   return (
-    <dl className="space-y-2.5 text-[16px] leading-6">
+    <dl className="space-y-2.5 text-[14px] leading-6">
       {entries.map(([key, value]) => (
         <div key={key}>
-          <dt className="text-[15px] text-iron">{humanize(key)}</dt>
+          <dt className="text-[13px] text-iron">{humanize(key)}</dt>
           <dd className="break-words">{showValue(value)}</dd>
         </div>
       ))}

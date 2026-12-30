@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
@@ -56,6 +57,30 @@ _NON_RETRYABLE_CODES = frozenset(
 )
 
 _ASKABLE_FIELDS = frozenset({"location", "reported_duration", "description", "language"})
+
+
+def _numbers(text: str) -> set[int]:
+    return {int(found) for found in re.findall(r"\d+", text)}  # also reads Devanagari digits
+
+
+def _ends_mid_word(summary: str, said: str) -> bool:
+    """Tell whether the last word is only the start of a word the citizen used."""
+    words = [word.strip(".,;:!?।\"'()").casefold() for word in summary.split()]
+    last = next((word for word in reversed(words) if word), "")
+    spoken = {word.strip(".,;:!?।\"'()").casefold() for word in said.split()}
+    return bool(last) and last not in spoken and any(word.startswith(last) for word in spoken)
+
+
+def _with_grounded_summary(
+    extraction: StructuredGrievanceExtraction, *sources: str | None
+) -> StructuredGrievanceExtraction:
+    """Use the citizen's own words when the summary adds a number or breaks off mid-word."""
+    said = " ".join(source for source in sources if source)
+    if _numbers(extraction.summary) <= _numbers(said) and not _ends_mid_word(
+        extraction.summary, said
+    ):
+        return extraction
+    return extraction.model_copy(update={"summary": (sources[0] or "").strip()[:500]})
 
 
 def _append_trace(
@@ -228,7 +253,12 @@ class TriageWorkflowNodes:
             metadata={"retries": retries},
         )
         return {
-            "extraction": result.parsed,
+            "extraction": _with_grounded_summary(
+                result.parsed,
+                state["original_message"],
+                prior.get("known_location"),
+                prior.get("known_duration"),
+            ),
             "retry_count": state.get("retry_count", 0) + retries,
             "prompt_tokens": state.get("prompt_tokens", 0) + usage.prompt_tokens,
             "completion_tokens": state.get("completion_tokens", 0) + usage.completion_tokens,
@@ -344,7 +374,7 @@ class TriageWorkflowNodes:
         if len(state["original_message"].strip()) < self._settings.complaint_description_min_length:
             missing.append("description")
         has_location = bool(known_location) or (
-            extraction.location.is_usable()
+            extraction.location.is_specific()
             and "Exact location" not in extraction.missing_information
         )
         if not has_location:

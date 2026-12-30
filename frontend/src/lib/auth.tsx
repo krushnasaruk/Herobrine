@@ -8,7 +8,7 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { API_BASE_URL, apiFetch } from "./api";
+import { API_BASE_URL, apiFetch, forgetAnswers } from "./api";
 import { applyRealtimeEvent, persistAuthSession, restoreAuthSession } from "./sessionState";
 import type { AuthSession, RealtimeEventPayload } from "./types";
 
@@ -43,6 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    forgetAnswers();
     setSessionState(null);
     persistAuthSession(null);
     setRealtimeConnected(false);
@@ -57,6 +58,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     let source: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let bump: ReturnType<typeof setTimeout> | undefined;
+    let latestSeq = 1;
 
     const connect = async () => {
       try {
@@ -90,9 +93,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 if (typeof oldest === "string") seenEventIds.delete(oldest);
               }
               setEvents((prev) => applyRealtimeEvent(prev, 0, payload, 25).events);
-              setEventSeq((prevSeq) =>
-                Math.max(prevSeq + 1, typeof payload.sequence === "number" ? payload.sequence : 1),
-              );
+              // One change sends several events. Pages reload once for all of them.
+              if (typeof payload.sequence === "number") latestSeq = Math.max(latestSeq, payload.sequence);
+              bump ??= setTimeout(() => {
+                bump = undefined;
+                setEventSeq((prevSeq) => Math.max(prevSeq + 1, latestSeq));
+              }, 1000);
             }
           } catch {
             // Ignore non-JSON keepalive frames
@@ -123,6 +129,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(retry);
+      clearTimeout(bump);
       source?.close();
     };
   }, [session?.accessToken]);

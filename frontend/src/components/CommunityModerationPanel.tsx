@@ -72,7 +72,7 @@ export function CommunityModerationPanel() {
   return (
     <section className="space-y-4">
       <SectionTitle>Community moderation queue</SectionTitle>
-      <p className="text-[16px] text-iron">
+      <p className="text-[14px] text-iron">
         Citizen comments, photos and false-report flags stay hidden from the public feed until an
         administrator reviews them. Reject photos that show faces, number plates or homes; a rejected
         photo is deleted. Decisions are audited and never close the underlying grievance.
@@ -80,9 +80,9 @@ export function CommunityModerationPanel() {
       {error && <Notice tone="error">{error}</Notice>}
       {notice && <Notice tone="success">{notice}</Notice>}
       {items.length === 0 ? (
-        <p className="text-[16px] text-iron">Nothing is waiting for review.</p>
+        <p className="text-[14px] text-iron">Nothing is waiting for review.</p>
       ) : (
-        <ul className="divide-y divide-brand-200 rounded border border-brand-200 bg-white">
+        <ul className="divide-y divide-brand-200 rounded-control border border-brand-200 bg-white">
           {items.map((item) => {
             const selectedReason = reasonById[item.id] ?? "public_safe";
             return (
@@ -97,7 +97,7 @@ export function CommunityModerationPanel() {
                   <CommunityPhoto path={`/community/moderation/${item.id}/photo`}
                     token={session?.accessToken} alt={`Resident photo ${item.id.slice(0, 8)} for review`} />
                 ) : (
-                  <p className="whitespace-pre-wrap text-[16px]">
+                  <p className="whitespace-pre-wrap text-[14px]">
                     {item.text || "No text supplied."}
                   </p>
                 )}

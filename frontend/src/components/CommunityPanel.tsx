@@ -103,7 +103,7 @@ export function CommunityPanel({ complaintId }: { complaintId: string }) {
             <img
               src={photoUrl}
               alt="The problem, photographed by the citizen"
-              className="mt-4 max-h-[520px] max-w-full rounded-[4px]"
+              className="mt-4 max-h-[520px] max-w-full rounded-panel"
             />
           ) : (
             <div className="skeleton mt-4 h-72" role="status" aria-label="Loading the photo" />
@@ -115,7 +115,7 @@ export function CommunityPanel({ complaintId }: { complaintId: string }) {
             </span>
             , within {Math.ceil(photo.accuracy_m)} m.
           </p>
-          <p className="text-[16px] text-iron">
+          <p className="text-[14px] text-iron">
             The phone reports the time and place. Neighbours do not see the location.
           </p>
         </>

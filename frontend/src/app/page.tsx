@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Ban,
   ChevronDown,
-  Diamond,
   EyeOff,
   ScrollText,
   UserCheck,
@@ -114,25 +113,25 @@ const SAFEGUARDS = [
     icon: Ban,
     title: "AI can never reject you",
     body: "The rules block automatic rejection for every complaint.",
-    className: "bg-brand text-white md:col-span-3",
+    className: "bg-ink text-white md:col-span-3",
   },
   {
     icon: UserCheck,
     title: "Sensitive cases go to a person",
     body: "Human review is mandatory.",
-    className: "bg-brand-pale text-brand-ink md:col-span-2",
+    className: "border border-brand-100 bg-white text-ink md:col-span-2",
   },
   {
     icon: EyeOff,
     title: "Your number stays masked",
     body: "Staff see a masked contact, not your full number.",
-    className: "border border-brand-200 bg-brand-tint text-brand-ink md:col-span-2",
+    className: "border border-brand-100 bg-white text-ink md:col-span-2",
   },
   {
     icon: ScrollText,
     title: "Every step is on record",
     body: "Each decision is written to a log that cannot be edited or deleted.",
-    className: "bg-brand-100 text-brand-ink md:col-span-3",
+    className: "bg-brand-pale text-ink md:col-span-3",
   },
 ];
 
@@ -194,9 +193,8 @@ function ReportButton() {
   return (
     <Link
       href="/track/new"
-      className="btn-primary flex h-[90px] w-full max-w-[395px] items-center justify-center gap-4 px-6 text-[22px] font-bold whitespace-nowrap"
+      className="btn-primary flex h-14 w-full max-w-[395px] items-center justify-center gap-3 px-7 text-[18px] font-semibold whitespace-nowrap md:w-auto"
     >
-      <Diamond aria-hidden className="size-5 shrink-0" fill="currentColor" />
       Start your report now
     </Link>
   );
@@ -204,7 +202,7 @@ function ReportButton() {
 
 export default function HomePage() {
   return (
-    <div className="landing relative min-h-[100dvh]">
+    <div className="landing relative min-h-[100dvh] bg-white">
       <RevealObserver />
       <SiteHeader />
 
@@ -230,9 +228,9 @@ export default function HomePage() {
 
         <section
           aria-label="What you can report"
-          className="ticker overflow-hidden border-y border-black/[0.06] py-3"
+          className="ticker overflow-hidden border-y border-brand-100 bg-white py-3"
         >
-          <div className="ticker-track flex w-max font-mono text-[12.8px] leading-4 tracking-[1.28px] text-black/60 uppercase">
+          <div className="ticker-track flex w-max text-[14px] leading-5 text-iron">
             {[0, 1, 2, 3, 4, 5].map((copy) => (
               <ul key={copy} aria-hidden={copy > 0} className="flex shrink-0">
                 {CATEGORIES.map((category) => (
@@ -248,11 +246,11 @@ export default function HomePage() {
           <div className="mt-6 grid gap-x-6 gap-y-10 md:grid-cols-2 lg:grid-cols-12">
             {REPORTS.map(({ src, alt, title, target, span }, i) => (
               <figure key={src} style={order(i % 3)} className={`reveal-text ${span} ${i === 0 ? "md:col-span-2" : ""}`}>
-                <div className="photo-drift relative h-[260px] overflow-hidden rounded-[4px] md:h-[340px] lg:h-[400px]">
+                <div className="photo-drift relative h-[260px] overflow-hidden rounded-panel md:h-[340px] lg:h-[400px]">
                   <Image src={src} alt={alt} fill sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover" />
                 </div>
                 <figcaption className="mt-4">
-                  <span className="block text-[22px] font-bold leading-tight tracking-[-0.015em]">{title}</span>
+                  <span className="block text-[22px] font-semibold leading-tight tracking-[-0.015em]">{title}</span>
                   <span className="mt-1 block text-iron">{target}</span>
                 </figcaption>
               </figure>
@@ -263,19 +261,19 @@ export default function HomePage() {
         <Journey />
         <Languages />
 
-        <section className="sensitive relative isolate overflow-hidden bg-brand-ink text-white">
+        <section className="sensitive relative isolate overflow-hidden bg-ink text-white">
           <div className="photo-drift absolute inset-0 -z-20">
             <Image src="/landing/street-lamp.jpg" alt="" fill sizes="100vw" className="object-cover" />
           </div>
-          <div aria-hidden className="absolute inset-0 -z-10 bg-brand-ink/75" />
+          <div aria-hidden className="absolute inset-0 -z-10 bg-ink/70" />
           <div className="mx-auto flex min-h-[80dvh] max-w-[1600px] flex-col justify-end px-4 py-16 md:px-12 md:py-24">
-            <h2 className="reveal-words max-w-[14em] text-[clamp(36px,5vw,76px)] font-bold leading-[1.05] tracking-[-0.025em]">
+            <h2 className="reveal-words max-w-[14em] text-[clamp(36px,5vw,76px)] font-semibold leading-[1.05] tracking-[-0.025em]">
               <Words text="Some complaints need extra care" />
             </h2>
             <p className="reveal-text mt-6 max-w-[56ch] text-[20px] leading-[30px]">
               A person always reviews these, and staff screens hide who you are. AI cannot close them.
             </p>
-            <ul className="mt-10 flex flex-wrap gap-x-10 gap-y-3 text-[20px] font-semibold text-brand-pale">
+            <ul className="mt-10 flex flex-wrap gap-x-10 gap-y-3 text-[20px] font-semibold text-white/80">
               {SENSITIVE.map((topic, i) => (
                 <li key={topic} style={order(i)} className="reveal-text">
                   {topic}
@@ -284,7 +282,7 @@ export default function HomePage() {
             </ul>
             <p className="mt-10">
               In immediate danger, do not wait for a complaint. Call{" "}
-              <a href="tel:112" className="font-bold underline underline-offset-4">
+              <a href="tel:112" className="font-semibold underline underline-offset-4">
                 112
               </a>
               .
@@ -300,14 +298,14 @@ export default function HomePage() {
                 <li
                   key={text}
                   style={order(i)}
-                  className="reveal-join flex items-center rounded-[4px] border border-brand-200 bg-brand-tint p-6 text-[20px] leading-[1.35] md:text-[26px]"
+                  className="reveal-join flex items-center rounded-panel border border-brand-200 bg-brand-tint p-6 text-[20px] leading-[1.35] md:text-[26px]"
                 >
                   {text}
                 </li>
               ))}
             </ul>
-            <div style={order(4)} className="reveal-scale flex flex-col justify-end gap-3 rounded-[4px] bg-brand p-7 text-white md:p-10">
-              <p className="text-[clamp(30px,3vw,46px)] font-bold leading-[1.08] tracking-[-0.02em]">
+            <div style={order(4)} className="reveal-scale flex flex-col justify-end gap-3 rounded-panel bg-ink p-7 text-white md:p-10">
+              <p className="text-[clamp(30px,3vw,46px)] font-semibold leading-[1.08] tracking-[-0.02em]">
                 Linked as one incident
               </p>
               <p className="max-w-[40ch]">
@@ -324,11 +322,11 @@ export default function HomePage() {
               <div
                 key={title}
                 style={order(i)}
-                className={`reveal-scale flex min-h-[220px] flex-col justify-between gap-8 rounded-[4px] p-7 md:min-h-[260px] ${className}`}
+                className={`reveal-scale flex min-h-[220px] flex-col justify-between gap-8 rounded-panel p-7 md:min-h-[260px] ${className}`}
               >
                 <Icon aria-hidden strokeWidth={1.5} className="size-9" />
                 <div>
-                  <h3 className="text-[24px] font-bold leading-tight tracking-[-0.015em] md:text-[28px]">
+                  <h3 className="text-[24px] font-semibold leading-tight tracking-[-0.015em] md:text-[28px]">
                     {title}
                   </h3>
                   <p className="mt-2 max-w-[60ch]">{body}</p>
@@ -341,7 +339,7 @@ export default function HomePage() {
         <section className="bg-brand-tint">
           <div className="mx-auto max-w-[1600px] px-4 py-16 md:px-12 md:py-24">
             <h2 className="landing-h2 reveal-text">All 16 talukas of Nanded district</h2>
-            <ul className="reveal-words mt-6 flex flex-wrap gap-x-[0.7em] text-[clamp(30px,4.6vw,72px)] font-bold leading-[1.18] tracking-[-0.025em] text-brand">
+            <ul className="reveal-words mt-6 flex flex-wrap gap-x-[0.7em] text-[clamp(30px,4.6vw,72px)] font-semibold leading-[1.18] tracking-[-0.03em]">
               {TALUKAS.map((name, i) => (
                 <li key={name} style={order(i)}>
                   {name}
@@ -349,7 +347,7 @@ export default function HomePage() {
               ))}
             </ul>
             <figure className="mt-12">
-              <div className="photo-drift reveal-scale relative aspect-[4/3] overflow-hidden rounded-[4px] md:aspect-[21/9]">
+              <div className="photo-drift reveal-scale relative aspect-[4/3] overflow-hidden rounded-panel md:aspect-[21/9]">
                 <Image
                   src="/landing/nanded-fields.jpg"
                   alt="Aerial view of green fields surrounded by brown flood water"
@@ -367,14 +365,14 @@ export default function HomePage() {
         </section>
 
         <section id="officers" className="mx-auto max-w-[1600px] px-4 py-16 md:px-12 md:py-24">
-          <div className="rounded-[4px] bg-brand-100 p-7 md:p-12">
-            <h2 className="reveal-text text-[28px] font-bold leading-tight tracking-[-0.015em] md:text-[40px]">
+          <div className="rounded-panel border border-brand-100 bg-white p-7 md:p-12">
+            <h2 className="reveal-text text-[28px] font-semibold leading-tight tracking-[-0.015em] md:text-[40px]">
               For officers and supervisors
             </h2>
             <dl className="mt-10 grid gap-8 md:grid-cols-[4fr_4fr_3fr] md:gap-12">
               {OFFICER_TOOLS.map(({ title, body }, i) => (
                 <div key={title} style={order(i)} className="reveal-text border-t-2 border-brand pt-5">
-                  <dt className="font-bold">{title}</dt>
+                  <dt className="font-semibold">{title}</dt>
                   <dd className="mt-2 max-w-[40ch] text-iron">{body}</dd>
                 </div>
               ))}
@@ -403,7 +401,7 @@ export default function HomePage() {
         </section>
 
         <section className="mx-auto grid max-w-[1600px] gap-8 px-4 py-16 md:px-12 md:py-24 lg:grid-cols-[7fr_5fr] lg:gap-12">
-          <div className="photo-drift reveal-scale relative aspect-[2/1] overflow-hidden rounded-[4px]">
+          <div className="photo-drift reveal-scale relative aspect-[2/1] overflow-hidden rounded-panel">
             <Image
               src="/landing/godavari-sunset.jpg"
               alt="Sunset over the Godavari river"
@@ -413,7 +411,7 @@ export default function HomePage() {
             />
           </div>
           <div className="flex flex-col justify-end">
-            <h2 className="reveal-words mb-8 text-[clamp(36px,4vw,60px)] font-bold leading-[1.05] tracking-[-0.025em]">
+            <h2 className="reveal-words mb-8 text-[clamp(36px,4vw,60px)] font-semibold leading-[1.05] tracking-[-0.025em]">
               <Words text="Your street. Your say." />
             </h2>
             <ReportButton />
@@ -421,10 +419,10 @@ export default function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-[rgb(222,226,230)] bg-brand pt-12 pb-6 text-white">
+      <footer className="bg-ink pt-12 pb-6 text-white">
         <div className="mx-auto flex max-w-[1600px] flex-col gap-8 px-4 text-base md:px-12 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-2xl font-bold tracking-tight">TakrarSetu</p>
+            <p className="text-[20px] font-semibold tracking-[-0.03em]">TakrarSetu</p>
             <p className="mt-2 max-w-[52ch]">
               A hackathon prototype for Nanded district. It uses synthetic data and is not an
               official government service.

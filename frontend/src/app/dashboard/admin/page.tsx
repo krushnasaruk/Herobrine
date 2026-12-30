@@ -174,11 +174,11 @@ export default function AdminConsolePage() {
             ]}
           />
 
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-x-16 gap-y-12 xl:grid-cols-2">
-            <section>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-10 xl:grid-cols-2">
+            <section className="panel">
               <SectionTitle>Departments</SectionTitle>
               {departments.length === 0 ? (
-                <p className="mt-3 text-[17px] leading-7 text-iron">
+                <p className="mt-3 text-[15px] leading-6 text-iron">
                   No departments yet, so complaints wait for a person. Import the list below.
                 </p>
               ) : (
@@ -207,10 +207,10 @@ export default function AdminConsolePage() {
               )}
             </section>
 
-            <section>
+            <section className="panel">
               <SectionTitle>Types of problem</SectionTitle>
               {categories.length === 0 ? (
-                <p className="mt-3 text-[17px] leading-7 text-iron">No types yet. Import the list below.</p>
+                <p className="mt-3 text-[15px] leading-6 text-iron">No types yet. Import the list below.</p>
               ) : (
                 <div className="mt-3 max-h-[560px] overflow-auto" tabIndex={0} role="region" aria-label="Types of problem">
                   <table className="data-table min-w-[560px]">
@@ -247,7 +247,7 @@ export default function AdminConsolePage() {
 
           <section>
             <SectionTitle>Update the lists</SectionTitle>
-            <p className="mt-1.5 max-w-[75ch] text-[17px] leading-7 text-iron">
+            <p className="mt-1.5 max-w-[75ch] text-[15px] leading-6 text-iron">
               Paste the approved CSV files. Checking changes nothing. Importing saves everything, or
               nothing if one row is wrong.
             </p>
@@ -270,7 +270,7 @@ export default function AdminConsolePage() {
               <div className="grid gap-6 lg:grid-cols-3">
                 {files.map((file) => (
                   <div key={file.id} className="flex flex-col">
-                    <label htmlFor={file.id} className="mb-1.5 block text-[17px] font-semibold">
+                    <label htmlFor={file.id} className="mb-1.5 block text-[15px] font-semibold">
                       {file.label}
                     </label>
                     <textarea
@@ -280,9 +280,9 @@ export default function AdminConsolePage() {
                       aria-describedby={`${file.id}-columns`}
                       value={file.value}
                       onChange={(e) => file.set(e.target.value)}
-                      className="input text-[16px]"
+                      className="input text-[14px]"
                     />
-                    <p id={`${file.id}-columns`} className="mt-2 text-[15px] leading-[21px] break-words text-iron">
+                    <p id={`${file.id}-columns`} className="mt-2 text-[13px] leading-[21px] break-words text-iron">
                       Columns: {file.columns}
                     </p>
                   </div>
@@ -316,7 +316,7 @@ export default function AdminConsolePage() {
                   {plural(importSummary.mappings_processed, "link")}.
                 </Notice>
                 {importSummary.errors.length > 0 && (
-                  <ul className="list-disc space-y-1 pl-5 text-[16px]">
+                  <ul className="list-disc space-y-1 pl-5 text-[14px]">
                     {importSummary.errors.map((item, idx) => (
                       <li key={idx}>
                         {humanize(item.dataset)}, row {item.row_number}, {item.field}: {item.message}
@@ -331,7 +331,7 @@ export default function AdminConsolePage() {
           <section>
             <SectionTitle>Rules versions</SectionTitle>
             {policyVersions.length === 0 ? (
-              <p className="mt-3 text-[17px] text-iron">No rules have been saved yet.</p>
+              <p className="mt-3 text-[15px] text-iron">No rules have been saved yet.</p>
             ) : (
               <div className="mt-3 overflow-x-auto" tabIndex={0} role="region" aria-label="Rules versions">
                 <table className="data-table min-w-[640px]">

@@ -76,7 +76,7 @@ async def test_cross_user_status_access_denied_in_service_and_telegram() -> None
             command="status",
         )
     )
-    assert "have not submitted any complaints" in list_b[0].text
+    assert "have not sent any complaints" in list_b[0].text
 
     # User B querying User A's exact ID receives safe non-enumerable denial
     lookup_b = await handler.handle_event(
@@ -269,7 +269,7 @@ async def test_html_injection_escaped_and_internal_errors_hidden_from_telegram_u
         )
     )
     assert "INTERNAL_DATABASE_SECRET_STRING" not in crash_reply[0].text
-    assert "unexpected error" in crash_reply[0].text.lower()
+    assert "something went wrong" in crash_reply[0].text.lower()
 
 
 def test_telegram_modules_have_no_import_time_side_effects() -> None:

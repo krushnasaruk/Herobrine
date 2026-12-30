@@ -30,7 +30,7 @@ export function HeroFilm({ children }: { children: ReactNode }) {
   }
 
   return (
-    <section className="hero relative isolate -mt-[72px] flex min-h-[100dvh] flex-col justify-end overflow-hidden bg-brand-ink text-white">
+    <section className="hero relative isolate -mt-[72px] flex min-h-[100dvh] flex-col justify-end overflow-hidden bg-ink text-white">
       <video
         ref={video}
         className="absolute inset-0 -z-20 size-full object-cover object-[42%_50%]"
@@ -52,7 +52,7 @@ export function HeroFilm({ children }: { children: ReactNode }) {
       <div aria-hidden className="hero-scrim absolute inset-0 -z-10" />
 
       <div className="mx-auto w-full max-w-[1600px] px-4 pt-24 pb-8 md:px-12 md:pb-12">
-        <h1 className="text-[clamp(46px,8.2vw,132px)] font-bold leading-[0.98] tracking-[-0.035em]">
+        <h1 className="text-[clamp(46px,8.2vw,132px)] font-semibold leading-[0.98] tracking-[-0.035em]">
           <span className="sr-only">{SHOTS.map(({ title }) => title).join(" ")}</span>
           <span aria-hidden key={shot} className="block min-h-[1.96em] max-w-[10em] content-end">
             {SHOTS[shot].title.split(" ").map((word, i) => (

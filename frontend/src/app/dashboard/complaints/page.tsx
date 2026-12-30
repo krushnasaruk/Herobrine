@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { STAFF_STATUS, formatDate, plural, shortCategory } from "@/lib/format";
 import { useMasterLists } from "@/lib/masterLists";
 import { Channel, ComplaintStatus, StaffComplaintListItem } from "@/lib/types";
+import { SHOW_PRACTICE_DATA } from "@/lib/practice-data";
 
 const STATUS_CHOICES: ComplaintStatus[] = [
   "awaiting_review",
@@ -45,7 +46,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(params.get("q") ?? "");
   const [statusFilter, setStatusFilter] = useState(params.get("status") ?? "");
   const [channelFilter, setChannelFilter] = useState<Channel | "">("");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -94,6 +95,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
         {
           token: session.accessToken,
           onUnauthorized: logout,
+          onCached: (previous) => setItems(previous.items),
         },
       );
       if (request !== latestRequest.current) return;
@@ -210,7 +212,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
               onChange={(value) => setChannelFilter(value as Channel | "")}
             />
           </Field>
-          <label className="flex min-h-12 cursor-pointer items-center gap-3 text-[17px]">
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 text-[15px]">
             <input
               type="checkbox"
               className="size-6 shrink-0 accent-brand"
@@ -233,7 +235,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
       ) : (
         <section>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <h2 role="status" className="text-[26px] leading-8 font-bold tracking-tight">
+            <h2 role="status" className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
               {items.length === 100 ? "Newest 100 complaints" : plural(items.length, "complaint")}
             </h2>
             {filtered && (
@@ -248,7 +250,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
           </div>
 
           {items.length === 0 ? (
-            <p className="mt-3 max-w-[60ch] text-[18px] leading-7 text-iron">
+            <p className="mt-3 max-w-[60ch] text-[16px] leading-6 text-iron">
               {filtered
                 ? "Nothing matches these filters. Clear them to see every complaint."
                 : "No complaints yet. New ones appear here as citizens report them."}
@@ -262,7 +264,7 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
                     <th scope="col">Department</th>
                     <th scope="col">Status</th>
                     <th scope="col">Target</th>
-                    <th scope="col">Late risk</th>
+                    {SHOW_PRACTICE_DATA && <th scope="col">Late risk</th>}
                     <th scope="col">Sent</th>
                   </tr>
                 </thead>
@@ -272,12 +274,12 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
                       <td>
                         <Link
                           href={`/dashboard/complaints/${row.complaint_id}`}
-                          className="text-[17px] font-semibold underline-offset-4 hover:underline"
+                          className="text-[15px] font-semibold underline-offset-4 hover:underline"
                         >
                           {categoryName(row.category_code, row.category_label)}
                         </Link>
                         <div className="text-iron">
-                          {row.location}, <span className="tabular-nums">{row.complaint_id}</span>
+                          {row.location}, <span>{row.complaint_id}</span>
                         </div>
                         <div className="mt-1 md:hidden">
                           <StatusBadge value={row.status} />
@@ -306,9 +308,11 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
                           "On time"
                         )}
                       </td>
-                      <td>
-                        <RiskBadge value={row.sla_risk_level} />
-                      </td>
+                      {SHOW_PRACTICE_DATA && (
+                        <td>
+                          <RiskBadge value={row.sla_risk_level} />
+                        </td>
+                      )}
                       <td className="whitespace-nowrap">{formatDate(row.created_at)}</td>
                     </tr>
                   ))}

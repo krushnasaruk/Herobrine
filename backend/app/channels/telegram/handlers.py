@@ -12,12 +12,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from textwrap import shorten
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
 from app.ai.models import AIExecutionStatus, AITriageResult
+from app.ai.prompts.clarification import build_clarification_question
 from app.ai.providers.mock import detect_language_heuristic
 from app.ai.services.ai_triage_service import AITriageService
 from app.channels.intake_service import UnifiedChannelIntakeService
@@ -58,12 +60,14 @@ from app.channels.telegram.messages import (
     no_active_draft_message,
     proof_attached_to_complaint_message,
     proof_attached_to_draft_message,
+    proof_question_message,
     proof_ready_prompt,
     proof_upload_error_message,
     review_card_message,
     safe_internal_error_message,
     status_denied_or_not_found_message,
     status_empty_message,
+    tap_button_prompt,
     triage_welcome_prompt,
     triage_working_message,
     unsupported_message_type_prompt,
@@ -162,9 +166,7 @@ async def _working_notice(
         await asyncio.sleep(_WORKING_NOTICE_AFTER_SECONDS)
         if on_progress is not None:
             await on_progress(
-                OutgoingTelegramAction(
-                    chat_id=event.chat_id, text=triage_working_message(lang)
-                )
+                OutgoingTelegramAction(chat_id=event.chat_id, text=triage_working_message(lang))
             )
 
     task = asyncio.create_task(notify())
@@ -262,6 +264,8 @@ class TelegramUpdateHandler:
                 notice_lang, _ = detect_language_heuristic(
                     outcome.raw_message, fallback_hint=outcome.session_snapshot.language
                 )
+                if outcome.session_snapshot.language_chosen:
+                    notice_lang = outcome.session_snapshot.language or notice_lang
                 async with _working_notice(event, notice_lang, on_progress):
                     ai_result = await self._intake_service.run_channel_ai_triage(
                         channel=Channel.TELEGRAM,
@@ -299,7 +303,7 @@ class TelegramUpdateHandler:
                         # The citizen wrote again meanwhile. That run has the full text and
                         # will answer, so this older one stays silent.
                         return ()
-                    final_action = await self._finalize_ai_triage_flow(
+                    final_actions = await self._finalize_ai_triage_flow(
                         event,
                         session=latest.model_copy(update={"triage_token": None}),
                         result=ai_result,
@@ -308,7 +312,7 @@ class TelegramUpdateHandler:
                         known_duration=outcome.known_duration,
                         original_message=outcome.original_message,
                     )
-                    return (*outcome.leading_actions, final_action)
+                    return (*outcome.leading_actions, *final_actions)
             return outcome
         except ServiceUnavailableError:
             _telegram_logger.error(
@@ -443,6 +447,25 @@ class TelegramUpdateHandler:
         if event.event_type == IncomingTelegramEventType.UNSUPPORTED:
             return (await self._handle_unsupported(event, session=session, lang=lang),)
 
+        if (
+            session.state == ConversationState.LANGUAGE_SELECTION
+            and not session.return_to_confirmation
+            and self._starts_ai_conversation(event)
+        ):
+            # They told us the problem instead of tapping a language; the text shows which it is.
+            message = (event.text or "").strip()
+            return _PendingTelegramAITriage(
+                session_snapshot=session.model_copy(
+                    update={"state": ConversationState.DESCRIPTION, "intake_mode": "ai"}
+                ),
+                raw_message=message,
+                known_location=None,
+                known_duration=None,
+                asked_fields=(),
+                request_id=request_id,
+                original_message=message,
+            )
+
         return await self._handle_active_step(
             event,
             session=session,
@@ -450,13 +473,15 @@ class TelegramUpdateHandler:
             request_id=request_id,
         )
 
+    def _ai_can_talk(self) -> bool:
+        return self._ai_triage_service is not None and self._settings.is_ai_triage_active
+
     def _starts_ai_conversation(self, event: IncomingTelegramEvent) -> bool:
         """Return True when plain text from an idle citizen reads as a grievance to triage."""
         text = (event.text or "").strip()
         return (
             event.event_type == IncomingTelegramEventType.TEXT
-            and self._ai_triage_service is not None
-            and self._settings.is_ai_triage_active
+            and self._ai_can_talk()
             and self._settings.complaint_description_min_length
             <= len(text)
             <= self._settings.complaint_description_max_length
@@ -477,7 +502,7 @@ class TelegramUpdateHandler:
             fresh = ConversationSession(
                 user_key=event.user_key,
                 state=ConversationState.LANGUAGE_SELECTION,
-                intake_mode="manual",
+                intake_mode="ai" if self._ai_can_talk() else "manual",
                 submission_idempotency_key=uuid4().hex,
                 created_at=now,
                 updated_at=now,
@@ -679,6 +704,7 @@ class TelegramUpdateHandler:
         updated = session.model_copy(
             update={
                 "language": chosen,
+                "language_chosen": True,
                 "category_label": refreshed_label,
                 "updated_at": now,
             }
@@ -906,11 +932,11 @@ class TelegramUpdateHandler:
             )
             return clar_res if isinstance(clar_res, _PendingTelegramAITriage) else (clar_res,)
         if session.state == ConversationState.CATEGORY:
-            return (await self._step_category(event, session=session, lang=lang),)
+            return await self._step_category(event, session=session, lang=lang)
         if session.state == ConversationState.LOCATION:
-            return (await self._step_location(event, session=session, lang=lang),)
+            return await self._step_location(event, session=session, lang=lang)
         if session.state == ConversationState.URGENCY:
-            return (await self._step_urgency(event, session=session, lang=lang),)
+            return await self._step_urgency(event, session=session, lang=lang)
         if session.state == ConversationState.CONFIRMATION:
             return (
                 await self._step_confirmation(
@@ -971,6 +997,7 @@ class TelegramUpdateHandler:
                 update={
                     "state": ConversationState.CONFIRMATION,
                     "language": selected_lang,
+                    "language_chosen": True,
                     "category_label": refreshed_label,
                     "return_to_confirmation": False,
                     "updated_at": now,
@@ -984,6 +1011,7 @@ class TelegramUpdateHandler:
             update={
                 "state": ConversationState.DESCRIPTION,
                 "language": selected_lang,
+                "language_chosen": True,
                 "return_to_confirmation": False,
                 "updated_at": now,
             }
@@ -1095,20 +1123,26 @@ class TelegramUpdateHandler:
         *,
         session: ConversationSession,
         lang: Language,
-    ) -> OutgoingTelegramAction:
+    ) -> tuple[OutgoingTelegramAction, ...]:
         categories = await self._complaint_service.list_categories()
         if event.event_type != IncomingTelegramEventType.CALLBACK or not (
             event.callback_data
             and (event.callback_data.startswith("cat:") or event.callback_data.startswith("cat_h:"))
         ):
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=invalid_step_input_prompt(lang),
-                keyboard=category_keyboard(categories, lang),
-                callback_answer_text=(
-                    "Invalid option"
-                    if event.event_type == IncomingTelegramEventType.CALLBACK
-                    else None
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=(
+                        invalid_step_input_prompt(lang)
+                        if event.event_type == IncomingTelegramEventType.CALLBACK
+                        else tap_button_prompt(lang)
+                    ),
+                    keyboard=category_keyboard(categories, lang),
+                    callback_answer_text=(
+                        "Invalid option"
+                        if event.event_type == IncomingTelegramEventType.CALLBACK
+                        else None
+                    ),
                 ),
             )
 
@@ -1123,11 +1157,13 @@ class TelegramUpdateHandler:
             cat_code = event.callback_data.removeprefix("cat:")
             category = await self._complaint_service.resolve_category(cat_code)
         if category is None:
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=invalid_step_input_prompt(lang),
-                keyboard=category_keyboard(categories, lang),
-                callback_answer_text="Unknown category",
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=invalid_step_input_prompt(lang),
+                    keyboard=category_keyboard(categories, lang),
+                    callback_answer_text="Unknown category",
+                ),
             )
 
         now = self._clock.now_utc()
@@ -1149,7 +1185,11 @@ class TelegramUpdateHandler:
                 }
             )
             await self._store.save(updated)
-            return self._build_review_action(event.chat_id, updated, callback_answer="Updated")
+            if session.return_to_confirmation:
+                return (
+                    self._build_review_action(event.chat_id, updated, callback_answer="Updated"),
+                )
+            return await self._first_review(event, updated, callback_answer="Updated")
 
         assert_valid_transition(session.state, ConversationState.LOCATION)
         updated = session.model_copy(
@@ -1162,10 +1202,12 @@ class TelegramUpdateHandler:
             }
         )
         await self._store.save(updated)
-        return OutgoingTelegramAction(
-            chat_id=event.chat_id,
-            text=location_prompt(lang),
-            callback_answer_text="Category selected",
+        return (
+            OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=location_prompt(lang),
+                callback_answer_text="Category selected",
+            ),
         )
 
     async def _step_location(
@@ -1174,29 +1216,35 @@ class TelegramUpdateHandler:
         *,
         session: ConversationSession,
         lang: Language,
-    ) -> OutgoingTelegramAction:
+    ) -> tuple[OutgoingTelegramAction, ...]:
         if event.event_type == IncomingTelegramEventType.CALLBACK:
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=invalid_step_input_prompt(lang),
-                callback_answer_text="Text required",
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=invalid_step_input_prompt(lang),
+                    callback_answer_text="Text required",
+                ),
             )
         if event.event_type != IncomingTelegramEventType.TEXT:
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=unsupported_message_type_prompt(lang),
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=unsupported_message_type_prompt(lang),
+                ),
             )
 
         try:
             cleaned = self._complaint_service.validate_location(event.text or "")
         except ValidationAppError as exc:
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=validation_feedback(
-                    lang,
-                    error_code=exc.code,
-                    min_length=self._settings.complaint_location_min_length,
-                    max_length=self._settings.complaint_location_max_length,
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=validation_feedback(
+                        lang,
+                        error_code=exc.code,
+                        min_length=self._settings.complaint_location_min_length,
+                        max_length=self._settings.complaint_location_max_length,
+                    ),
                 ),
             )
 
@@ -1214,12 +1262,18 @@ class TelegramUpdateHandler:
                 update={
                     "state": ConversationState.CONFIRMATION,
                     "location": cleaned,
+                    # A summary written for another place must not stay on the complaint.
+                    "ai_summary": (
+                        session.ai_summary if session.location in {None, cleaned} else None
+                    ),
                     "return_to_confirmation": False,
                     "updated_at": now,
                 }
             )
             await self._store.save(updated)
-            return self._build_review_action(event.chat_id, updated)
+            if session.return_to_confirmation:
+                return (self._build_review_action(event.chat_id, updated),)
+            return await self._first_review(event, updated)
 
         assert_valid_transition(session.state, ConversationState.URGENCY)
         updated = session.model_copy(
@@ -1231,10 +1285,12 @@ class TelegramUpdateHandler:
             }
         )
         await self._store.save(updated)
-        return OutgoingTelegramAction(
-            chat_id=event.chat_id,
-            text=urgency_prompt(lang),
-            keyboard=urgency_keyboard(lang),
+        return (
+            OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=urgency_prompt(lang),
+                keyboard=urgency_keyboard(lang),
+            ),
         )
 
     async def _step_urgency(
@@ -1243,18 +1299,20 @@ class TelegramUpdateHandler:
         *,
         session: ConversationSession,
         lang: Language,
-    ) -> OutgoingTelegramAction:
+    ) -> tuple[OutgoingTelegramAction, ...]:
         if event.event_type != IncomingTelegramEventType.CALLBACK or not (
             event.callback_data and event.callback_data.startswith("urg:")
         ):
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=invalid_step_input_prompt(lang),
-                keyboard=urgency_keyboard(lang),
-                callback_answer_text=(
-                    "Invalid option"
-                    if event.event_type == IncomingTelegramEventType.CALLBACK
-                    else None
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=invalid_step_input_prompt(lang),
+                    keyboard=urgency_keyboard(lang),
+                    callback_answer_text=(
+                        "Invalid option"
+                        if event.event_type == IncomingTelegramEventType.CALLBACK
+                        else None
+                    ),
                 ),
             )
 
@@ -1262,11 +1320,13 @@ class TelegramUpdateHandler:
         try:
             selected_urgency = UrgencyLevel(urg_code)
         except ValueError:
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=invalid_step_input_prompt(lang),
-                keyboard=urgency_keyboard(lang),
-                callback_answer_text="Unsupported urgency",
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=invalid_step_input_prompt(lang),
+                    keyboard=urgency_keyboard(lang),
+                    callback_answer_text="Unsupported urgency",
+                ),
             )
 
         now = self._clock.now_utc()
@@ -1280,7 +1340,7 @@ class TelegramUpdateHandler:
             }
         )
         await self._store.save(updated)
-        return self._build_review_action(event.chat_id, updated, callback_answer="Urgency selected")
+        return await self._first_review(event, updated, callback_answer="Urgency selected")
 
     async def _step_confirmation(
         self,
@@ -1425,6 +1485,29 @@ class TelegramUpdateHandler:
             callback_answer_text="Invalid option",
         )
 
+    async def _first_review(
+        self,
+        event: IncomingTelegramEvent,
+        session: ConversationSession,
+        *,
+        callback_answer: str | None = None,
+    ) -> tuple[OutgoingTelegramAction, ...]:
+        """Show the finished draft and ask for proof unless a photo or video is already there."""
+        review = self._build_review_action(event.chat_id, session, callback_answer=callback_answer)
+        has_picture = any(
+            proof.startswith(("Photo:", "Video:")) for proof in session.staged_proof_summaries
+        )
+        if self._proof_service is None or has_picture:
+            return (review,)
+        lang = session.language or Language.EN
+        return (
+            review,
+            OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=proof_question_message(lang, sensitive=bool(session.ai_identity_hiding)),
+            ),
+        )
+
     def _build_review_action(
         self,
         chat_id: str,
@@ -1452,9 +1535,7 @@ class TelegramUpdateHandler:
                 description=session.description,
                 location=session.location,
                 urgency=session.urgency,
-                original_message=session.original_message,
                 ai_summary=session.ai_summary,
-                missing_fields=session.missing_fields,
                 requires_human_review=bool(session.ai_requires_human_review),
                 identity_hiding_required=bool(session.ai_identity_hiding),
                 staged_proofs=session.staged_proof_summaries,
@@ -1565,49 +1646,6 @@ class TelegramUpdateHandler:
             original_message=session.original_message or base_text,
         )
 
-    async def _run_ai_triage_flow(
-        self,
-        event: IncomingTelegramEvent,
-        *,
-        session: ConversationSession,
-        raw_message: str,
-        known_location: str | None,
-        known_duration: str | None,
-        asked_fields: tuple[str, ...],
-        request_id: str | None,
-    ) -> OutgoingTelegramAction:
-        original_msg = session.original_message or raw_message
-        if self._ai_triage_service is None:
-            return await self._fallback_to_manual_category(
-                event,
-                session=session,
-                lang=session.language or Language.EN,
-                raw_message=raw_message,
-                original_message=original_msg,
-                known_location=known_location,
-            )
-        result = await self._intake_service.run_channel_ai_triage(
-            channel=Channel.TELEGRAM,
-            user_key=event.user_key,
-            message=raw_message,
-            language_hint=session.language,
-            known_location=known_location,
-            known_duration=known_duration,
-            clarification_count=session.clarification_count,
-            asked_fields=asked_fields,
-            ai_triage_override=self._ai_triage_service,
-            request_id=request_id,
-        )
-        return await self._finalize_ai_triage_flow(
-            event,
-            session=session,
-            result=result,
-            raw_message=raw_message,
-            known_location=known_location,
-            known_duration=known_duration,
-            original_message=original_msg,
-        )
-
     async def _finalize_ai_triage_flow(
         self,
         event: IncomingTelegramEvent,
@@ -1618,31 +1656,39 @@ class TelegramUpdateHandler:
         known_location: str | None,
         known_duration: str | None,
         original_message: str,
-    ) -> OutgoingTelegramAction:
+    ) -> tuple[OutgoingTelegramAction, ...]:
         now = self._clock.now_utc()
         original_msg = session.original_message or original_message
         if result is None:
-            return await self._fallback_to_manual_category(
-                event,
-                session=session,
-                lang=session.language or Language.EN,
-                raw_message=raw_message,
-                original_message=original_msg,
-                known_location=known_location,
+            return (
+                await self._fallback_to_manual_category(
+                    event,
+                    session=session,
+                    lang=session.language or Language.EN,
+                    raw_message=raw_message,
+                    original_message=original_msg,
+                    known_location=known_location,
+                ),
             )
-        detected_lang = result.detected_language
+        detected_lang = (
+            session.language
+            if session.language_chosen and session.language is not None
+            else result.detected_language
+        )
 
         if (
             result.status in {AIExecutionStatus.DISABLED, AIExecutionStatus.FALLBACK_TO_MANUAL}
             or result.fallback_to_manual
         ):
-            return await self._fallback_to_manual_category(
-                event,
-                session=session,
-                lang=detected_lang,
-                raw_message=raw_message,
-                original_message=original_msg,
-                known_location=known_location,
+            return (
+                await self._fallback_to_manual_category(
+                    event,
+                    session=session,
+                    lang=detected_lang,
+                    raw_message=raw_message,
+                    original_message=original_msg,
+                    known_location=known_location,
+                ),
             )
 
         extracted = result.extraction
@@ -1687,9 +1733,21 @@ class TelegramUpdateHandler:
                 }
             )
             await self._store.save(updated)
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=ai_clarification_prompt(detected_lang, result.clarification.question),
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=ai_clarification_prompt(
+                        detected_lang,
+                        build_clarification_question(
+                            field=result.clarification.field, language=detected_lang
+                        ),
+                        # Read back once; repeating it on every question is tiring.
+                        understood=(extracted_summary if result.clarification_count <= 1 else None),
+                        sensitive=bool(
+                            extracted is not None and extracted.sensitive_content_detected
+                        ),
+                    ),
+                ),
             )
 
         try:
@@ -1706,13 +1764,15 @@ class TelegramUpdateHandler:
                 }
             )
             await self._store.save(updated)
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=validation_feedback(
-                    detected_lang,
-                    error_code=exc.code,
-                    min_length=self._settings.complaint_description_min_length,
-                    max_length=self._settings.complaint_description_max_length,
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=validation_feedback(
+                        detected_lang,
+                        error_code=exc.code,
+                        min_length=self._settings.complaint_description_min_length,
+                        max_length=self._settings.complaint_description_max_length,
+                    ),
                 ),
             )
 
@@ -1761,12 +1821,14 @@ class TelegramUpdateHandler:
                 update={**base_updates, "state": ConversationState.CATEGORY}
             )
             await self._store.save(updated)
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=category_prompt(detected_lang),
-                keyboard=category_keyboard(
-                    await self._complaint_service.list_categories(),
-                    detected_lang,
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=category_prompt(detected_lang),
+                    keyboard=category_keyboard(
+                        await self._complaint_service.list_categories(),
+                        detected_lang,
+                    ),
                 ),
             )
 
@@ -1776,9 +1838,11 @@ class TelegramUpdateHandler:
                 update={**base_updates, "state": ConversationState.LOCATION}
             )
             await self._store.save(updated)
-            return OutgoingTelegramAction(
-                chat_id=event.chat_id,
-                text=location_prompt(detected_lang),
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=location_prompt(detected_lang),
+                ),
             )
 
         assert_valid_transition(session.state, ConversationState.CONFIRMATION)
@@ -1786,7 +1850,7 @@ class TelegramUpdateHandler:
             update={**base_updates, "state": ConversationState.CONFIRMATION}
         )
         await self._store.save(updated)
-        return self._build_review_action(event.chat_id, updated)
+        return await self._first_review(event, updated)
 
     async def _fallback_to_manual_category(
         self,
@@ -1849,6 +1913,24 @@ class TelegramUpdateHandler:
             text=f"{notice}\n\n{category_prompt(lang)}",
             keyboard=category_keyboard(await self._complaint_service.list_categories(), lang),
         )
+
+    @staticmethod
+    def _open_question(session: ConversationSession, lang: Language) -> str | None:
+        """Repeat what the citizen was being asked; None once the draft is ready to send."""
+        if session.state == ConversationState.CLARIFICATION:
+            return build_clarification_question(
+                field=session.pending_clarification_field or "description", language=lang
+            )
+        if session.state == ConversationState.DESCRIPTION:
+            return "" if session.description else None
+        questions = {
+            ConversationState.LANGUAGE_SELECTION: language_select_prompt,
+            ConversationState.CATEGORY: category_prompt,
+            ConversationState.LOCATION: location_prompt,
+            ConversationState.URGENCY: urgency_prompt,
+        }
+        question = questions.get(session.state)
+        return question(lang) if question else None
 
     async def _keyboard_for_state(
         self,
@@ -2022,11 +2104,7 @@ class TelegramUpdateHandler:
             else ConversationSession(
                 user_key=event.user_key,
                 state=ConversationState.DESCRIPTION,
-                intake_mode=(
-                    "ai"
-                    if (self._ai_triage_service is not None and self._settings.is_ai_triage_active)
-                    else "manual"
-                ),
+                intake_mode="ai" if self._ai_can_talk() else "manual",
                 language=session.language if session else None,
                 submission_idempotency_key=uuid4().hex,
                 created_at=now,
@@ -2063,7 +2141,9 @@ class TelegramUpdateHandler:
 
         all_staged = await self._proof_service.list_draft_proofs(draft_key)
         summaries = tuple(
-            f"{p.media_kind.capitalize()}: {p.decoded_analysis.summary[:100]}" for p in all_staged
+            f"{p.media_kind.capitalize()}: "
+            f"{shorten(p.decoded_analysis.summary, width=100, placeholder='...')}"
+            for p in all_staged
         )
         updated_session = base_session.model_copy(
             update={
@@ -2083,6 +2163,11 @@ class TelegramUpdateHandler:
                 ConversationState.CLARIFICATION,
                 ConversationState.LANGUAGE_SELECTION,
             }
+        ) or (
+            # A short spoken reply such as a place name answers the question that was asked.
+            bool((media.pre_transcribed_text or "").strip())
+            and updated_session.state
+            in {ConversationState.CLARIFICATION, ConversationState.LOCATION}
         )
         if can_advance_with_text:
             if updated_session.state == ConversationState.LANGUAGE_SELECTION:
@@ -2098,7 +2183,7 @@ class TelegramUpdateHandler:
                     summary=staged.decoded_analysis.summary,
                     count=len(all_staged),
                     max_count=MAX_INCIDENT_PROOFS_PER_COMPLAINT,
-                    needs_description=False,
+                    follow_up="",
                 ),
             )
             text_event = IncomingTelegramEvent(
@@ -2144,6 +2229,12 @@ class TelegramUpdateHandler:
                 count=len(all_staged),
                 max_count=MAX_INCIDENT_PROOFS_PER_COMPLAINT,
                 needs_description=needs_desc,
+                follow_up=self._open_question(updated_session, lang),
+            ),
+            keyboard=(
+                None
+                if updated_session.state == ConversationState.CONFIRMATION
+                else await self._keyboard_for_state(updated_session.state, lang)
             ),
         )
         if (

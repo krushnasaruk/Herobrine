@@ -11,6 +11,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.logging import APP_LOGGER_NAME, request_id_var
+from app.database.engine import read_only_request
 
 _REQUEST_ID_HEADER = "x-request-id"
 _SAFE_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -94,7 +95,12 @@ class RequestContextMiddleware:
             await send(message)
 
         try:
-            await self.app(scope, receive, send_with_request_id)
+            # Intake drafts are locked and saved even on GET, so they keep real transactions.
+            if scope.get("method") in {"GET", "HEAD"} and "/intake/" not in path:
+                with read_only_request():
+                    await self.app(scope, receive, send_with_request_id)
+            else:
+                await self.app(scope, receive, send_with_request_id)
         finally:
             duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
             _http_logger.info(

@@ -3,7 +3,7 @@ html:has(.landing) {
 }
 
 .landing {
-  color: #000000;
+  color: var(--color-ink);
   font-size: 18px;
   line-height: 27px;
 }
@@ -14,7 +14,8 @@ html:has(.landing) {
 .landing-h2 {
   font-size: 26.08px;
   line-height: 31.296px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .arrow {
   transition: transform 200ms ease;
@@ -41,29 +42,34 @@ html:has(.landing) {
   color: #ffffff;
 }
 .site-header[data-scrolled="false"] a:not(.btn-nav):hover {
-  color: #bee9f8;
+  color: #d9dce1;
 }
 .site-header[data-scrolled="false"] .btn-nav {
   background-color: #ffffff;
-  color: #1c3049;
+  color: #17191d;
 }
+/* One flat veil keeps the headline readable on every frame of the film. */
 .hero-scrim {
-  background:
-    linear-gradient(to top, rgb(28 48 73 / 0.88), rgb(28 48 73 / 0.35) 55%, transparent 80%),
-    linear-gradient(to right, rgb(28 48 73 / 0.7), transparent 65%),
-    linear-gradient(to bottom, rgb(28 48 73 / 0.75), transparent 140px);
+  background-color: rgb(23 25 29 / 0.58);
 }
+
 .btn-on-film,
 .btn-film {
   border: 1px solid #ffffff;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   color: #ffffff;
 }
+.btn-on-film {
+  background-color: transparent;
+}
+.btn-on-film:hover {
+  background-color: rgb(255 255 255 / 0.12);
+}
 .btn-film {
-  background-color: rgb(28 48 73 / 0.7);
+  background-color: rgb(23 25 29 / 0.7);
 }
 .btn-film:hover {
-  background-color: #1c3049;
+  background-color: #17191d;
 }
 .landing .hero :focus-visible,
 .landing .sensitive :focus-visible,

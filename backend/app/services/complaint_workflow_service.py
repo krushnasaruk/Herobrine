@@ -644,59 +644,67 @@ class ComplaintWorkflowService:
             )
             self._enforce_staff_department_scope(actor, record, decisions=decs)
 
+        is_sensitive, _, _ = _is_sensitive_or_review_protected(decs)
+
+        async def load_case_file() -> tuple[Any, ...]:
             comms = tuple(await self._comms.list_for_complaint(cleaned, citizen_visible_only=False))
             audits = tuple(await self._audit.list_entries(complaint_id=cleaned))
-
-            is_sensitive, _, _ = _is_sensitive_or_review_protected(decs)
-            sla_pred = None
-            if self._sla_service is not None:
-                try:
-                    workload = await self._sla_service.load_workload()
-                    sla_pred = await self._sla_service.predict_for_complaint(
-                        cleaned,
-                        actor_id=actor.actor_id,
-                        persist=False,
-                        workload=workload,
-                        complaint=record,
-                    )
-                except Exception:
-                    sla_pred = None
-
-            hist_evidence = None
-            if include_rag and self._retrieval_service is not None:
-                try:
-                    hist_evidence = await self._retrieval_service.retrieve_evidence(
-                        query_text=record.description,
-                        actor_id=actor.actor_id,
-                        caller_department_code=(
-                            actor.department_code
-                            if actor.role in {Role.OFFICER, Role.SUPERVISOR}
-                            else None
-                        ),
-                        category_code=record.category_code,
-                        locality=record.location,
-                        sensitive_mode=is_sensitive,
-                        complaint_id=cleaned,
-                    )
-                except Exception:
-                    hist_evidence = None
-
-            related = None
-            if self._duplicate_service is not None:
-                try:
-                    related = await self._duplicate_service.get_related_candidates(cleaned)
-                except Exception:
-                    related = None
-
             incidents = await self._list_incidents_for_complaint(cleaned)
-
             recs: tuple[Any, ...] = ()
             if self._prioritization_service is not None:
                 all_recs = await self._prioritization_service.list_recommendations(
                     limit=200, offset=0
                 )
                 recs = tuple(r for r in all_recs if r.complaint_id == cleaned)
+            return comms, audits, incidents, recs
 
+        async def load_sla() -> Any:
+            if self._sla_service is None:
+                return None
+            try:
+                return await self._sla_service.predict_for_complaint(
+                    cleaned,
+                    actor_id=actor.actor_id,
+                    persist=False,
+                    workload=await self._sla_service.load_workload(),
+                    complaint=record,
+                )
+            except Exception:
+                return None
+
+        async def load_evidence() -> Any:
+            if not include_rag or self._retrieval_service is None:
+                return None
+            try:
+                return await self._retrieval_service.retrieve_evidence(
+                    query_text=record.description,
+                    actor_id=actor.actor_id,
+                    caller_department_code=(
+                        actor.department_code
+                        if actor.role in {Role.OFFICER, Role.SUPERVISOR}
+                        else None
+                    ),
+                    category_code=record.category_code,
+                    locality=record.location,
+                    sensitive_mode=is_sensitive,
+                    complaint_id=cleaned,
+                )
+            except Exception:
+                return None
+
+        async def load_related() -> Any:
+            if self._duplicate_service is None:
+                return None
+            try:
+                return await self._duplicate_service.get_related_candidates(cleaned)
+            except Exception:
+                return None
+
+        # Access is checked above. These four do not depend on each other.
+        case_file, sla_pred, hist_evidence, related = await self._tx.gather_reads(
+            load_case_file, load_sla, load_evidence, load_related
+        )
+        comms, audits, incidents, recs = case_file
         return StaffComplaintDetail(
             record=record,
             masked_reporter_ref=mask_identifier(record.channel_user_ref),

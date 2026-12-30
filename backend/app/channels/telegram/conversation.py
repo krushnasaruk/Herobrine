@@ -157,6 +157,8 @@ class ConversationSession(BaseModel):
     state: ConversationState = ConversationState.IDLE
     intake_mode: Literal["manual", "ai"] = "manual"
     language: Language | None = None
+    # Set when the citizen picked the language, so a reply never switches away from it.
+    language_chosen: bool = False
     description: str | None = None
     original_message: str | None = None
     ai_summary: str | None = None

@@ -21,11 +21,22 @@ const STATUS_ICON: Record<string, LucideIcon> = {
   reopened: RotateCcw,
 };
 
+/** Green is finished, amber waits for someone, red went wrong, blue is moving. */
+const STATUS_TONE: Record<string, string> = {
+  awaiting_review: "text-warn",
+  clarification_requested: "text-warn",
+  awaiting_citizen_clarification: "text-warn",
+  resolved: "text-ok",
+  closed: "text-ok",
+  reopened: "text-danger",
+  escalated: "text-danger",
+};
+
 export function StatusBadge({ value }: { value: string }) {
   const Icon = STATUS_ICON[value] ?? CircleDashed;
   return (
     <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap">
-      <Icon aria-hidden className="size-[18px] shrink-0 text-brand" />
+      <Icon aria-hidden className={`size-4 shrink-0 ${STATUS_TONE[value] ?? "text-brand"}`} />
       {STAFF_STATUS[value] ?? humanize(value)}
     </span>
   );
@@ -40,7 +51,7 @@ export function RiskBadge({ value }: { value: string | null | undefined }) {
     <span
       className={`inline-flex items-center gap-1.5 whitespace-nowrap ${serious ? "font-semibold text-danger" : ""}`}
     >
-      {serious && <TriangleAlert aria-hidden className="size-[18px] shrink-0" />}
+      {serious && <TriangleAlert aria-hidden className="size-4 shrink-0" />}
       {humanize(value)}
     </span>
   );

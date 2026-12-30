@@ -44,7 +44,7 @@ export function Languages() {
         <h2 className="landing-h2 reveal-text">Write it the way you would say it</h2>
         <p
           lang={sample.lang}
-          className="mt-10 min-h-[3.9em] max-w-[20em] text-[36px] font-bold leading-[1.3] tracking-[-0.02em] text-brand-ink md:min-h-[2.6em] md:text-[64px]"
+          className="mt-10 min-h-[3.9em] max-w-[20em] text-[36px] font-semibold leading-[1.3] tracking-[-0.02em] text-ink md:min-h-[2.6em] md:text-[64px]"
         >
           {sample.text.split(" ").map((word, i) => (
             <span key={`${sample.lang}-${i}`}>

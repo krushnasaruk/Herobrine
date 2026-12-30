@@ -1,6 +1,6 @@
 # UI and UX Specification
 
-All screens share one design since 2026-12-24. This file fixes what the screens must do, and the brand values in code.
+All screens share one design, renewed on 2026-12-30. This file fixes what the screens must do, and the brand values in code.
 
 ## 1. Design goals
 
@@ -23,7 +23,7 @@ All screens share one design since 2026-12-24. This file fixes what the screens 
 | `/dashboard/complaints` | Officer | Search and filter | Built |
 | `/dashboard/complaints/[complaintId]` | Officer | One case with AI help and actions | Built, sentiment missing |
 | `/dashboard/community` | Officer | Open complaints ranked by neighbours' votes | Built |
-| `/dashboard/incidents` | Officer, supervisor | Duplicate groups | Built |
+| `/dashboard/incidents` | Officer, supervisor | Duplicate groups; example tab with made-up complaints | Built |
 | `/dashboard/supervisor` | Supervisor | SLA risk, workload, approvals | Built |
 | `/dashboard/admin` | Admin | Load data, view policy | Built |
 | `/dashboard/observatory` | Admin | AI runs, step by step | Built |
@@ -68,14 +68,16 @@ Rules:
 Order on the page:
 
 1. Case ID, status, time left, department.
-2. The citizen's own words, then the AI summary labelled as AI.
-3. Policy result: needs human review or not, and the reasons.
-4. AI confidence as a number and a word (high, medium, low).
-5. Sentiment (planned).
+2. The citizen's own words.
+3. Location, area, department, officer, citizen proofs.
+4. AI summary labelled as AI, and its confidence as a number and a word (high, medium, low).
+5. Policy result: needs human review or not, and the reasons.
 6. Similar past cases with outcome and similarity.
 7. Possible duplicates with the reason and a "Link" button.
 8. SLA risk with its main causes.
-9. Actions: ask the citizen, add a note, propose a fix, escalate.
+9. Messages and the full history.
+
+Actions and work orders sit beside this on wide screens and after it on phones.
 
 Masked identities show "Hidden for this category", not an empty field.
 
@@ -108,25 +110,11 @@ Masked identities show "Hidden for this category", not an empty field.
 - Page language is set for screen readers when the citizen changes language.
 - Motion stops when the device asks for reduced motion.
 
-## 9. Brand values in code
+## 9. Design system
 
-Defined in `frontend/src/app/globals.css`.
-
-| Token | Value | Use |
-|---|---|---|
-| `--color-brand` | `#2b5597` | Main buttons and links |
-| `--color-brand-ink` | `#1c3049` | Headings |
-| `--color-brand-deep` | `#244873` | Hover, dark areas |
-| `--color-brand-pale` | `#bee9f8` | Highlights |
-| `--color-brand-tint` | `#f6fbfe` | Section background |
-| `--color-iron` | `#4d5155` | Body text |
-
-Shared parts are in `frontend/src/components/`: `AppShell` (header, tabs, alerts), `ui` (notices, fields, figures, loading), `Progress`, `StatusBadge`.
-
-Rules for every screen: white base, one blue for actions, 4px corners, no shadows, lines instead of boxes.
+Editorial data dashboard: white canvas on light grey, big numbers, hairlines, one blue. Values and rules: [DESIGN-TOKENS.md](DESIGN-TOKENS.md).
 
 Dashboard figures: at most seven on a page. Each has a name, the number, what it counts, and where possible a link to the cases behind it. Say when a figure comes from synthetic data.
-
 ## 10. Images
 
 - Real district scenes: roads, water points, bus stands, government offices.

@@ -93,7 +93,7 @@ export default function ExecutionReview({
       {error && <Notice tone="error">{error}</Notice>}
 
       {workspace.evidence.length > 0 && (
-        <ul className="divide-y divide-slate-200">
+        <ul className="divide-y divide-brand-100">
           {workspace.evidence.map((item) => (
             <li key={item.evidence_id} className="flex items-center justify-between gap-4 py-2">
               <span className="min-w-0 break-all">
@@ -196,7 +196,7 @@ export default function ExecutionReview({
       )}
 
       {review && (
-        <div className="space-y-3 rounded border border-slate-200 p-4">
+        <div className="space-y-3 rounded-control border border-brand-100 p-4">
           <h3 className="font-semibold">
             {review.decision === "approved"
               ? "Verification approved"

@@ -489,7 +489,7 @@ class IncidentProofService:
         for idx, p in enumerate(proofs, start=1):
             label = p.media_kind.capitalize()
             line = f"Proof #{idx} ({label}): {p.decoded_analysis.summary}"
-            if p.decoded_analysis.transcript:
+            if p.decoded_analysis.transcript and p.media_kind != "audio":
                 line += f" | Spoken transcript: \"{p.decoded_analysis.transcript[:180]}\""
             proof_highlights.append(line)
 
@@ -504,14 +504,17 @@ class IncidentProofService:
             if detail.related_candidates is not None
             else 0
         )
-        hist_hits = (
-            detail.historical_evidence.results if detail.historical_evidence is not None else []
-        )
+        # Practice cases happened in other places at other times; they are not part of this one.
+        hist_hits = [
+            hit
+            for hit in (detail.historical_evidence.results if detail.historical_evidence else [])
+            if not hit.is_synthetic
+        ]
         precedent_note: str | None = None
         if hist_hits:
             top_hit = hist_hits[0]
             precedent_note = (
-                f"Closest precedent {top_hit.historical_case_id} "
+                f"A different, older case ({top_hit.historical_case_id}) "
                 f"({round((top_hit.combined_score or top_hit.similarity_score) * 100)}% match): "
                 f"{top_hit.resolution_summary or top_hit.summary}"
             )[:360]
@@ -527,21 +530,14 @@ class IncidentProofService:
             if protected
             else rec.ai_summary or redact_contact_details(rec.description[:280])
         )
-        proof_clause = (
-            f" Citizen attached {counts['total']} multimodal proof(s) "
-            f"({counts['photo']} photo, {counts['video']} video, {counts['audio']} audio) "
-            "decoded by AI."
-            if counts["total"] > 0
-            else " No media proofs attached yet."
+        kinds = ", ".join(
+            f"{counts[kind]} {word}"
+            for kind, word in (("photo", "photo"), ("video", "video"), ("audio", "voice/audio"))
+            if counts[kind]
         )
+        proof_clause = f" Proof sent by the citizen: {kinds}." if kinds else ""
         sla_pred = detail.sla_prediction
-        risk_clause = (
-            f" SLA risk is {sla_pred.risk_level.value} "
-            f"({round((sla_pred.sla_breach_probability or 0) * 100)}% breach probability)."
-            if sla_pred and sla_pred.sla_breach_probability is not None
-            else ""
-        )
-        exec_summary = f"{base_summary}{proof_clause}{risk_clause}"
+        exec_summary = f"{base_summary}{proof_clause}"
 
         if is_sensitive:
             verdict = (

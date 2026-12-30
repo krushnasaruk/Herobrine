@@ -258,6 +258,7 @@ def _row_to_session(row: RowMapping) -> ConversationSession:
         ),
         completed_complaint_id=payload.get("completed_complaint_id"),
         return_to_confirmation=bool(payload.get("return_to_confirmation", False)),
+        language_chosen=bool(payload.get("language_chosen", False)),
         pending_triage_token=payload.get("pending_triage_token"),
         staged_proof_summaries=tuple(
             str(item) for item in (payload.get("staged_proof_summaries") or ())
@@ -388,7 +389,7 @@ class PostgreSQLComplaintRepository:
                 )
 
                 try:
-                    async with session.begin_nested():
+                    async with self._db.savepoint(session):
                         row = (await session.execute(insert_stmt)).mappings().one()
                         return _row_to_complaint(row)
                 except IntegrityError as exc:
@@ -883,7 +884,7 @@ class PostgreSQLAuditSink:
             created_at=entry.timestamp,
         )
         try:
-            async with self._db.session_scope() as (session, _), session.begin_nested():
+            async with self._db.session_scope() as (session, _), self._db.savepoint(session):
                 await session.execute(stmt)
         except IntegrityError as exc:
             raise ValidationAppError(
@@ -999,6 +1000,7 @@ class PostgreSQLConversationStore:
             "urgency": session_model.urgency.value if session_model.urgency else None,
             "completed_complaint_id": session_model.completed_complaint_id,
             "return_to_confirmation": session_model.return_to_confirmation,
+            "language_chosen": session_model.language_chosen,
             "pending_triage_token": session_model.pending_triage_token,
             "staged_proof_summaries": list(session_model.staged_proof_summaries),
             "pending_proof_complaint_id": session_model.pending_proof_complaint_id,

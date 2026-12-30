@@ -84,14 +84,16 @@ export function RuntimePolicyAdmin({ onActivated }: { onActivated: () => Promise
   }
 
   return (
-    <section className="space-y-4">
+    <section className="panel space-y-4 text-[15px]">
       <SectionTitle>Runtime policy updates</SectionTitle>
-      <p>Active version {active?.version ?? "…"}</p>
+      <p className="text-iron">
+        Active version <span className="font-semibold text-ink">{active?.version ?? "…"}</span>
+      </p>
       {error && <Notice tone="error">{error}</Notice>}
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
-        <label className="block font-medium">
+        <label className="block text-[14px] font-medium">
           Bundle version
-          <select className="input" value={version} onChange={(event) => {
+          <select className="input mt-1.5 block max-w-[200px]" value={version} onChange={(event) => {
             setVersion(event.target.value);
             setPreview(null);
           }}>
@@ -100,10 +102,10 @@ export function RuntimePolicyAdmin({ onActivated }: { onActivated: () => Promise
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
           {FILES.map(([key, label]) => (
-            <label className="block font-medium" key={key}>
+            <label className="block text-[14px] font-medium" key={key}>
               {label}
               <input
-                type="file" className="input" accept=".csv,text/csv" required
+                type="file" className="input mt-1.5" accept=".csv,text/csv" required
                 disabled={busy}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];

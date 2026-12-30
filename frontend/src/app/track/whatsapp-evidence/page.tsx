@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { PublicFrame } from "@/components/PublicFrame";
 import { Notice } from "@/components/ui";
 import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
 import { apiFetch } from "@/lib/api";
@@ -144,8 +145,7 @@ export default function WhatsAppEvidencePage() {
   if (!ready) return <main className="page-width py-10">Loading evidence draft…</main>;
 
   return (
-    <main className="page-width space-y-5 py-10">
-      <h1 className="text-3xl font-bold">WhatsApp complaint evidence</h1>
+    <PublicFrame title="WhatsApp complaint evidence">
       {error && <Notice tone="error">{error}</Notice>}
       {waiting && error && draft && (
         <p role="status">Keep this page open. The complaint is sent by itself when you are back online.</p>
@@ -159,32 +159,32 @@ export default function WhatsAppEvidencePage() {
           <Link className="text-link" href={`/track/${receipt}`}>Track your complaint</Link>
         </>
       ) : draft ? (
-        <form className="max-w-xl space-y-4" onSubmit={(event) => {
+        <form className="max-w-xl space-y-5" onSubmit={(event) => {
           event.preventDefault();
           setWaiting(true);
           void send();
         }}>
           <p className="whitespace-pre-wrap">{draft.description}</p>
-          <label className="block">
+          <label className="block text-[15px] font-medium">
             Complaint category
-            <select className="input" required value={draft.category}
+            <select className="input mt-1.5" required value={draft.category}
               onChange={(event) => setDraft({ ...draft, category: event.target.value })}>
               <option value="">Choose a category</option>
               {categories.map(({ category_code, category_name }) =>
                 <option key={category_code} value={category_code}>{category_name}</option>)}
             </select>
           </label>
-          <label className="block">
+          <label className="block text-[15px] font-medium">
             Taluka
-            <select className="input" value={draft.geography}
+            <select className="input mt-1.5" value={draft.geography}
               onChange={(event) => setDraft({ ...draft, geography: event.target.value })}>
               <option value="">Choose a taluka if known</option>
               {units.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
-          <label className="block">
+          <label className="block text-[15px] font-medium">
             Location or nearest landmark
-            <input className="input" required minLength={2} value={draft.location}
+            <input className="input mt-1.5" required minLength={2} value={draft.location}
               onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
           </label>
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -242,7 +242,7 @@ export default function WhatsAppEvidencePage() {
           )}
           <PolicyQuestionInputs fields={fields} values={draft.answers} onChange={(key, value) =>
             setDraft({ ...draft, answers: { ...draft.answers, [key]: value } })} />
-          <label className="block">
+          <label className="block text-[15px] font-medium">
             Add a private photo
             <input type="file" accept="image/jpeg,image/png" capture="environment"
               disabled={draft.photos.length >= 3 || busy}
@@ -287,6 +287,6 @@ export default function WhatsAppEvidencePage() {
           })}>Open verified draft</button>
         </>
       ) : <p>Send RESUME in WhatsApp to request a fresh link.</p>}
-    </main>
+    </PublicFrame>
   );
 }

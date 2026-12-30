@@ -26,11 +26,13 @@ from app.worker import run_agent_jobs_until
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger = logging.getLogger(APP_LOGGER_NAME)
+    warm_up: asyncio.Task[None] | None = None
     container = getattr(app.state, "container", None)
     if isinstance(container, ServiceContainer):
         if container.database_manager is not None:
             try:
                 container.database_manager.initialize()
+                warm_up = asyncio.create_task(container.database_manager.warm_up())
                 await container.realtime_broker.initialize_cursor()
             except ServiceUnavailableError as exc:
                 logger.error(
@@ -62,6 +64,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             agent_jobs.cancel()
             with suppress(asyncio.CancelledError):
                 await agent_jobs
+        if warm_up is not None:
+            warm_up.cancel()
+            with suppress(asyncio.CancelledError):
+                await warm_up
         logger.info("Shutting down TakrarSetu backend service")
         if isinstance(container, ServiceContainer):
             await container.realtime_broker.aclose()

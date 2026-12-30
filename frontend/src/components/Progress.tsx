@@ -14,7 +14,7 @@ export function Progress({ status }: { status: string }) {
           <li
             key={name}
             aria-current={current ? "step" : undefined}
-            className={`border-t-4 pt-2.5 ${i <= step ? "border-brand" : "border-brand-200"} ${
+            className={`border-t-[3px] pt-2.5 ${i <= step ? "border-brand" : "border-brand-200"} ${
               current ? "font-semibold" : "text-iron"
             }`}
           >

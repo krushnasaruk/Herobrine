@@ -384,7 +384,7 @@ class PostgreSQLNotificationRepository:
                     .returning(*notifications_table.c)
                 )
                 try:
-                    async with session.begin_nested():
+                    async with self._db.savepoint(session):
                         row = (await session.execute(insert_stmt)).mappings().one()
                         return _row_to_notification(row)
                 except IntegrityError:

@@ -72,7 +72,16 @@ export function tokenResponseToSession(res: AuthTokenResponse): AuthSession {
   };
 }
 
-export interface ApiFetchOptions {
+// The last answer per account and address, in memory only. A page shows it at once while the
+// real request runs, so going back to a page never starts from an empty screen.
+const lastAnswers = new Map<string, unknown>();
+const MAX_ANSWERS = 60;
+
+export function forgetAnswers(): void {
+  lastAnswers.clear();
+}
+
+export interface ApiFetchOptions<T = unknown> {
   method?: string;
   token?: string | null;
   body?: unknown;
@@ -80,12 +89,17 @@ export interface ApiFetchOptions {
   signal?: AbortSignal;
   responseType?: "blob";
   onUnauthorized?: () => void;
+  /** Called at once with the previous answer to the same request, when there is one. */
+  onCached?: (previous: T) => void;
 }
 
 export async function apiFetch<T = unknown>(
   path: string,
-  options: ApiFetchOptions = {},
+  options: ApiFetchOptions<T> = {},
 ): Promise<T> {
+  const answerKey = options.onCached && options.token ? `${options.token} ${path}` : null;
+  if (answerKey && lastAnswers.has(answerKey)) options.onCached?.(lastAnswers.get(answerKey) as T);
+
   const url = path.startsWith("http")
     ? path
     : `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
@@ -137,6 +151,12 @@ export async function apiFetch<T = unknown>(
   if (!response.ok) {
     const err = parseApiErrorPayload(response.status, parsed);
     throw new ApiError(response.status, err.message, err.code, err.requestId);
+  }
+
+  if (answerKey) {
+    lastAnswers.delete(answerKey);
+    lastAnswers.set(answerKey, parsed);
+    if (lastAnswers.size > MAX_ANSWERS) lastAnswers.delete(lastAnswers.keys().next().value as string);
   }
 
   return parsed as T;

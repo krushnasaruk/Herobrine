@@ -25,6 +25,12 @@ _stt_logger = logging.getLogger(f"{APP_LOGGER_NAME}.stt")
 WHISPER_REPOSITORY = "Systran/faster-whisper-small"
 WHISPER_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
 
+# Names Whisper would otherwise spell by ear; a wrong place sends the crew to the wrong spot.
+PLACE_NAMES = (
+    "Nanded, Vazirabad, Shivaji Nagar, Taroda, CIDCO, Ardhapur, Bhokar, Biloli, Deglur, "
+    "Dharmabad, Hadgaon, Himayatnagar, Kandhar, Kinwat, Loha, Mahur, Mudkhed, Mukhed, Naigaon, Umri"
+)
+
 ALLOWED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
     {
         "audio/ogg",
@@ -295,6 +301,7 @@ class LocalWhisperSTTProvider:
             language=language_hint.value if language_hint else None,
             vad_filter=True,
             condition_on_previous_text=False,
+            hotwords=PLACE_NAMES,
         )
         if info.duration > self._max_duration:
             raise ValidationAppError(

@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Field, Notice } from "@/components/ui";
+import { Field, Notice, PillGroup } from "@/components/ui";
 import { ApiError, apiFetch, tokenResponseToSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { CHANNEL_LABEL, plural } from "@/lib/format";
@@ -18,6 +18,11 @@ const DEV_ROLES: Array<[Role, string]> = [
 ];
 
 type ModeTab = "staff" | "citizen" | "token";
+
+const WHO = [
+  ["citizen", "I reported a problem"],
+  ["staff", "I am staff"],
+] as const;
 
 const CONTACT: Record<Channel, { label: string; hint: string }> = {
   whatsapp: { label: "WhatsApp number", hint: "With the country code, for example 919812345678" },
@@ -185,8 +190,8 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="grid min-h-[100dvh] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      <div className="relative isolate flex min-h-[230px] flex-col justify-between bg-brand-ink px-4 py-7 text-white md:px-12 lg:min-h-0 lg:py-10">
+    <main className="grid min-h-[100dvh] bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="relative isolate flex min-h-[230px] flex-col justify-between bg-ink px-4 py-7 text-white md:px-12 lg:min-h-0 lg:py-10">
         <Image
           src="/portal/dusk-pole.jpg"
           alt=""
@@ -195,49 +200,33 @@ export default function LoginPage() {
           sizes="(min-width: 1024px) 48vw, 100vw"
           className="-z-20 object-cover"
         />
-        <div className="absolute inset-0 -z-10 bg-brand-ink/65" />
+        <div className="absolute inset-0 -z-10 bg-ink/65" />
         <Link
           href="/"
-          className="self-start text-2xl font-bold tracking-tight focus-visible:outline-white"
+          className="self-start text-[19px] font-semibold tracking-[-0.025em] focus-visible:outline-white"
         >
           TakrarSetu
         </Link>
-        <p className="max-w-[14ch] text-[40px] text-balance leading-[1.05] font-bold tracking-tight md:text-[60px]">
+        <p className="max-w-[14ch] text-[40px] text-balance leading-[1.05] font-semibold tracking-[-0.025em] md:text-[60px]">
           Track it until it is fixed.
         </p>
       </div>
 
       <div className="flex items-center px-4 py-10 md:px-12 lg:px-20">
         <div className="w-full max-w-[560px]">
-          <h1 className="text-[34px] leading-[1.08] font-bold tracking-tight md:text-[48px]">
+          <h1 className="text-[34px] leading-[1.08] font-semibold tracking-[-0.025em] md:text-[48px]">
             Sign in
           </h1>
 
-          <div className="mt-7 flex gap-7 border-b border-brand-200" role="group" aria-label="Who is signing in">
-            {(
-              [
-                ["citizen", "I reported a problem"],
-                ["staff", "I am staff"],
-              ] as const
-            ).map(([key, label]) => {
-              const active = key === "citizen" ? tab === "citizen" : tab !== "citizen";
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => switchTab(key)}
-                  className={`-mb-px min-h-12 cursor-pointer border-b-[3px] text-[18px] ${
-                    active ? "border-brand font-semibold" : "border-transparent text-iron"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
+          <div className="mt-7 flex">
+            <PillGroup
+              label="Who is signing in"
+              options={WHO}
+              value={tab === "citizen" ? "citizen" : "staff"}
+              onChange={switchTab}
+            />
           </div>
-
-          <div className="mt-8 space-y-6 text-[17px]">
+          <div className="mt-8 space-y-6 text-[16px]">
             {error && <Notice tone="error">{error}</Notice>}
 
             {tab === "citizen" && (
@@ -389,27 +378,19 @@ export default function LoginPage() {
             )}
           </div>
 
-          <section className="mt-8 rounded-[4px] border border-brand-200 bg-brand-100 p-5">
-            <h2 className="text-[17px] font-semibold">Developer sign-in (no password)</h2>
+          <section className="mt-8 rounded-panel border border-brand-100 bg-surface p-5">
+            <h2 className="text-[16px] font-semibold">Developer sign-in (no password)</h2>
             <p className="mt-1 text-[14px] text-iron">
               Local development shortcut. Backend refuses this outside development mode.
             </p>
             <div className="mt-3 flex flex-wrap gap-3">
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void handleDevLogin("supervisor")}
-                className="btn btn-primary min-h-11 px-4"
-              >
-                {loading ? "Signing in…" : "Instant Developer Login (Supervisor)"}
-              </button>
               {DEV_ROLES.map(([role, label]) => (
                 <button
                   key={role}
                   type="button"
                   disabled={loading}
                   onClick={() => void handleDevLogin(role)}
-                  className="btn btn-nav min-h-11 px-4"
+                  className="btn btn-ghost px-4"
                 >
                   {label}
                 </button>
