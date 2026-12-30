@@ -7,6 +7,7 @@ import contextlib
 import logging
 import signal
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
 from app.api.container import ServiceContainer, build_default_container
@@ -23,7 +24,23 @@ _worker_logger = logging.getLogger(f"{APP_LOGGER_NAME}.worker")
 
 
 async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
-    """Execute one deterministic background sweep iteration (reusable in tests and daemon)."""
+    """Execute one deterministic background sweep iteration (reusable in tests and daemon).
+
+    Each step runs even when an earlier one failed; the failures are raised at the end.
+    """
+    failed: list[str] = []
+
+    async def step(name: str, run: Callable[[], Awaitable[int]]) -> int:
+        try:
+            return await run()
+        except Exception as exc:
+            failed.append(name)
+            _worker_logger.error(
+                "Background worker step failed",
+                extra={"context": {"step": name, "error_type": type(exc).__name__}},
+            )
+            return 0
+
     reminders = follow_notices = 0
     still_relevant = None
     if container.database_manager is not None and container.settings.notifications_enabled:
@@ -35,33 +52,47 @@ async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
             notifications=container.notification_service,
             audit=container.audit_sink,
         )
-        reminders = await scheduler.sweep()
+        reminders = await step("citizen_reminders", scheduler.sweep)
         follows = FollowNotices(
             db=container.database_manager,
             clock=container.clock,
             notifications=container.notification_service,
         )
-        follow_notices = await follows.sweep()
+        follow_notices = await step("follow_notices", follows.sweep)
 
         async def still_relevant(notice: NotificationRecord) -> bool:
             return await scheduler.still_relevant(notice) and await follows.still_relevant(notice)
 
-    retried = await container.notification_service.retry_pending_notifications(
-        limit=50,
-        still_relevant=still_relevant,
-    )
-    if container.settings.duplicate_detection_enabled:
+    async def index_backlog() -> int:
         try:
             await container.duplicate_detection_service.index_backlog(actor_id="background_worker")
         except (EmbeddingProviderError, ServiceUnavailableError):
             _worker_logger.warning("Complaint embedding backfill deferred")
-    escalated = await container.complaint_workflow_service.sweep_escalations()
-    refreshed_recs = await container.prioritization_service.refresh_recommendations(
-        actor_id="background_worker",
+        return 0
+
+    async def refresh_recommendations() -> int:
+        return len(
+            await container.prioritization_service.refresh_recommendations(
+                actor_id="background_worker",
+            )
+        )
+
+    retried = await step(
+        "notification_retries",
+        lambda: container.notification_service.retry_pending_notifications(
+            limit=50,
+            still_relevant=still_relevant,
+        ),
     )
+    if container.settings.duplicate_detection_enabled:
+        await step("duplicate_index", index_backlog)
+    escalated = await step("escalations", container.complaint_workflow_service.sweep_escalations)
+    refreshed = await step("recommendations", refresh_recommendations)
     flushed_traces = 0
     if isinstance(container.observability_tracer, LangfuseCompatibleTracer):
-        flushed_traces = await container.observability_tracer.flush_async()
+        flushed_traces = await step("trace_export", container.observability_tracer.flush_async)
+    if failed:
+        raise RuntimeError(f"Worker steps failed: {', '.join(failed)}")
     container.ops_tracker.record_worker_heartbeat(status="healthy")
     snap = container.ops_tracker.snapshot()
     now = container.clock.now_utc()
@@ -76,13 +107,13 @@ async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
             last_heartbeat=now,
             iterations=iters,
             notifications_retried=retried,
-            recommendations_refreshed=len(refreshed_recs),
+            recommendations_refreshed=refreshed,
             updated_at=now,
         )
     )
     return {
         "notifications_retried": retried,
-        "recommendations_refreshed": len(refreshed_recs),
+        "recommendations_refreshed": refreshed,
         "traces_flushed": flushed_traces,
         "complaints_escalated": escalated,
         "citizen_reminders_queued": reminders,

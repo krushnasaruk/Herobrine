@@ -6,12 +6,12 @@ State after the work of 30 December 2026. State before it: [baseline](PS_EXTENSI
 
 ## 1. Revision and checks
 
-Branch `feat/complete-seven-extensions`, on top of commit `46c2ce5`. The list of changed files is at the end.
+Branch `feat/complete-seven-extensions`, on top of commit `46c2ce5`, merged with `main` at `0defff5` (PR #10). The list of changed files is at the end.
 
 | Check | Command | Result |
 |---|---|---|
-| Unit tests | `pytest tests/unit`, on a copy with only the files that belong in Git | 489 passed |
-| Database tests | `pytest tests/integration`, on real PostgreSQL | 121 passed |
+| Unit tests | `pytest tests/unit`, on a copy with only the files that belong in Git | 490 passed, after merging PR #10 |
+| Database tests | `pytest tests/integration`, on real PostgreSQL | 132 passed, after merging PR #10 |
 | Style and types | `ruff check app tests`, `mypy app` | Clean. `mypy` on the test files too shows 58 errors, mostly in older tests |
 | Website | `npm run lint`, `typecheck`, `test`, `build` | Clean, 16 tests |
 | Cloudflare proxy | `npm run typecheck`, `npm test` | Clean, 6 tests |
@@ -20,7 +20,7 @@ Branch `feat/complete-seven-extensions`, on top of commit `46c2ce5`. The list of
 | Policy V2 to V4 | `scripts/demo_runtime_policy.py` | Passed |
 | Links and buttons | Every `href` and `<button>` in `frontend/src` | Every link has a page, every button has an action |
 
-These checks ran with a simulated AI model, except where a row says otherwise. The GitHub workflows have not run yet, because nothing is pushed.
+These checks ran with a simulated AI model, except where a row says otherwise. The GitHub workflows had not run on this work when the report was written.
 
 ## 2. Problem statement
 
@@ -100,8 +100,9 @@ The brief asks for one local Qwen model and no paid AI. The team chose Gemini `g
 ## 7. Changed files
 
 - `.env.example`
-- `.github/workflows/ci.yml`
-- `.github/workflows/deploy.yml`
+- `.github/workflows/app.yml`
+- `docs/FEATURE_GUIDE.md`
+- `.github/workflows/ci-cd.yml`
 - `ARCH.md`
 - `backend/alembic/versions/0029_google_citizen_accounts.py`
 - `backend/app/api/dependencies.py`

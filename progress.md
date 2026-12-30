@@ -17,15 +17,16 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **PRs #5 to #8**: merged. #8 adds task owners, loop alerts, photo checks, automatic resend, dated hotspots, area from text, demo staff (`scripts/seed_demo_staff.py`), app in Marathi and Hindi.
 - **PR #9**: same-issue choice, reviewed incident photos, follow messages, recurrence explanations, one demo for all seven. Migration `0028_community_photos_follows`.
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
+- **Audit fixes**: status locking, department scope, sends, worker.
 - **Database**: faster reads; 13 of 15 Supabase connections.
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden; incident grouping example tab.
 - **Telegram**: talks with the AI after `/start`, asks for proof, reads voice; grounded summaries.
-- **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, collector and senior officer view, location checks, public pages, CI. Not committed yet.
+- **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, collector and senior officer view, location checks, public pages, CI.
 - **Owner's database**: at `0028`; needs `0029` and `seed_demo_staff.py`. Policy V2 to V4 not loaded.
 
 ## Verified
 
-- Backend: 489 unit and 121 database tests, `ruff`, `mypy app`.
+- Backend: 490 unit and 132 database tests, `ruff`, `mypy app`.
 - Frontend: types, lint, 16 tests, build. Proxy: 6 tests.
 - App: 14 tests, unchanged since.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
@@ -45,6 +46,6 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Next
 
-1. Owner tests.
+1. Finish the [automatic deployment](docs/DEPLOYMENT.md) setup (section 6); never run yet.
 2. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 3. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.

@@ -9,6 +9,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.models.complaint import ComplaintRecord
+from app.models.enums import ComplaintStatus
 from app.models.historical import HistoricalCaseRecord, IncidentRecord, ResolutionStatus
 from app.models.prediction import (
     PredictiveModelRunRecord,
@@ -48,6 +49,10 @@ class ComplaintPolicyContext:
     taluka: str | None
     sensitive: bool
     requires_human_review: bool
+
+
+# Complaints that wait for staff.
+IN_REVIEW = (ComplaintStatus.AWAITING_REVIEW, ComplaintStatus.UNDER_REVIEW)
 
 
 class PredictionRepository(Protocol):
@@ -111,14 +116,15 @@ class PredictionRepository(Protocol):
         """Retrieve a proactive recommendation by UUID."""
         ...
 
-    async def find_pending_recommendation(
+    async def find_standing_recommendation(
         self,
         *,
         recommendation_type: str,
         target_type: RecommendationTargetType,
         target_id: str,
+        reviewed_since: datetime | None = None,
     ) -> ProactiveRecommendationRecord | None:
-        """Find an active pending recommendation for idempotent rule emission."""
+        """Find one that is still pending, or that staff reviewed at or after reviewed_since."""
         ...
 
     async def list_recommendations(
@@ -148,6 +154,10 @@ class PredictionRepository(Protocol):
 
     async def list_all_complaints(self, *, limit: int = 2000) -> Sequence[ComplaintRecord]:
         """List submitted active/resolved complaints for analytics and prioritization."""
+        ...
+
+    async def list_complaints_in_review(self, *, limit: int) -> Sequence[ComplaintRecord]:
+        """List complaints that wait for staff, oldest first."""
         ...
 
     async def list_all_historical_cases(

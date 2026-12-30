@@ -11,7 +11,11 @@ from app.core.errors import ConflictError, NotFoundError
 from app.infrastructure.complaint_repository import InMemoryComplaintRepository
 from app.infrastructure.historical_repository import InMemoryHistoricalRepository
 from app.infrastructure.policy_repository import InMemoryPolicyRepository
-from app.interfaces.prediction import ComplaintPolicyContext, HistoricalWorkloadSummary
+from app.interfaces.prediction import (
+    IN_REVIEW,
+    ComplaintPolicyContext,
+    HistoricalWorkloadSummary,
+)
 from app.models.complaint import ComplaintRecord
 from app.models.historical import HistoricalCaseRecord, IncidentRecord
 from app.models.prediction import (
@@ -126,17 +130,25 @@ class InMemoryPredictionRepository:
         async with self._lock:
             return self._recommendations.get(recommendation_id)
 
-    async def find_pending_recommendation(
+    async def find_standing_recommendation(
         self,
         *,
         recommendation_type: str,
         target_type: RecommendationTargetType,
         target_id: str,
+        reviewed_since: datetime | None = None,
     ) -> ProactiveRecommendationRecord | None:
         async with self._lock:
             for item in self._recommendations.values():
                 if (
-                    item.status == RecommendationStatus.PENDING_REVIEW
+                    (
+                        item.status == RecommendationStatus.PENDING_REVIEW
+                        or (
+                            reviewed_since is not None
+                            and item.reviewed_at is not None
+                            and item.reviewed_at >= reviewed_since
+                        )
+                    )
                     and item.recommendation_type.value == recommendation_type
                     and item.target_type == target_type
                     and item.target_id == target_id
@@ -208,6 +220,10 @@ class InMemoryPredictionRepository:
             reverse=True,
         )
         return tuple(rows[:limit])
+
+    async def list_complaints_in_review(self, *, limit: int) -> Sequence[ComplaintRecord]:
+        waiting = (c for c in self._complaint_repo._by_id.values() if c.status in IN_REVIEW)
+        return tuple(sorted(waiting, key=lambda c: c.created_at)[:limit])
 
     async def list_all_historical_cases(
         self, *, limit: int = 5000

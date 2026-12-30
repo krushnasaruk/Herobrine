@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -18,7 +18,7 @@ from app.interfaces.historical import HistoricalRepository
 from app.interfaces.prediction import PredictionRepository
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType, ComplaintStatus, Role
+from app.models.enums import ActorType, Role
 from app.models.prediction import (
     PredictionStatus,
     ProactiveRecommendationRecord,
@@ -67,11 +67,14 @@ class PrioritizationService:
         candidate: ProactiveRecommendationRecord,
         *,
         request_id: str | None,
+        reviewed_since: datetime | None = None,
     ) -> tuple[ProactiveRecommendationRecord, bool]:
-        existing = await self._pred_repo.find_pending_recommendation(
+        """Save the candidate unless one is pending or staff decided on it since reviewed_since."""
+        existing = await self._pred_repo.find_standing_recommendation(
             recommendation_type=candidate.recommendation_type.value,
             target_type=candidate.target_type,
             target_id=candidate.target_id,
+            reviewed_since=reviewed_since,
         )
         if existing is not None:
             return existing, False
@@ -156,7 +159,9 @@ class PrioritizationService:
                 created_at=now,
                 updated_at=now,
             )
-            saved, _ = await self._emit_if_new(rec, request_id=request_id)
+            saved, _ = await self._emit_if_new(
+                rec, request_id=request_id, reviewed_since=complaint.updated_at
+            )
             created_or_existing.append(saved)
 
         if pred.prediction_status == PredictionStatus.COMPLETED:
@@ -189,7 +194,9 @@ class PrioritizationService:
                     created_at=now,
                     updated_at=now,
                 )
-                saved, _ = await self._emit_if_new(rec_prio, request_id=request_id)
+                saved, _ = await self._emit_if_new(
+                    rec_prio, request_id=request_id, reviewed_since=complaint.updated_at
+                )
                 created_or_existing.append(saved)
 
             if pred.risk_level == RiskLevel.CRITICAL or pred.is_already_overdue:
@@ -219,7 +226,9 @@ class PrioritizationService:
                     created_at=now,
                     updated_at=now,
                 )
-                saved, _ = await self._emit_if_new(rec_sup, request_id=request_id)
+                saved, _ = await self._emit_if_new(
+                    rec_sup, request_id=request_id, reviewed_since=complaint.updated_at
+                )
                 created_or_existing.append(saved)
             elif pred.risk_level == RiskLevel.MODERATE:
                 rec_mon = ProactiveRecommendationRecord(
@@ -247,7 +256,9 @@ class PrioritizationService:
                     created_at=now,
                     updated_at=now,
                 )
-                saved, _ = await self._emit_if_new(rec_mon, request_id=request_id)
+                saved, _ = await self._emit_if_new(
+                    rec_mon, request_id=request_id, reviewed_since=complaint.updated_at
+                )
                 created_or_existing.append(saved)
 
         return created_or_existing
@@ -317,14 +328,10 @@ class PrioritizationService:
         dept_norm = department_code.strip().lower() if department_code else None
 
         async with self._tx.transaction():
-            complaints = await self._pred_repo.list_all_complaints(limit=500)
+            # shortcut: 500 per sweep, page through the rest once more complaints wait for staff
+            complaints = await self._pred_repo.list_complaints_in_review(limit=500)
             workload = await self._sla_service.load_workload(complaints=complaints)
             for comp in complaints:
-                if comp.status not in {
-                    ComplaintStatus.AWAITING_REVIEW,
-                    ComplaintStatus.UNDER_REVIEW,
-                }:
-                    continue
                 if dept_norm is not None:
                     comp_dept = (
                         comp.assigned_department_code.strip().lower()
@@ -389,7 +396,12 @@ class PrioritizationService:
                         created_at=now,
                         updated_at=now,
                     )
-                    saved, _ = await self._emit_if_new(rec_dept, request_id=request_id)
+                    saved, _ = await self._emit_if_new(
+                        rec_dept,
+                        request_id=request_id,
+                        # A department has no "last changed" time, so a decision holds for a day.
+                        reviewed_since=now - timedelta(days=1),
+                    )
                     emitted.append(saved)
 
             incidents = await self._pred_repo.list_all_incidents(limit=200)
@@ -454,10 +466,12 @@ class PrioritizationService:
                         created_at=now,
                         updated_at=now,
                     )
-                    saved, _ = await self._emit_if_new(rec_inc, request_id=request_id)
+                    saved, _ = await self._emit_if_new(
+                        rec_inc, request_id=request_id, reviewed_since=inc.updated_at
+                    )
                     emitted.append(saved)
 
-        return tuple(emitted)
+        return tuple(r for r in emitted if r.status == RecommendationStatus.PENDING_REVIEW)
 
     async def list_recommendations(
         self,
