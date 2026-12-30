@@ -52,6 +52,8 @@ class StaffLoginRequest(BaseModel):
 
     username: str = Field(min_length=2, max_length=64)
     password: str = Field(min_length=1, max_length=256)
+    # Lets one role name cover every department, for example officer in the Water Department.
+    department_code: str | None = Field(default=None, max_length=64)
 
 
 class DevLoginRequest(BaseModel):
@@ -62,12 +64,25 @@ class DevLoginRequest(BaseModel):
     role: Literal["student", "officer", "supervisor", "admin", "authority_head", "collector"]
 
 
+StaffRoleName = Literal["officer", "supervisor", "authority_head", "collector", "admin"]
+
+
 class GoogleLoginRequest(BaseModel):
     """The signed ID token that Google gave the browser."""
 
     model_config = ConfigDict(extra="forbid")
 
     credential: str = Field(min_length=20, max_length=4096)
+    # Sent by the staff form. Without it, an address that is not listed signs in as a citizen.
+    role: StaffRoleName | None = None
+    department_code: str | None = Field(default=None, max_length=64)
+
+
+class SignInDepartment(BaseModel):
+    """A department that can be chosen before signing in."""
+
+    department_code: str
+    department_name: str
 
 
 class SignInOptionsResponse(BaseModel):
@@ -216,6 +231,8 @@ class StaffComplaintListItemResponse(BaseModel):
     assigned_officer_id: str | None = None
     administrative_unit_id: UUID | None = None
     assigned_office_id: UUID | None = None
+    routing_status: str = "pending_routing"
+    routing_failure_reason: str | None = None
     incident_id: str | None = None
     sla_risk_level: str | None = None
     sla_breach_probability: float | None = None
@@ -244,6 +261,8 @@ class StaffComplaintListItemResponse(BaseModel):
             assigned_officer_id=item.assigned_officer_id,
             administrative_unit_id=rec.administrative_unit_id,
             assigned_office_id=rec.assigned_office_id,
+            routing_status=rec.routing_status,
+            routing_failure_reason=rec.routing_failure_reason,
             incident_id=item.incident_id,
             sla_risk_level=item.sla_risk_level,
             sla_breach_probability=item.sla_breach_probability,
@@ -302,6 +321,8 @@ class StaffComplaintDetailResponse(BaseModel):
     assigned_at: datetime | None = None
     administrative_unit_id: UUID | None = None
     assigned_office_id: UUID | None = None
+    routing_status: str = "pending_routing"
+    routing_failure_reason: str | None = None
     resolution_summary: str | None = None
     resolution_proposed_by: str | None = None
     resolution_proposed_at: datetime | None = None
@@ -344,6 +365,8 @@ class StaffComplaintDetailResponse(BaseModel):
             assigned_at=rec.assigned_at,
             administrative_unit_id=rec.administrative_unit_id,
             assigned_office_id=rec.assigned_office_id,
+            routing_status=rec.routing_status,
+            routing_failure_reason=rec.routing_failure_reason,
             resolution_summary=None if protected else rec.resolution_summary,
             resolution_proposed_by=rec.resolution_proposed_by,
             resolution_proposed_at=rec.resolution_proposed_at,
@@ -391,6 +414,17 @@ class StaffComplaintDetailResponse(BaseModel):
                 ProactiveRecommendationResponse.from_record(r) for r in detail.recommendations
             ],
         )
+
+
+class TransferRightResponse(BaseModel):
+    """What the caller may do about the department of a complaint."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    allowed: bool
+    reason: str | None = None
+    came_from: str | None = None
+    may_name_officer: bool
 
 
 class AssignComplaintRequest(BaseModel):

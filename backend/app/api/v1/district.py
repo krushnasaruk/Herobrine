@@ -9,7 +9,11 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.dependencies import get_complaint_workflow_service, get_container, require_roles
+from app.api.dependencies import (
+    get_complaint_workflow_service,
+    get_container,
+    require_canonical_roles,
+)
 from app.core.errors import ServiceUnavailableError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
@@ -21,7 +25,6 @@ from app.models.enums import (
     CommunicationVisibility,
     NotificationChannel,
     NotificationEventType,
-    Role,
 )
 from app.models.phase8 import ComplaintCommunicationRecord
 from app.services.complaint_workflow_service import ComplaintWorkflowService
@@ -32,7 +35,7 @@ router = APIRouter(tags=["district"])
 
 SeniorActor = Annotated[
     ActorContext,
-    Depends(require_roles(CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD, Role.ADMIN)),
+    Depends(require_canonical_roles(CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD)),
 ]
 
 
@@ -49,6 +52,7 @@ class NamedCounts(CaseCounts):
     """Counts of one taluka, town or department."""
 
     name: str
+    reopened: int = 0
 
 
 class LevelCount(BaseModel):
@@ -80,6 +84,8 @@ class DistrictCase(BaseModel):
     due_at: datetime | None
     late: bool
     sensitive: bool
+    dispute_count: int = 0
+    pending_supervisor_review: bool = False
 
 
 class DistrictOverviewResponse(BaseModel):
@@ -93,6 +99,11 @@ class DistrictOverviewResponse(BaseModel):
     departments: list[NamedCounts]
     attention: list[DistrictCase]
     chain: list[ChainStep]
+    pending_supervisor_reviews: int = 0
+    pending_sensitive_reviews: int = 0
+    repeatedly_reopened_count: int = 0
+    recurring_areas: list[NamedCounts] = Field(default_factory=list)
+    reopened_cases: list[DistrictCase] = Field(default_factory=list)
 
 
 class EscalationStep(BaseModel):
@@ -267,7 +278,12 @@ async def give_instruction(
 async def complaint_location_signals(
     complaint_id: str,
     actor: Annotated[
-        ActorContext, Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN))
+        ActorContext,
+        Depends(
+            require_canonical_roles(
+                CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR
+            )
+        ),
     ],
     signals: Signals,
     workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
@@ -291,7 +307,10 @@ async def complaint_location_signals(
 
 @router.get("/staff/location-signals", response_model=FlaggedLocationsResponse)
 async def recent_location_signals(
-    actor: Annotated[ActorContext, Depends(require_roles(Role.SUPERVISOR, Role.ADMIN))],
+    actor: Annotated[
+        ActorContext,
+        Depends(require_canonical_roles(CanonicalRole.LOCAL_SUPERVISOR)),
+    ],
     signals: Signals,
     request: Request,
 ) -> dict[str, Any]:

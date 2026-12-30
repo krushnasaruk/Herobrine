@@ -52,19 +52,13 @@ Follow the [local setup and checks](docs/implementation/START_HERE.md#local-envi
 
 For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEMO_PASSWORD` in `backend/.env`.
 
-| Username | Role | Sees |
-|---|---|---|
-| `officer` | Officer | All departments |
-| `officer_water` | Officer | Water Supply Department |
-| `supervisor` | Supervisor | All departments |
-| `supervisor_water` | Supervisor | Water Supply Department |
-| `admin` | Admin | Data loading, policy, AI runs |
+On `/login`, open **Staff**, choose a role (officer, supervisor, senior officer, district collector, administrator) and a department, then enter that password.
 
-**Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The login page then shows one button for each role. Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.
+**Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The Staff tab then shows "Continue without a password". Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.
 
 If you change roles often, you may see "Too many requests". Raise `RATE_LIMIT_REQUESTS_PER_MINUTE` in `backend/.env`.
 
-Citizens make an account on `/login` with a phone number, or track one complaint with a code.
+Citizens make an account on `/login` with an email address or phone number, or track one complaint with a code.
 
 ## Mock APIs and data
 

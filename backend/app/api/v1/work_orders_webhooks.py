@@ -16,24 +16,23 @@ from app.api.dependencies import (
     get_app_settings,
     get_audit_sink,
     get_clock,
-    get_complaint_repository,
+    get_complaint_workflow_service,
     get_container,
     get_historical_retrieval_service,
     get_policy_repository,
-    require_roles,
+    require_canonical_roles,
 )
 from app.core.config import Settings
-from app.core.errors import AuthorizationError, NotFoundError
+from app.core.errors import AuthorizationError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
 from app.database.tables import policy_decisions_table
 from app.historical.services.retrieval_service import HistoricalRetrievalService
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
-from app.interfaces.complaint import ComplaintRepository
 from app.interfaces.policy import PolicyRepository
 from app.models.audit import AuditEntry
-from app.models.enums import ActorType, Role, SentimentLabel
+from app.models.enums import ActorType, CanonicalRole, SentimentLabel
 from app.models.ids import parse_complaint_id
 from app.schemas.work_orders import (
     ChangeWorkTask,
@@ -42,6 +41,8 @@ from app.schemas.work_orders import (
     WorkOrderCreateRequest,
     WorkOrderResponse,
 )
+from app.services.authorization_service import ComplaintAccessAction
+from app.services.complaint_workflow_service import ComplaintWorkflowService
 
 router = APIRouter(tags=["work_orders_and_webhooks"])
 
@@ -98,17 +99,11 @@ def _canonical_id(raw_id: str) -> str:
     return raw_id.strip().upper()
 
 
-def _enforce_dept_scope(actor: ActorContext, complaint_dept: str | None) -> None:
-    if (
-        actor.role == Role.OFFICER
-        and actor.department_code
-        and complaint_dept
-        and complaint_dept.lower() != actor.department_code.lower()
-    ):
-        raise AuthorizationError(
-            "Officer cannot access complaints outside their assigned department.",
-            code="department_scope_violation",
-        )
+_WORK_ORDER_STAFF = require_canonical_roles(
+    CanonicalRole.LOCAL_OFFICER,
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.SYSTEM_ADMIN,
+)
 
 
 @router.post(
@@ -120,17 +115,17 @@ async def create_work_order(
     complaint_id: str,
     payload: WorkOrderCreateRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
 ) -> WorkOrderResponse:
     """Create a department work order and report the true state of its dispatch."""
     container = get_container(request)
     record = await container.complaint_workflow_service.enforce_complaint_department_scope(
-        actor, _canonical_id(complaint_id)
+        actor, _canonical_id(complaint_id), action=ComplaintAccessAction.MANAGE
     )
-    if payload.target_department and actor.role not in {Role.SUPERVISOR, Role.ADMIN}:
+    if payload.target_department and actor.canonical_role not in {
+        CanonicalRole.LOCAL_SUPERVISOR,
+        CanonicalRole.SYSTEM_ADMIN,
+    }:
         raise AuthorizationError("Only a supervisor or admin can select a task department.")
     result = await container.work_order_service.create_and_dispatch(
         record,
@@ -154,10 +149,7 @@ async def create_work_order(
 async def list_work_orders(
     complaint_id: str,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
 ) -> list[WorkOrderResponse]:
     """List a complaint's work orders; another department sees only its own tasks."""
     cid = _canonical_id(complaint_id)
@@ -182,7 +174,10 @@ async def change_work_task(
     payload: ChangeWorkTask,
     request: Request,
     actor: Annotated[
-        ActorContext, Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN))
+        ActorContext,
+        Depends(
+            require_canonical_roles(CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR)
+        ),
     ],
 ) -> TaskState:
     """Record progress, verify, transfer or link one field task."""
@@ -209,17 +204,18 @@ async def receive_mock_webhook(
 )
 async def list_webhook_deliveries(
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
     complaint_id: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[WebhookDeliveryResponse]:
     """List mock webhook delivery attempts for inspection in dashboard/admin."""
     deliveries = await get_container(request).work_order_service.list_deliveries(
         complaint_id=_canonical_id(complaint_id) if complaint_id else None,
-        department_code=actor.department_code if actor.role != Role.ADMIN else None,
+        department_code=(
+            actor.department_code
+            if actor.canonical_role is not CanonicalRole.SYSTEM_ADMIN
+            else None
+        ),
         limit=limit,
     )
     return list(deliveries)
@@ -232,16 +228,17 @@ async def list_webhook_deliveries(
 async def retry_webhook_delivery(
     delivery_id: UUID,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
 ) -> WebhookDeliveryResponse:
     """Send an undelivered event again and record its true outcome."""
     return await get_container(request).work_order_service.retry_delivery(
         delivery_id,
         actor_id=actor.actor_id,
-        department_scope=actor.department_code if actor.role != Role.ADMIN else None,
+        department_scope=(
+            actor.department_code
+            if actor.canonical_role is not CanonicalRole.SYSTEM_ADMIN
+            else None
+        ),
         request_id=request_id_var.get(),
     )
 
@@ -253,20 +250,16 @@ async def retry_webhook_delivery(
 async def get_complaint_priority(
     complaint_id: str,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
-    complaint_repo: Annotated[ComplaintRepository, Depends(get_complaint_repository)],
+    actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     clock: Annotated[Clock, Depends(get_clock)],
 ) -> PriorityBreakdownResponse:
     """Return explainable priority breakdown (severity, urgency, sentiment, population)."""
     cid = _canonical_id(complaint_id)
-    record = await complaint_repo.get_by_id(cid)
-    if record is None:
-        raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
-    _enforce_dept_scope(actor, record.assigned_department_code)
+    record = await workflow_service.enforce_complaint_department_scope(
+        actor, cid, action=ComplaintAccessAction.READ
+    )
 
     sentiment_label = record.sentiment_label
     sentiment_conf = record.sentiment_confidence
@@ -313,7 +306,9 @@ async def generate_ai_resolution_draft(
     request: Request,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(
+            require_canonical_roles(CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR)
+        ),
     ],
     retrieval_service: Annotated[
         HistoricalRetrievalService, Depends(get_historical_retrieval_service)

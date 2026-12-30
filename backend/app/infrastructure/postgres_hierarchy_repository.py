@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -597,6 +598,47 @@ class PostgresHierarchyRepository:
                     code="assignment_conflict",
                 ) from exc
             return _row_to_assignment(row)
+
+    async def get_user_assignment(self, assignment_id: UUID) -> UserAssignmentRecord | None:
+        async with self._db.session_scope() as (session, _):
+            row = (
+                (
+                    await session.execute(
+                        select(user_assignments_table).where(
+                            user_assignments_table.c.id == assignment_id
+                        )
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            return _row_to_assignment(row) if row is not None else None
+
+    async def deactivate_user_assignment(
+        self,
+        assignment_id: UUID,
+        *,
+        updated_at: datetime,
+        effective_to: datetime | None = None,
+    ) -> UserAssignmentRecord | None:
+        async with self._db.session_scope() as (session, _):
+            row = (
+                (
+                    await session.execute(
+                        update(user_assignments_table)
+                        .where(user_assignments_table.c.id == assignment_id)
+                        .values(
+                            is_active=False,
+                            effective_to=effective_to or updated_at,
+                            updated_at=updated_at,
+                        )
+                        .returning(*user_assignments_table.c)
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            return _row_to_assignment(row) if row is not None else None
 
     async def list_user_assignments(
         self,

@@ -17,7 +17,8 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=()",
+            // The report form asks for the place of a photo. Moving between pages keeps the first page's policy.
+            value: "camera=(self), microphone=(), geolocation=(self)",
           },
           {
             key: "Content-Security-Policy",

@@ -71,7 +71,7 @@ The case files are read by the test only. They are never imported.
 
 | List | Added |
 |---|---|
-| Krushna | Google sign-in, web accounts for citizens, `/features` with every capability and all seven extensions, no more automatic supervisor session |
+| Krushna | Google and email sign-in, a citizen dashboard with every function of the app, `/features` with every capability and all seven extensions, no more automatic supervisor session |
 | Samy | Collector and senior officer: sign-in, limited area, `/dashboard/district`, instructions that reach the responsible person |
 | Pranav | APK build and type checks on GitHub (`app.yml`, next to the team's `ci-cd.yml`), `/app` page and texts, WhatsApp guide and a list of missing settings on the Admin page |
 | Shivam | [ER diagram](ER-DIAGRAM.md) from the real tables, `/policies`, the 24,000 case check, false-location checks |
@@ -89,7 +89,7 @@ Location checks only inform staff. They never reject or delay a complaint.
 | Twilio account | Phone calls | [DEPLOYMENT.md](DEPLOYMENT.md), section 5 |
 | Marathi and Hindi speakers | Voice check | Send voice notes to the bot |
 | A recording | Demo video | Follow the two demo scripts |
-| Migration `0029`, demo posts, V2 to V4 on the live database | Google accounts, collector, live escalation | `alembic upgrade head`, `scripts/seed_demo_staff.py`, then **Admin** |
+| Migrations `0029` and `0030`, demo posts, V2 to V4 on the live database | Google and email accounts, collector, live escalation | `alembic upgrade head`, `scripts/seed_demo_staff.py`, then **Admin** |
 
 The official page https://hackfusion.in/problem-statement could not be read: it is empty without a browser. The rows in section 2 follow the audit brief. Compare them with the page once.
 

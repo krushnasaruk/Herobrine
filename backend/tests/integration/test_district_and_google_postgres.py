@@ -76,7 +76,12 @@ async def test_google_citizen_and_staff_sign_in(pg_uri: str) -> None:
         assert first.json()["actor_id"] == again.json()["actor_id"]
         UUID(first.json()["actor_id"])
         headers = {"Authorization": f"Bearer {first.json()['access_token']}"}
-        assert (await _get(api, "/citizen/profile", headers))["phone"] is None
+        profile = await _get(api, "/citizen/profile", headers)
+        assert (profile["signs_in_with"], profile["phone"], profile["email"]) == (
+            "google",
+            None,
+            None,
+        )
         # A Google account can do everything a phone account can.
         await api.http.put(
             "/api/v1/citizen/profile/area",
@@ -212,4 +217,4 @@ async def test_whatsapp_setup_names_settings_but_never_values(pg_uri: str) -> No
 
 def test_there_is_one_migration_head(pg_uri: str) -> None:
     heads = ScriptDirectory.from_config(_alembic(pg_uri)).get_heads()
-    assert heads == ["0029_google_citizen_accounts"]
+    assert heads == ["0031_completion_public_photos"]

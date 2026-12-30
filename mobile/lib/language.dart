@@ -316,6 +316,11 @@ const _translations = <String, ({String mr, String hi})>{
     hi: 'अधिकारी ने सवाल पूछा है। जवाब दें।',
   ),
   'Fix due by': (mr: 'निराकरणाची मुदत', hi: 'समाधान की समय सीमा'),
+  'Your problem is solved': (mr: 'तुमची समस्या सोडवली आहे', hi: 'आपकी समस्या हल हो गई'),
+  'See what was done and answer': (
+    mr: 'काय केले ते पाहा आणि उत्तर द्या',
+    hi: 'क्या किया गया देखें और जवाब दें',
+  ),
   'Is it fixed?': (mr: 'समस्या सुटली का?', hi: 'समस्या हल हुई?'),
   'Answer the question': (mr: 'उत्तर द्या', hi: 'जवाब दें'),
   'on the same day': (mr: 'त्याच दिवशी', hi: 'उसी दिन'),

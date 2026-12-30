@@ -27,6 +27,7 @@ class FakeServer {
     'parent_name': 'Bhokar Taluka',
   };
   int upvotes = 5, downvotes = 1, myVote = 0;
+  List<Map<String, dynamic>> mine = [];
   bool offline = false, tokenExpired = false, hasAccount = true;
 
   /// When set, votes wait for it and are then refused with its message.
@@ -61,7 +62,11 @@ class FakeServer {
       case '/citizen/profile':
         return _json({'phone': '+919876543210', 'area': area});
       case '/citizen/complaints':
-        return _json({'items': []});
+        return _json({'items': mine});
+      case '/citizen/complaints/HF-2026-9RT3BXNE' when mine.isNotEmpty:
+        return _json(mine.single);
+      case '/citizen/complaints/HF-2026-9RT3BXNE/community' when mine.isNotEmpty:
+        return _json({'is_public': false, 'has_photo': false, 'upvotes': 0, 'downvotes': 0});
       case '/community/area-feed':
         return _json({
           'items': [post],
@@ -226,6 +231,48 @@ void main() {
 
   Finder postScore(int score) =>
       find.descendant(of: find.byType(PostRow), matching: find.text('$score'));
+
+  testWidgets('a solved problem is told once, with the question if it is fixed', (tester) async {
+    server.mine = [
+      {
+        'complaint_id': 'HF-2026-9RT3BXNE',
+        'category_code': 'c001',
+        'category_label': 'Roads: Potholes / damaged roads',
+        'status': 'under_review',
+        'dispute_count': 0,
+        'description': 'Deep potholes.',
+        'location': 'Bhokar',
+        'resolution_summary': null,
+        'created_at': '2026-12-26T05:00:00Z',
+        'updated_at': '2026-12-26T05:00:00Z',
+        'updates': <Object>[],
+      },
+    ];
+    await openApp(tester);
+    expect(find.text('Your problem is solved'), findsNothing);
+
+    server.mine.single.addAll({
+      'status': 'resolution_proposed',
+      'resolution_summary': 'Filled the potholes.',
+      'updated_at': '2026-12-27T05:00:00Z',
+    });
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Your problem is solved'), findsOneWidget);
+    await tester.tap(find.text('See what was done and answer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Is the problem fixed?'), findsOneWidget);
+    expect(find.text('Filled the potholes.'), findsOneWidget);
+
+    // Closed without an answer: the same fix is not told again.
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Your problem is solved'), findsNothing);
+  });
 
   testWidgets('a vote shows at once, changes and can be removed', (tester) async {
     await openApp(tester);

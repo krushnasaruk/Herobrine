@@ -3,7 +3,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { LocalPhoto, SpotPhoto, type SpotPhotoValue } from "@/components/SpotPhoto";
 import { Field, Notice, PillGroup } from "@/components/ui";
+import { useCategoryNames, useCitizenProfile } from "@/lib/citizen";
+import { useCitizenLanguage } from "@/lib/citizenLanguage";
+import { takeReportStart } from "@/lib/reportStart";
 import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
 import { isConnectionError, useAutoResend } from "@/lib/autoResend";
 import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
@@ -19,6 +23,7 @@ interface CategoryOption {
   category_code: string;
   labels: Record<FormLanguage, string>;
   is_sensitive: boolean | null;
+  requires_identity_hiding?: boolean | null;
 }
 
 interface AITriageDraftResponse {
@@ -33,10 +38,10 @@ interface AITriageDraftResponse {
   clarification: { question: string } | null;
 }
 
-interface ComplaintCreatedResponse {
+interface CreatedComplaint {
   complaint_id: string;
-  status: string;
-  category_label: string;
+  is_public?: boolean;
+  photoLost?: boolean;
 }
 
 const LANGUAGES: Array<[FormLanguage, string]> = [
@@ -59,12 +64,21 @@ const CHAT_WELCOME =
   "Namaskar! Describe your civic grievance in English, Hindi, or Marathi, or upload a voice note.";
 
 const INTAKE_MODES = [
-  ["chat", "Guided chat and voice"],
   ["form", "Form"],
+  ["chat", "Guided chat and voice"],
 ] as const;
 
 export default function CitizenSubmitGrievancePage() {
   const { session, logout } = useAuth();
+  const { language: pageLanguage, t, dayAndTime } = useCitizenLanguage();
+  const { categoryName } = useCategoryNames();
+  const { profile, hasAccount, error: profileError } = useCitizenProfile();
+  const [photo, setPhoto] = useState<SpotPhotoValue | null>(null);
+  const [share, setShare] = useState(true);
+  // What neighbours will read: the server hides numbers and addresses in it.
+  const [publicText, setPublicText] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [previewTry, setPreviewTry] = useState(0);
   const [language, setLanguage] = useState<FormLanguage>("en");
   const [categoryCode, setCategoryCode] = useState("");
   const [categories, setCategories] = useState<CategoryOption[]>([]);
@@ -75,10 +89,10 @@ export default function CitizenSubmitGrievancePage() {
   const [reviewStep, setReviewStep] = useState(false);
   // The same key on a retry returns the first complaint instead of filing a second one.
   const submissionKey = useRef("");
-  const [created, setCreated] = useState<ComplaintCreatedResponse | null>(null);
+  const [created, setCreated] = useState<CreatedComplaint | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [intakeMode, setIntakeMode] = useState<"form" | "chat">("chat");
+  const [intakeMode, setIntakeMode] = useState<"form" | "chat">("form");
   // Kept for this tab, so reloading the page continues the same conversation.
   const chatSessionId = useRef("");
   // Sent only after the citizen picked a language; otherwise the reply follows what they write.
@@ -139,9 +153,15 @@ export default function CitizenSubmitGrievancePage() {
       submissionKey: string; reviewStep?: boolean; waiting?: boolean;
       policyAnswers?: Record<string, PolicyAnswer>;
       language?: FormLanguage; urgency?: (typeof URGENCY)[number][0];
+      photo?: SpotPhotoValue | null; share?: boolean;
     }>(offlineKey).then((saved) => {
       if (!active) return;
-      if (saved) {
+      const started = takeReportStart();
+      // Words just typed on the dashboard start a new report, unless one still waits to be sent.
+      if (started && !saved?.waiting) {
+        setDescription(started);
+        setLanguage(pageLanguage);
+      } else if (saved) {
         setDescription(saved.description);
         setLocation(saved.location);
         setCategoryCode(saved.category);
@@ -152,11 +172,15 @@ export default function CitizenSubmitGrievancePage() {
         setPolicyAnswers(saved.policyAnswers ?? {});
         setLanguage(saved.language ?? "en");
         setUrgency(saved.urgency ?? "normal");
-        setIntakeMode("form");
+        setPhoto(saved.photo ?? null);
+        setShare(saved.share ?? true);
+      } else {
+        setLanguage(pageLanguage);
       }
       setRestoredDraftKey(offlineKey);
     });
     return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the page language is only the first choice
   }, [offlineKey]);
   useEffect(() => {
     if (restoredDraftKey !== offlineKey || created) return;
@@ -164,13 +188,13 @@ export default function CitizenSubmitGrievancePage() {
     let active = true;
     void saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode,
-      submissionKey: submissionKey.current, reviewStep, policyAnswers, language, urgency, waiting,
+      submissionKey: submissionKey.current, reviewStep, policyAnswers, language, urgency, waiting, photo, share,
     }).then((saved) => {
       if (active) setStorageFailed(!saved);
     });
     return () => { active = false; };
   }, [restoredDraftKey, offlineKey, description, location, categoryCode, reviewStep,
-    created, policyAnswers, language, urgency, waiting]);
+    created, policyAnswers, language, urgency, waiting, photo, share]);
 
   useEffect(() => {
     if (!token) return;
@@ -198,6 +222,28 @@ export default function CitizenSubmitGrievancePage() {
   }, [token]);
 
   const selectedCategory = categories.find((c) => c.category_code === categoryCode);
+  const sensitive = Boolean(selectedCategory?.is_sensitive || selectedCategory?.requires_identity_hiding);
+  const area = profile?.area;
+  // The server takes a complaint from an account only with a photo and its exact place,
+  // except for confidential types. Someone who signed in with a code has no such rule.
+  const needsPhoto = hasAccount && !sensitive;
+  const isPublic = needsPhoto && share;
+  const trimmedText = description.trim();
+
+  useEffect(() => {
+    if (!reviewStep || !isPublic || !token) return;
+    const controller = new AbortController();
+    setPublicText(null);
+    setPreviewFailed(false);
+    apiFetch<{ description: string }>("/community/preview", {
+      method: "POST", token, body: { description: trimmedText }, signal: controller.signal,
+    })
+      .then((res) => setPublicText(res.description))
+      .catch(() => {
+        if (!controller.signal.aborted) setPreviewFailed(true);
+      });
+    return () => controller.abort();
+  }, [reviewStep, isPublic, token, trimmedText, previewTry]);
   const suggestedCategory = categories.find(
     (c) => c.category_code === aiDraft?.suggested_category_code,
   );
@@ -262,11 +308,7 @@ export default function CitizenSubmitGrievancePage() {
         setChatMessages((prev) => [...prev, { role: "assistant", text: res.reply }]);
       }
       if (res.complaint_id) {
-        setCreated({
-          complaint_id: res.complaint_id,
-          status: res.complaint_status ?? "awaiting_review",
-          category_label: res.draft?.category_label ?? "Civic Grievance",
-        });
+        setCreated({ complaint_id: res.complaint_id });
       }
     } catch (err) {
       if (action === "message") {
@@ -281,6 +323,19 @@ export default function CitizenSubmitGrievancePage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** An account complaint needs a photo, so the checked chat answers continue in the form. */
+  const continueInForm = () => {
+    const draft = chatState?.draft;
+    if (!draft) return;
+    setDescription(draft.description ?? "");
+    setLocation(draft.location ?? "");
+    setCategoryCode(draft.category_code ?? "");
+    setUrgency(URGENCY.find(([value]) => value === draft.urgency)?.[0] ?? "normal");
+    setLanguage(chatState.language);
+    setReviewStep(false);
+    setIntakeMode("form");
   };
 
   // Unchanged text keeps its AI reading, so only real changes are sent.
@@ -334,6 +389,20 @@ export default function CitizenSubmitGrievancePage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const missing = !hasAccount
+      ? null
+      : !profile
+        ? "We could not load your account. Please try again."
+        : !area
+          ? "Choose your area on the account page first."
+          : needsPhoto && !photo?.place
+            ? "Add a photo with its exact place first."
+            : null;
+    setError(missing);
+    if (missing) {
+      setReviewStep(false);
+      return;
+    }
     if (!reviewStep) {
       submissionKey.current ||= newSubmissionKey();
       setReviewStep(true);
@@ -348,30 +417,61 @@ export default function CitizenSubmitGrievancePage() {
     setError(null);
     setStorageFailed(!(await saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode, submissionKey: submissionKey.current,
-      reviewStep, policyAnswers, language, urgency, waiting: true,
+      reviewStep, policyAnswers, language, urgency, waiting: true, photo, share,
     })));
+    const answers = Object.fromEntries(policyFields.map(({ field_id }) =>
+      [field_id, policyAnswers[field_id]]).filter(([, value]) => value != null));
     try {
       // The agents read the saved text in the background, so the citizen never waits for the AI.
-      const res = await apiFetch<ComplaintCreatedResponse>("/complaints", {
-        method: "POST",
-        token: session.accessToken,
-        onUnauthorized: logout,
-        body: JSON.stringify({
-          originating_channel: "web",
-          channel_user_ref: session.actorId,
-          language,
-          category_code: categoryCode,
-          policy_answers: Object.fromEntries(policyFields.map(({ field_id }) =>
-            [field_id, policyAnswers[field_id]]).filter(([, value]) => value != null)),
-          description: description.trim(),
-          location: location.trim(),
-          urgency,
-          confirmed_by_submitter: true,
-          idempotency_key: submissionKey.current,
-        }),
-      });
+      let result: CreatedComplaint;
+      if (hasAccount) {
+        const form = new FormData();
+        const fields: Record<string, string> = {
+          category_code: categoryCode, description: trimmedText, urgency, language,
+          idempotency_key: submissionKey.current, is_public: String(isPublic), location: location.trim(),
+          policy_answers: JSON.stringify(answers),
+        };
+        if (needsPhoto && photo?.place) {
+          fields.latitude = String(photo.place.latitude);
+          fields.longitude = String(photo.place.longitude);
+          fields.accuracy_m = String(photo.place.accuracy);
+          fields.captured_at = photo.takenAt;
+          form.append("photo", photo.image, "photo.jpg");
+        }
+        Object.entries(fields).forEach(([name, value]) => form.append(name, value));
+        result = await apiFetch<CreatedComplaint>("/community/complaints", {
+          method: "POST", token: session.accessToken, onUnauthorized: logout, body: form,
+        });
+      } else {
+        const { complaint_id } = await apiFetch<{ complaint_id: string }>("/complaints", {
+          method: "POST",
+          token: session.accessToken,
+          onUnauthorized: logout,
+          body: {
+            originating_channel: "web",
+            channel_user_ref: session.actorId,
+            language,
+            category_code: categoryCode,
+            policy_answers: answers,
+            description: trimmedText,
+            location: location.trim(),
+            urgency,
+            confirmed_by_submitter: true,
+            idempotency_key: submissionKey.current,
+          },
+        });
+        result = { complaint_id };
+        if (photo && !sensitive) {
+          // The complaint is saved by now, so a lost photo must not look like a lost complaint.
+          const form = new FormData();
+          form.append("file", photo.image, "photo.jpg");
+          await apiFetch(`/complaints/${complaint_id}/proofs`, {
+            method: "POST", token: session.accessToken, body: form,
+          }).catch(() => { result.photoLost = true; });
+        }
+      }
       setWaiting(false);
-      setCreated(res);
+      setCreated(result);
       void removeOfflineDraft(offlineKey);
     } catch (err) {
       const lost = isConnectionError(err);
@@ -391,8 +491,8 @@ export default function CitizenSubmitGrievancePage() {
     return (
       <AppShell
         allowedRoles={["student"]}
-        title="We have your report"
-        subtitle="Keep this number. You need it to follow your complaint."
+        title={t("Your complaint is sent")}
+        subtitle={t("Keep this number. You need it to follow your complaint.")}
         lead={
           <p className="text-[40px] leading-[48px] font-semibold tracking-[-0.03em]">
             {created.complaint_id}
@@ -401,11 +501,21 @@ export default function CitizenSubmitGrievancePage() {
       >
         <div>
           <p className="max-w-[60ch] text-[16px] leading-7">
-            An officer will read it next. We tell you here when something changes.
+            {created.is_public
+              ? t("People in {} can now vote on it.", area?.name ?? "")
+              : t("It is private. Only officers can see it.")}{" "}
+            {t("An officer will read it next.")}
           </p>
+          {created.photoLost && (
+            <div className="mt-5 max-w-[680px]">
+              <Notice tone="error">
+                {t("Your complaint is saved, but the photo was not sent. Add it on the complaint page.")}
+              </Notice>
+            </div>
+          )}
           <div className="mt-7 flex flex-wrap gap-3">
             <Link href={`/track/${created.complaint_id}`} className="btn btn-primary">
-              Follow this complaint
+              {t("Follow my complaint")}
             </Link>
             <button
               type="button"
@@ -419,6 +529,8 @@ export default function CitizenSubmitGrievancePage() {
                 setCategoryCode("");
                 setUrgency("normal");
                 setAiDraft(null);
+                setPhoto(null);
+                setShare(true);
                 setChatState(null);
                 setChatMessages([{ role: "assistant", text: CHAT_WELCOME }]);
                 chatSessionId.current = newChatId();
@@ -426,7 +538,7 @@ export default function CitizenSubmitGrievancePage() {
               }}
               className="btn btn-ghost"
             >
-              Report another problem
+              {t("Report another problem")}
             </button>
           </div>
         </div>
@@ -437,31 +549,31 @@ export default function CitizenSubmitGrievancePage() {
   return (
     <AppShell
       allowedRoles={["student"]}
-      title={reviewStep ? "Check before sending" : "Report a problem"}
-      subtitle={
+      title={t(reviewStep ? "Check before you send" : "Report a problem")}
+      subtitle={t(
         reviewStep
           ? "Is everything right? You can still go back and change it."
-          : "Write in English, Hindi or Marathi. District rules decide which department gets it."
-      }
+          : "Write in Marathi, Hindi or English. District rules decide which department gets it.",
+      )}
     >
       {storageFailed && (
-        <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
+        <Notice tone="error">{t("This browser could not save the draft. Keep this page open to retry.")}</Notice>
       )}
       {(waiting || chatWaiting) && (
         <p role="status" className="mb-5 rounded-control border border-brand-200 bg-surface p-4 text-[16px]">
-          No connection. Your report is saved on this device and is sent by itself when you are
-          back online. Keep this page open, or open it again later.
+          {t("No connection. Your report is saved on this device and is sent by itself when you are back online. Keep this page open, or open it again later.")}
         </p>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
+      {(error ?? profileError) && <Notice tone="error">{t(error ?? profileError ?? "")}</Notice>}
 
       <div className="mb-6 flex flex-wrap gap-3">
         <PillGroup
-          label="How to report"
-          options={INTAKE_MODES}
+          label={t("How to report")}
+          options={INTAKE_MODES.map(([key, name]) => [key, t(name)] as const)}
           value={intakeMode}
           onChange={setIntakeMode}
-        />        <input
+        />
+        <input
           ref={voiceInputRef}
           type="file"
           accept="audio/*,.ogg,.mp3,.wav,.m4a,.webm"
@@ -501,7 +613,7 @@ export default function CitizenSubmitGrievancePage() {
               onClick={() => void sendChatAction("reset")}
               className="text-[14px] font-medium text-iron hover:text-ink"
             >
-              Start over
+              {t("Start over")}
             </button>
           </div>
 
@@ -515,27 +627,28 @@ export default function CitizenSubmitGrievancePage() {
                     : "mr-auto border border-brand-100 bg-white text-ink"
                 }`}
               >
-                {m.text}
+                {t(m.text)}
               </div>
             ))}
             {busy && (
               <p role="status" className="text-[15px] text-iron">
-                Reading your message. This can take a minute or two.
+                {t("Reading your message. This can take a minute or two.")}
               </p>
             )}
           </div>
 
           {chatState?.requires_confirmation && chatState.draft && (
             <div className="rounded-panel bg-brand-pale p-5 text-[16px]">
-              <p className="font-semibold">Is this right?</p>
+              <p className="font-semibold">{t("Is this right?")}</p>
               <p className="mt-1 text-[15px] text-iron">
-                Category: {chatState.draft.category_label || chatState.draft.category_code} ·
-                Location: {chatState.draft.location} · Urgency: {chatState.draft.urgency}
+                {t("Type of problem")}: {categoryName(chatState.draft.category_code ?? "", chatState.draft.category_label ?? "")} ·{" "}
+                {t("Place")}: {chatState.draft.location} · {t("Urgency")}:{" "}
+                {t(URGENCY.find(([value]) => value === chatState.draft?.urgency)?.[1] ?? "Normal")}
               </p>
               {editing && (
                 <div className="mt-3 space-y-3">
                   <label className="block">
-                    <span className="font-semibold">Type of problem</span>
+                    <span className="font-semibold">{t("Type of problem")}</span>
                     <select
                       value={editing.category}
                       onChange={(e) => setEditing({ ...editing, category: e.target.value })}
@@ -549,7 +662,7 @@ export default function CitizenSubmitGrievancePage() {
                     </select>
                   </label>
                   <label className="block">
-                    <span className="font-semibold">What is wrong</span>
+                    <span className="font-semibold">{t("What is wrong?")}</span>
                     <textarea
                       rows={3}
                       value={editing.description}
@@ -558,7 +671,7 @@ export default function CitizenSubmitGrievancePage() {
                     />
                   </label>
                   <label className="block">
-                    <span className="font-semibold">Place</span>
+                    <span className="font-semibold">{t("Place")}</span>
                     <input
                       type="text"
                       value={editing.location}
@@ -572,10 +685,13 @@ export default function CitizenSubmitGrievancePage() {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void sendChatAction(editing ? "edit" : "confirm")}
+                  onClick={() => {
+                    if (hasAccount && !editing) continueInForm();
+                    else void sendChatAction(editing ? "edit" : "confirm");
+                  }}
                   className="btn btn-primary"
                 >
-                  {editing ? "Save changes" : busy ? "Submitting…" : "Correct, send"}
+                  {t(editing ? "Save changes" : busy ? "Sending" : hasAccount ? "Correct, continue" : "Correct, send")}
                 </button>
                 <button
                   type="button"
@@ -593,7 +709,7 @@ export default function CitizenSubmitGrievancePage() {
                   }
                   className="btn btn-ghost"
                 >
-                  {editing ? "Cancel" : "Change something"}
+                  {t(editing ? "Cancel" : "Change something")}
                 </button>
               </div>
             </div>
@@ -610,8 +726,8 @@ export default function CitizenSubmitGrievancePage() {
                   void sendChatAction("message");
                 }
               }}
-              placeholder="Describe your issue (location, what happened)…"
-              aria-label="Your message"
+              placeholder={t("What is wrong, and where?")}
+              aria-label={t("Your message")}
               className="input min-w-0 flex-[1_1_240px] text-[16px]"
             />
             <button
@@ -620,7 +736,7 @@ export default function CitizenSubmitGrievancePage() {
               onClick={() => voiceInputRef.current?.click()}
               className="btn btn-ghost"
             >
-              {transcribing ? "Transcribing…" : "Upload Voice"}
+              {t(transcribing ? "Please wait" : "Add a voice note")}
             </button>
             <button
               type="button"
@@ -628,33 +744,68 @@ export default function CitizenSubmitGrievancePage() {
               onClick={() => void sendChatAction("message")}
               className="btn btn-primary"
             >
-              Send
+              {t("Send")}
             </button>
           </div>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="max-w-[760px] text-[16px]">
           {reviewStep ? (
+            <div className="space-y-8">
+            {isPublic && (
+              <section className="rounded-panel border border-brand bg-brand-pale p-5 md:p-6">
+                <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">{t("Neighbours will see")}</h2>
+                {previewFailed ? (
+                  <div className="mt-3">
+                    <Notice tone="error" onRetry={() => setPreviewTry((n) => n + 1)}>
+                      {t("This did not work")}
+                    </Notice>
+                  </div>
+                ) : publicText === null ? (
+                  <p role="status" className="mt-3 text-iron">{t("Loading")}</p>
+                ) : (
+                  <>
+                    <p className="mt-3 font-semibold">{categoryName(categoryCode)}</p>
+                    {photo && (
+                      <LocalPhoto image={photo.image} alt={t("Your photo")} className="mt-3 max-h-72 rounded-control object-contain" />
+                    )}
+                    <p className="mt-3 leading-7 break-words whitespace-pre-wrap">{publicText}</p>
+                    <p className="mt-2 text-[14px] text-iron">{area?.name}</p>
+                    <p className="mt-4 border-t border-brand-200 pt-4 text-[14px] leading-6">
+                      {publicText !== trimmedText && t("We hid a number or address you typed. ")}
+                      {t("Remove any name or address. Take the photo again if it shows a face or number plate.")}
+                    </p>
+                  </>
+                )}
+              </section>
+            )}
+            <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
+              {t(isPublic ? "What officers get" : "Only officers will see")}
+            </h2>
             <dl className="space-y-6">
               {(
                 [
-                  ["What is wrong", description.trim()],
-                  ["Type of problem", selectedCategory?.labels[language]],
+                  ["What is wrong?", trimmedText],
+                  ["Type of problem", categoryName(categoryCode)],
                   ["Place", location.trim()],
-                  ["Urgency", URGENCY.find(([value]) => value === urgency)?.[1]],
+                  ...(photo && !sensitive
+                    ? [["Photo", `${dayAndTime(photo.takenAt)} · ${t(photo.place ? "Location saved" : "Exact place not found")}`] as const]
+                    : []),
+                  ["Urgency", t(URGENCY.find(([value]) => value === urgency)?.[1] ?? "Normal")],
                   ["Language", LANGUAGES.find(([code]) => code === language)?.[1]],
                 ] as const
               ).map(([term, value]) => (
                 <div key={term}>
-                  <dt className="text-[16px] text-iron">{term}</dt>
+                  <dt className="text-[16px] text-iron">{t(term)}</dt>
                   <dd className="mt-1 text-[18px] leading-8 whitespace-pre-wrap">{value}</dd>
                 </div>
               ))}
             </dl>
+            </div>
           ) : (
             <div className="space-y-9">
               <fieldset>
-                <legend className="mb-3 font-semibold">Your language</legend>
+                <legend className="mb-3 font-semibold">{t("Language of your complaint")}</legend>
                 <div className="flex flex-wrap gap-3">
                   {LANGUAGES.map(([code, label]) => (
                     <label key={code} className="choice" lang={code}>
@@ -674,8 +825,8 @@ export default function CitizenSubmitGrievancePage() {
               <div>
                 <Field
                   id="description"
-                  label="What is wrong?"
-                  hint="Say what happened and since when. Leave out names and phone numbers."
+                  label={t("What is wrong?")}
+                  hint={t("Say what happened and since when. Leave out names and phone numbers.")}
                 >
                   <textarea
                     id="description"
@@ -694,7 +845,7 @@ export default function CitizenSubmitGrievancePage() {
                     onClick={() => void runAiAssist()}
                     className="btn btn-ghost"
                   >
-                    {busy ? "Reading" : "Suggest the type for me"}
+                    {t(busy ? "Please wait" : "Suggest the type for me")}
                   </button>
                   <button
                     type="button"
@@ -702,21 +853,22 @@ export default function CitizenSubmitGrievancePage() {
                     onClick={() => voiceInputRef.current?.click()}
                     className="btn btn-ghost"
                   >
-                    {transcribing ? "Transcribing…" : "Upload voice note"}
+                    {t(transcribing ? "Please wait" : "Add a voice note")}
                   </button>
-                  <span className="text-[16px] text-iron">AI reads your words. You decide.</span>
+                  <span className="text-[16px] text-iron">{t("AI reads your words. You decide.")}</span>
                 </div>
                 {aiDraft && (
                   <div role="status" className="mt-4 rounded-panel bg-surface p-5 text-[16px] leading-7">
                     <p>
-                      <span className="font-semibold">AI suggestion: </span>
-                      {suggestedCategory?.labels[language] ??
-                        "no clear match. Please choose the type below."}
+                      <span className="font-semibold">{t("AI suggestion:")} </span>
+                      {suggestedCategory
+                        ? categoryName(suggestedCategory.category_code)
+                        : t("No clear match. Please choose the type below.")}
                     </p>
-                    {suggestedCategory && <p>We filled it in below. Change it if it is wrong.</p>}
+                    {suggestedCategory && <p>{t("We filled it in below. Change it if it is wrong.")}</p>}
                     {aiDraft.clarification && (
                       <p className="mt-2">
-                        <span className="font-semibold">It would help to add: </span>
+                        <span className="font-semibold">{t("It would help to add:")} </span>
                         {aiDraft.clarification.question}
                       </p>
                     )}
@@ -724,7 +876,7 @@ export default function CitizenSubmitGrievancePage() {
                 )}
               </div>
 
-              <Field id="category" label="Type of problem">
+              <Field id="category" label={t("Type of problem")}>
                 <select
                   id="category"
                   required
@@ -733,26 +885,37 @@ export default function CitizenSubmitGrievancePage() {
                   className="input text-[16px]"
                 >
                   <option value="" disabled>
-                    Choose a type
+                    {t("Choose")}
                   </option>
                   {categories.map((c) => (
                     <option key={c.category_code} value={c.category_code}>
-                      {c.labels[language]}
+                      {categoryName(c.category_code, c.labels.en)}
                     </option>
                   ))}
                 </select>
               </Field>
-              {selectedCategory?.is_sensitive && (
-                <p className="rounded-panel bg-surface p-5 text-[16px] leading-7">
-                  This type is confidential. Your identity is hidden from the officer, and a person
-                  always handles it.
-                </p>
+              {sensitive ? (
+                <div className="rounded-panel bg-surface p-5 text-[16px] leading-7">
+                  <p className="font-semibold">{t("This stays confidential")}</p>
+                  <p>
+                    {t("An authorised officer reviews it. Your identity is hidden, and it is never closed automatically.")}{" "}
+                    {t("Always private. No photo needed.")}
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <h2 className="font-semibold">{t("Photo from the spot")}</h2>
+                  <p className="mt-0.5 mb-3 text-[14px] leading-6 text-iron">
+                    {t("Stand at the problem. We also save the place, which only officers see.")}
+                  </p>
+                  <SpotPhoto value={photo} onChange={setPhoto} placeRequired={hasAccount} />
+                </div>
               )}
 
               <Field
                 id="location"
-                label="Where is it?"
-                hint="Street, landmark, village and taluka. For example: near the bus stand, Shivaji Nagar, Nanded"
+                label={t("Where is it?")}
+                hint={t("Street, landmark, village and taluka. For example: near the bus stand, Shivaji Nagar, Nanded")}
               >
                 <input
                   id="location"
@@ -769,7 +932,7 @@ export default function CitizenSubmitGrievancePage() {
                 onChange={(key, value) => setPolicyAnswers((previous) => ({ ...previous, [key]: value }))} />
 
               <fieldset>
-                <legend className="mb-3 font-semibold">How urgent is it?</legend>
+                <legend className="mb-3 font-semibold">{t("How urgent is it?")}</legend>
                 <div className="flex flex-wrap gap-3">
                   {URGENCY.map(([value, label]) => (
                     <label key={value} className="choice">
@@ -780,17 +943,40 @@ export default function CitizenSubmitGrievancePage() {
                         checked={urgency === value}
                         onChange={() => setUrgency(value)}
                       />
-                      {label}
+                      {t(label)}
                     </label>
                   ))}
                 </div>
               </fieldset>
+
+              {needsPhoto && (
+                <div className="border-t border-brand-100 pt-6">
+                  <label className="flex cursor-pointer items-start gap-4">
+                    <input
+                      type="checkbox"
+                      className="mt-1 size-6 shrink-0 accent-brand"
+                      checked={share}
+                      onChange={(e) => setShare(e.target.checked)}
+                    />
+                    <span>
+                      <span className="font-semibold">{t("Show in my area feed")}</span>
+                      <span className="block text-[15px] leading-6 text-iron">
+                        {t("Neighbours see your words and photo, and vote. Only officers see the location.")}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              )}
             </div>
           )}
 
           <div className="mt-10 flex flex-wrap gap-3">
-            <button type="submit" disabled={busy} className="btn btn-primary">
-              {!reviewStep ? "Check my report" : busy ? "Sending" : "Send report"}
+            <button
+              type="submit"
+              disabled={busy || (reviewStep && isPublic && publicText === null)}
+              className="btn btn-primary"
+            >
+              {t(!reviewStep ? "Check my report" : busy ? "Sending" : "Send complaint")}
             </button>
             {reviewStep && (
               <button
@@ -799,7 +985,7 @@ export default function CitizenSubmitGrievancePage() {
                 onClick={() => setReviewStep(false)}
                 className="btn btn-ghost"
               >
-                Change something
+                {t("Change something")}
               </button>
             )}
           </div>
@@ -808,20 +994,20 @@ export default function CitizenSubmitGrievancePage() {
       )}
         <aside className="space-y-10">
           <div className="rounded-panel bg-ink p-7 text-white">
-            <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">Is someone in danger?</h2>
+            <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">{t("Is someone in danger?")}</h2>
             <p className="mt-2 text-[16px] leading-7">
-              Do not wait for this form. Call the emergency number now.
+              {t("Do not wait for this form. Call the emergency number now.")}
             </p>
             <a href="tel:112" className="btn mt-5 rounded-panel bg-white text-ink focus-visible:outline-white">
-              Call 112
+              {t("Call 112")}
             </a>
           </div>
           <div>
-            <h2 className="text-[20px] font-semibold tracking-[-0.02em]">After you send it</h2>
+            <h2 className="text-[20px] font-semibold tracking-[-0.02em]">{t("After you send it")}</h2>
             <ul className="mt-3 space-y-3 text-[16px] leading-7 text-iron">
-              <li>You get a complaint number.</li>
-              <li>An officer in the right department reads it.</li>
-              <li>You confirm or reject the fix before it closes.</li>
+              <li>{t("You get a complaint number.")}</li>
+              <li>{t("An officer in the right department reads it.")}</li>
+              <li>{t("You confirm or reject the fix before it closes.")}</li>
             </ul>
           </div>
         </aside>

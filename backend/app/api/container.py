@@ -17,9 +17,14 @@ from app.ai.services.ai_triage_service import AITriageService
 from app.ai.stt import build_stt_provider
 from app.ai.tools import AgentToolRegistry
 from app.channels.intake_service import UnifiedChannelIntakeService
-from app.channels.telegram.adapter import PTBBotReplySender, TelegramBotAdapter
+from app.channels.telegram.adapter import (
+    PTBBotReplySender,
+    TelegramBotAdapter,
+    to_telegram_markup,
+)
 from app.channels.telegram.conversation import ConversationStore, InMemoryConversationStore
 from app.channels.telegram.handlers import TelegramUpdateHandler
+from app.channels.telegram.keyboards import KeyboardMarkupSpec
 from app.channels.voice.client import SmsTransport, TwilioSmsTransport
 from app.channels.voice.handlers import VoiceCallHandler
 from app.channels.whatsapp.adapter import WhatsAppCloudAdapter
@@ -132,7 +137,6 @@ from app.notifications.channels import (
     ExternalNotificationSender,
     InAppNotificationSender,
     SMSNotificationSender,
-    TelegramDispatchCallable,
     TelegramNotificationSender,
     WhatsAppNotificationSender,
 )
@@ -357,24 +361,24 @@ def _build_sms_transport(settings: Settings) -> SmsTransport | None:
     )
 
 
-def _build_telegram_notification_dispatcher(
-    settings: Settings,
-) -> TelegramDispatchCallable | None:
+def _build_telegram_notification_sender(settings: Settings) -> TelegramNotificationSender:
     if (
         settings.environment == Environment.TEST
         or not settings.is_telegram_configured
         or settings.telegram_bot_token is None
     ):
-        return None
+        return TelegramNotificationSender()
     token = settings.telegram_bot_token.get_secret_value().strip()
     if not token:
-        return None
+        return TelegramNotificationSender()
 
     from telegram import Bot
 
     bot: Bot | None = None
 
-    async def _dispatch(recipient_ref: str, body: str) -> str | None:
+    async def _dispatch(
+        recipient_ref: str, body: str, keyboard: KeyboardMarkupSpec | None = None
+    ) -> str | None:
         nonlocal bot
         cleaned_ref = recipient_ref.strip()
         if not cleaned_ref or not cleaned_ref.lstrip("-").isdigit():
@@ -384,13 +388,14 @@ def _build_telegram_notification_dispatcher(
         sent = await bot.send_message(
             chat_id=int(cleaned_ref),
             text=body,
+            reply_markup=to_telegram_markup(keyboard),
             read_timeout=5.0,
             write_timeout=5.0,
             connect_timeout=5.0,
         )
         return str(sent.message_id)
 
-    return _dispatch
+    return TelegramNotificationSender(_dispatch, buttons_dispatcher=_dispatch)
 
 
 def build_default_container(settings: Settings) -> ServiceContainer:
@@ -541,9 +546,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
 
     senders: dict[NotificationChannel, ExternalNotificationSender] = {
         NotificationChannel.IN_APP: InAppNotificationSender(),
-        NotificationChannel.TELEGRAM: TelegramNotificationSender(
-            dispatcher=_build_telegram_notification_dispatcher(settings)
-        ),
+        NotificationChannel.TELEGRAM: _build_telegram_notification_sender(settings),
         NotificationChannel.WHATSAPP: WhatsAppNotificationSender(whatsapp_transport),
         NotificationChannel.EMAIL: EmailNotificationSender(),
         NotificationChannel.SMS: SMSNotificationSender(_build_sms_transport(settings)),
@@ -586,6 +589,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
     routing_service = JurisdictionRoutingService(
         hierarchy_repo=hierarchy_repository,
         master_data_repo=master_data_repository,
+        authorization_service=authorization_service,
+        db_manager=database_manager,
+        clock=clock,
     )
     policy_service = PolicyService(
         master_repo=master_data_repository,
@@ -713,6 +719,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         transaction_manager=transaction_manager,
         work_tasks=work_tasks,
         policy_service=policy_service,
+        authorization_service=authorization_service,
         escalation=(
             ComplaintEscalation(
                 database_manager,
@@ -791,6 +798,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         ai_triage_service=ai_triage_service,
         intake_service=intake_service,
         proof_service=incident_proof_service,
+        workflow_service=complaint_workflow_service,
     )
     telegram_reply_sender = (
         PTBBotReplySender(bot_token=settings.telegram_bot_token)

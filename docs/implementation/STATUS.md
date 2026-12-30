@@ -1,5 +1,71 @@
 # Implementation status
 
+## Grievance hierarchy verification · 2026-12-30
+
+Branch `feat/complete-seven-extensions` at `83e4d45`, with local changes. The focused PostgreSQL race and scope suite initially reported **7 passed, 4 failed**. After the fixes, `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/integration/test_race_and_scope_fixes_postgres.py -v --tb=short --show-capture=no` reported **11 passed** from the repository root.
+
+The initial command was `& "$repo\backend\.venv\Scripts\python.exe" -m pytest "$repo\backend\tests\integration\test_race_and_scope_fixes_postgres.py" -v --tb=short` with `$repo` set to the checkout and a working directory outside `backend/` to avoid loading local settings. This checkout collected 11 cases. The assignment regression now accounts for the intake fallback and verifies that a same-officer retry adds no second assignment. The feedback route uses shared citizen ownership checks and scoped staff authorization. The status and clarification races use a department-scoped officer.
+
+- `.\backend\.venv\Scripts\python.exe scripts\demo_runtime_policy.py` exited **0**. V2, V3 and V4 applied to the open case and to fresh cases. Four invalid V3 fixtures were rejected while V2 stayed active.
+- `.\backend\.venv\Scripts\python.exe scripts\demo_hackfusion_extensions.py` exited **0**. All seven sections passed, including field evidence with a Gram Panchayat officer and parent Taluka supervisors.
+
+The nine requested integration files reported **32 passed, 0 failed, 0 skipped** in 194.77 seconds. The complementary batch reported **595 passed, 2 failed, 0 skipped and 5 warnings** in 1169.57 seconds. Both failed cases passed their targeted reruns below. All **629 collected backend cases** passed across the batches and reruns, with each case counted once.
+
+| Requested integration file | Passed |
+| --- | ---: |
+| `test_app_di_and_errors.py` | 6 |
+| `test_health.py` | 6 |
+| `test_meta.py` | 4 |
+| `test_rate_limit_cors.py` | 1 |
+| `test_read_latency_postgres.py` | 5 |
+| `test_postgres_locking.py` | 2 |
+| `test_hackfusion_adversarial.py` | 3 |
+| `test_complaint_escalation_postgres.py` | 1 |
+| `test_citizen_reminders_postgres.py` | 4 |
+
+### Regression commands
+
+Run these commands from the repository root. Pytest uses the configuration in `backend/pyproject.toml` and the test fixtures provision their own databases.
+
+```powershell
+$python = '.\backend\.venv\Scripts\python.exe'
+$requested = @(
+    'app_di_and_errors', 'health', 'meta', 'rate_limit_cors', 'read_latency_postgres',
+    'postgres_locking', 'hackfusion_adversarial', 'complaint_escalation_postgres',
+    'citizen_reminders_postgres'
+) | ForEach-Object { "backend/tests/integration/test_$_.py" }
+$ignore = $requested | ForEach-Object { "--ignore=$_" }
+& $python -m pytest -v -p no:cacheprovider --tb=short --show-capture=no @requested
+& $python -m pytest -q -p no:cacheprovider --tb=short --show-capture=no @ignore backend/tests
+```
+
+The two commands cover disjoint batches. The second includes unit tests and all integration files outside the nine explicitly selected in the first.
+
+Collection check from the repository root used `.\backend\.venv\Scripts\python.exe -m pytest --collect-only -q -p no:cacheprovider backend/tests` and counted **629** cases.
+
+Run the static and migration checks from `backend/` with the same virtual environment.
+
+```powershell
+.\.venv\Scripts\python.exe -m ruff check --config pyproject.toml app tests ../scripts alembic/versions/0031_completion_public_photos.py
+.\.venv\Scripts\python.exe -m mypy app
+.\.venv\Scripts\python.exe -m alembic heads
+```
+
+Ruff passed for all listed paths with the checked-in configuration after two long lines in the extensions demo were wrapped. The extensions demo passed again after the formatting changes. Mypy reported **247 source files** with no issues. Alembic reported `0031_completion_public_photos (head)` as the single head.
+
+The initial root `ruff check backend/app backend/tests scripts backend/alembic/versions/0031_completion_public_photos.py` reported **102** diagnostics with the workstation's rules for `scripts/`. The root invocation with `--config backend/pyproject.toml` reported **3,548** diagnostics because the config uses working-directory-relative paths for test ignores and imports. The `backend/` invocation above resolved the repository settings, reported **2** demo line-length diagnostics on its first run, and passed after the two fixes. `git diff --check` passed, and the two local migration files retained their pre-verification SHA-256 hashes.
+
+### Focused follow-ups from the broader batch
+
+- The workspace test expected a Collector to open an ordinary case. The updated fixture asserts the `collector_oversight_scope_only` denial, then verifies the Collector can open the same case after the test makes it overdue. Authority Head access and the other staff scope assertions still passed. From the repository root, `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/integration/test_officer_workspace_postgres.py -v -p no:cacheprovider --tb=short --show-capture=no` reported **5 passed, 0 failed, 0 skipped**.
+- The optional Whisper test failed inside the sandbox when Windows `System.Speech` threw `NullReferenceException` and did not write the WAV fixture. The same targeted check ran against the installed speech voice outside the sandbox and reported **1 passed, 0 failed, 0 skipped**. Command from the repository root was `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/integration/test_local_models_optional.py::test_real_whisper_hears_the_words_and_refuses_silence -q -p no:cacheprovider --tb=short`.
+
+### Coverage boundaries
+
+The hierarchy test exercises a valid GPS upload, deterministic auto-proposal, sensitive review and an EXIF-free public image. The checkpoint does not establish end-to-end coverage for interrupted officer uploads, stale or inaccurate device readings, completion-photo takedown, or concurrent public photo publication. Frontend results come from the incoming checkpoint. That run reported 22 passing tests and a 29-route build alongside lint and TypeScript checks.
+
+## Earlier extension audit
+
 Audit date 2026-12-30 (Asia/Kolkata). Branch `feat/hackfusion-4-extensions`, HEAD `4e83f4dd509eb6116883664eaa70258d82f8a76b` (merged Version 2 evidence-review PR). Before these recovery documents, 55 tracked files were modified and 27 files were untracked. The Git index was empty. All extension work is still local. Counts describe this snapshot and will change as work continues.
 
 The authoritative lifecycle is FastAPI → shared intake or authorized workflow service → deterministic policy → PostgreSQL. LangGraph classifies and advises. The Next.js web client, Telegram adapter and WhatsApp adapter share the complaint lifecycle. PostgreSQL also owns pgvector, policy snapshots, task graphs, evidence, and verification state. The worker advances overdue cases, processes notification retries and runs bounded indexing. See [architecture](../ARCHITECTURE.md), [security](../SECURITY.md) and [decisions](DECISIONS.md).

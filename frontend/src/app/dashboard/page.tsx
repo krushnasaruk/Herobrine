@@ -270,7 +270,7 @@ export default function OfficerDashboardPage() {
 
   return (
     <AppShell
-      allowedRoles={["officer", "supervisor", "admin"]}
+      allowedRoles={["officer", "supervisor"]}
       title={district ? "District overview" : "Department overview"}
       subtitle={
         !summary

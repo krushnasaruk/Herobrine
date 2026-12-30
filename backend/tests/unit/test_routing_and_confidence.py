@@ -31,6 +31,7 @@ DATA_DIR = Path(__file__).resolve().parents[3] / "datasets" / "official"
 SECRET = "routing-test-signing-secret-min-32-chars"
 CITIZEN = "citizen-77001"
 ADMIN = ActorContext(actor_id="ADM-1", role=Role.ADMIN)
+ROADS_OFFICER = ActorContext(actor_id="OFF-R", role=Role.OFFICER, department_code="d001")
 WATER_OFFICER = ActorContext(actor_id="OFF-W", role=Role.OFFICER, department_code="d002")
 
 
@@ -175,7 +176,9 @@ async def test_routine_case_resolves_on_citizen_confirmation_with_recorded_confi
         assert res.status_code == 422
 
     workflow = container.complaint_workflow_service
-    await workflow.propose_resolution(ADMIN, complaint_id=cid, resolution_summary="Road repaired.")
+    await workflow.propose_resolution(
+        ROADS_OFFICER, complaint_id=cid, resolution_summary="Road repaired."
+    )
     done = await workflow.citizen_confirm_resolution(
         ActorContext(actor_id=CITIZEN, role=Role.STUDENT, channel="web", channel_user_ref=CITIZEN),
         complaint_id=cid,
@@ -265,7 +268,9 @@ async def test_second_policy_decision_does_not_move_the_case(
         PolicyEvaluationInput(complaint_id=cid, category_code="c004", requested_by_actor_id="ADM-1")
     )
     workflow = container.complaint_workflow_service
-    await workflow.request_clarification(ADMIN, complaint_id=cid, question="Which road is it?")
+    await workflow.request_clarification(
+        ROADS_OFFICER, complaint_id=cid, question="Which road is it?"
+    )
     event = next(
         e
         for e in container.realtime_broker._history

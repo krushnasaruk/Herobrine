@@ -250,16 +250,24 @@ class InMemoryComplaintRepository:
         department_code: str | None,
         assigned_office_id: UUID | None,
         updated_at: datetime,
+        officer_id: str | None = None,
+        assigned_at: datetime | None = None,
+        routing_status: str | None = None,
+        routing_failure_reason: str | None = None,
+        policy_decision_id: UUID | None = None,
     ) -> ComplaintRecord:
-        """Atomically persist initial department/office routing once while awaiting review."""
+        """Atomically persist initial department/office/officer routing while awaiting review."""
+        del policy_decision_id
         ts = updated_at.astimezone(UTC)
+        default_status = "awaiting_officer" if department_code else "pending_routing"
+        resolved_status = routing_status or ("assigned" if officer_id else default_status)
         async with self._lock:
             existing = self._by_id.get(complaint_id)
             if existing is None:
                 raise NotFoundError(f"Complaint '{complaint_id}' was not found.")
             if (
                 existing.status is ComplaintStatus.AWAITING_REVIEW
-                and existing.assigned_officer_id is None
+                and existing.assigned_officer_id == officer_id
                 and existing.assigned_department_code == department_code
                 and existing.assigned_office_id == assigned_office_id
             ):
@@ -279,6 +287,10 @@ class InMemoryComplaintRepository:
                 update={
                     "assigned_department_code": department_code,
                     "assigned_office_id": assigned_office_id,
+                    "assigned_officer_id": officer_id,
+                    "assigned_at": assigned_at.astimezone(UTC) if assigned_at else None,
+                    "routing_status": resolved_status,
+                    "routing_failure_reason": routing_failure_reason,
                     "updated_at": ts,
                 }
             )

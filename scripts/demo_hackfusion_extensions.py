@@ -100,6 +100,10 @@ class Demo:
         return self.auth("demo-admin", Role.ADMIN)
 
     @property
+    def officer(self) -> dict[str, str]:
+        return self.auth("demo-officer-d001", Role.OFFICER, "d001")
+
+    @property
     def supervisor(self) -> dict[str, str]:
         return self.auth("demo-supervisor-d001", Role.SUPERVISOR, "d001")
 
@@ -119,17 +123,29 @@ class Demo:
         return result
 
     async def seed(self) -> None:
+        taluka_id = uuid4()
+        bdo_office_id = uuid4()
+        gp_office_id = uuid4()
+        works = await self.container.master_data_repository.get_department("d001", active_only=True)
+        if works is None:
+            raise RuntimeError("Activate the demo policy before seeding the works department.")
+
         async with self.container.database_manager.session_scope() as (session, _):
-            await session.execute(
-                insert(administrative_units_table).values(
-                    id=self.unit,
-                    unit_type="taluka",
-                    unit_code="demo_taluka",
-                    name="Demo Taluka",
-                    is_synthetic=True,
-                    source_version="demo",
+            for unit_id, parent_id, unit_type, code, name in (
+                (taluka_id, None, "taluka", "demo_taluka", "Demo Taluka"),
+                (self.unit, taluka_id, "gram_panchayat", "demo_gp", "Demo Gram Panchayat"),
+            ):
+                await session.execute(
+                    insert(administrative_units_table).values(
+                        id=unit_id,
+                        parent_id=parent_id,
+                        unit_type=unit_type,
+                        unit_code=code,
+                        name=name,
+                        is_synthetic=True,
+                        source_version="demo",
+                    )
                 )
-            )
             for department in ("d001", "d002"):
                 await session.execute(
                     insert(department_officers_table).values(
@@ -140,28 +156,53 @@ class Demo:
                         source_version="demo",
                     )
                 )
-            # A complaint with a location is open only to staff assigned to that area.
-            office = uuid4()
+            await session.execute(
+                insert(department_officers_table).values(
+                    officer_id="demo-officer-d001",
+                    display_name="Synthetic Officer d001",
+                    department_code="d001",
+                    is_supervisor=False,
+                    source_version="demo",
+                )
+            )
             await session.execute(
                 insert(offices_table).values(
-                    id=office,
+                    id=bdo_office_id,
                     office_code="demo_bdo",
                     office_name="Demo Taluka Office",
                     office_type="bdo_office",
-                    administrative_unit_id=self.unit,
+                    administrative_unit_id=taluka_id,
                     is_synthetic=True,
                     source_version="demo",
                 )
             )
             await session.execute(
-                insert(user_assignments_table).values(
-                    user_actor_id="demo-supervisor-d001",
-                    canonical_role="local_supervisor",
-                    office_id=office,
-                    jurisdiction_unit_id=self.unit,
-                    effective_from=self.container.clock.now_utc(),
+                insert(offices_table).values(
+                    id=gp_office_id,
+                    office_code="demo_gp_works",
+                    office_name="Demo Gram Panchayat Works Office",
+                    office_type="gram_panchayat_office",
+                    administrative_unit_id=self.unit,
+                    department_id=works.id,
+                    is_synthetic=True,
+                    source_version="demo",
                 )
             )
+            for actor_id, canonical_role, office_id, jurisdiction_id in (
+                ("demo-supervisor-d001", "local_supervisor", bdo_office_id, taluka_id),
+                ("demo-officer-d001", "local_officer", gp_office_id, self.unit),
+                ("demo-reviewer-d001", "local_supervisor", bdo_office_id, taluka_id),
+                ("demo-reviewer-d002", "local_supervisor", bdo_office_id, taluka_id),
+            ):
+                await session.execute(
+                    insert(user_assignments_table).values(
+                        user_actor_id=actor_id,
+                        canonical_role=canonical_role,
+                        office_id=office_id,
+                        jurisdiction_unit_id=jurisdiction_id,
+                        effective_from=self.container.clock.now_utc(),
+                    )
+                )
 
     def submit(self, owner: str, text: str, **answers: Any) -> str:
         created = ok(
@@ -195,7 +236,11 @@ class Demo:
         self.forward(minutes=1)  # The newest photo counts, so uploads need different times.
         if self.case(cid)["status"] != "under_review":
             start = {"status": "under_review", "reason": "The road crew works on it."}
-            ok(self.client.post(f"/api/v1/complaints/{cid}/status", headers=self.admin, json=start))
+            ok(
+                self.client.post(
+                    f"/api/v1/complaints/{cid}/status", headers=self.officer, json=start
+                )
+            )
         workspace = f"/api/v1/staff/complaints/{cid}/execution"
         for role, content in (("repair_before", before), ("repair_after", after)):
             ok(
@@ -203,7 +248,7 @@ class Demo:
                     f"{workspace}/evidence/{uuid4()}",
                     params={"role": role},
                     headers={
-                        **self.admin,
+                        **self.officer,
                         "X-Evidence-Filename": f"{role}.png",
                         "Content-Type": "image/png",
                     },
@@ -212,7 +257,7 @@ class Demo:
             )
         review = f"{workspace}/reviews/{uuid4()}"
         body = {"resolution_summary": "The road crew repaired the damaged path."}
-        return review, ok(self.client.put(review, headers=self.admin, json=body))
+        return review, ok(self.client.put(review, headers=self.officer, json=body))
 
     def decide(self, review: str, decision: str) -> None:
         body = {"decision": decision, "remarks": "Reviewed the field evidence."}
@@ -283,16 +328,20 @@ class Demo:
 
         pipe = create("Repair the pipe under the road", [])
         road = create("Fill the road", [pipe])
-        check(act(road, self.admin, action="verify").status_code == 409, "road waits for the pipe")
+        check(
+            act(road, self.supervisor, action="verify").status_code == 409,
+            "road waits for the pipe",
+        )
         receiver = self.auth("demo-supervisor-d002", Role.SUPERVISOR, "d002")
         moved = ok(act(pipe, self.supervisor, action="transfer", department_code="d002"))
         check(moved["department_code"] == "d002", "pipe work handed to the water department")
         looped = ok(act(pipe, receiver, action="transfer", department_code="d001"))
         check(looped["transfer_frozen"] is True, "sending it back freezes it for a supervisor")
         check(act(pipe, receiver, action="verify").status_code == 403, "nobody verifies own work")
-        reviewer = self.auth("demo-reviewer", Role.ADMIN)
-        ok(act(pipe, reviewer, action="verify"))
-        ok(act(road, reviewer, action="verify"))
+        reviewer_pipe = self.auth("demo-reviewer-d002", Role.SUPERVISOR, "d002")
+        reviewer_road = self.auth("demo-reviewer-d001", Role.SUPERVISOR, "d001")
+        ok(act(pipe, reviewer_pipe, action="verify"))
+        ok(act(road, reviewer_road, action="verify"))
         check(True, "a separate reviewer verified both tasks in order")
 
     def evidence(self, cid: str) -> None:
@@ -363,7 +412,7 @@ class Demo:
         incident = ok(
             self.client.post(
                 "/api/v1/incidents",
-                headers=self.admin,
+                headers=self.supervisor,
                 json={
                     "title": "Pothole beside the library",
                     "category_code": "c001",

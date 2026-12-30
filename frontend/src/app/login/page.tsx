@@ -4,16 +4,16 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GoogleButton } from "@/components/GoogleButton";
+import { LanguagePills } from "@/components/LanguagePills";
+import { StaffSignIn } from "@/components/StaffSignIn";
 import { Field, Notice, PillGroup } from "@/components/ui";
 import { ApiError, apiFetch, tokenResponseToSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useCitizenLanguage } from "@/lib/citizenLanguage";
 import { CHANNEL_LABEL, plural } from "@/lib/format";
-import { afterSignIn, ROLE_LABEL } from "@/lib/roles";
+import { afterSignIn } from "@/lib/roles";
 import { useSignInOptions } from "@/lib/signInOptions";
 import { AuthTokenResponse, Channel, CitizenChallengeResponse, Role } from "@/lib/types";
-
-const DEV_ROLES: Role[] = ["student", "officer", "supervisor", "authority_head", "collector", "admin"];
 
 type ModeTab = "account" | "track" | "staff" | "token";
 
@@ -67,12 +67,11 @@ export default function LoginPage() {
 
   const options = useSignInOptions();
   const known = options !== null && options !== "failed" ? options : null;
-  const [phone, setPhone] = useState("");
-  const [phonePassword, setPhonePassword] = useState("");
+  const { t } = useCitizenLanguage();
+  // App accounts have a phone number, website accounts an email address. One field takes both.
+  const [login, setLogin] = useState("");
+  const [citizenPassword, setCitizenPassword] = useState("");
   const [registering, setRegistering] = useState(false);
-
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
 
   const [complaintId, setComplaintId] = useState("");
   const [channel, setChannel] = useState<TrackChannel>("whatsapp");
@@ -213,7 +212,7 @@ export default function LoginPage() {
             />
           </div>
           <div className="mt-8 space-y-6 text-[16px]">
-            {error && <Notice tone="error">{error}</Notice>}
+            {error && <Notice tone="error">{tab === "account" ? t(error) : error}</Notice>}
 
             {options === "failed" && (
               <Notice tone="error">
@@ -223,66 +222,75 @@ export default function LoginPage() {
 
             {tab === "account" && known && (
               <div className="space-y-6">
-                {known.google_client_id && (
-                  <>
-                    <GoogleButton
-                      clientId={known.google_client_id}
-                      onCredential={(credential) => void signIn("/auth/google", { credential })}
-                    />
-                    <p className="eyebrow">Or with your phone number</p>
-                  </>
-                )}
+                <LanguagePills />
+                <div>
+                  <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
+                    {t(registering ? "Create your account" : "Welcome back")}
+                  </h2>
+                  <p className="mt-1 text-[15px] leading-6 text-iron">
+                    {t("File complaints, follow them and vote on problems in your area.")}
+                  </p>
+                </div>
                 {known.citizen_password ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       void signIn(registering ? "/auth/citizen/register" : "/auth/citizen/login", {
-                        phone,
-                        password: phonePassword,
+                        [login.includes("@") ? "email" : "phone"]: login,
+                        password: citizenPassword,
                       });
                     }}
                     className="space-y-6"
                   >
-                    <Field id="phone" label="Mobile number" hint="10 digits, for example 98123 45678">
+                    <Field
+                      id="login"
+                      label={t("Email address")}
+                      hint={t("Or the 10-digit mobile number of your app account")}
+                    >
                       <input
-                        id="phone"
-                        type="tel"
+                        id="login"
+                        type="text"
+                        inputMode="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         required
-                        autoComplete="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        maxLength={254}
+                        pattern="\s*(\S+@\S+\.\S+|[+0-9][0-9 \-]{9,})\s*"
+                        title={t("An email address, or a 10-digit mobile number")}
+                        autoComplete="username"
+                        value={login}
+                        onChange={(e) => setLogin(e.target.value)}
                         className="input"
                       />
                     </Field>
                     <Field
-                      id="phonePassword"
-                      label="Password"
-                      hint={registering ? "At least 8 characters. We cannot send you a new one yet." : undefined}
+                      id="citizenPassword"
+                      label={t("Password")}
+                      hint={registering ? t("At least 8 characters. We cannot send you a new one yet.") : undefined}
                     >
                       <input
-                        id="phonePassword"
+                        id="citizenPassword"
                         type="password"
                         required
                         minLength={registering ? 8 : 1}
                         maxLength={128}
                         autoComplete={registering ? "new-password" : "current-password"}
-                        value={phonePassword}
-                        onChange={(e) => setPhonePassword(e.target.value)}
+                        value={citizenPassword}
+                        onChange={(e) => setCitizenPassword(e.target.value)}
                         className="input"
                       />
                     </Field>
                     {registering && (
                       <p className="text-[14px] leading-6 text-iron">
-                        By making an account you accept our{" "}
+                        {t("Neighbours never see this.")}{" "}
                         <Link href="/policies" className="text-link">
-                          privacy and use rules
+                          {t("Privacy and rules")}
                         </Link>
-                        .
                       </p>
                     )}
                     <div className="flex flex-wrap items-center gap-x-7 gap-y-4">
                       <button type="submit" disabled={loading} className="btn btn-primary">
-                        {loading ? "Please wait" : registering ? "Make my account" : "Sign in"}
+                        {t(loading ? "Please wait" : registering ? "Create account" : "Sign in")}
                       </button>
                       <button
                         type="button"
@@ -292,12 +300,12 @@ export default function LoginPage() {
                         }}
                         className="text-link min-h-11 cursor-pointer font-medium"
                       >
-                        {registering ? "I already have an account" : "Make a new account"}
+                        {t(registering ? "I already have an account" : "Create an account")}
                       </button>
                     </div>
                   </form>
                 ) : (
-                  <p className="text-iron">Citizen accounts are not available on this server.</p>
+                  <p className="text-iron">{t("Citizen accounts are not available on this server.")}</p>
                 )}
               </div>
             )}
@@ -382,66 +390,8 @@ export default function LoginPage() {
               </form>
             )}
 
-            {tab === "staff" && known?.google_client_id && (
-              <GoogleButton
-                clientId={known.google_client_id}
-                onCredential={(credential) => void signIn("/auth/google", { credential })}
-              />
-            )}
-
-            {tab === "staff" && known && !known.staff_password && (
-              <button
-                type="button"
-                onClick={() => switchTab("token")}
-                className="text-link min-h-11 cursor-pointer font-medium"
-              >
-                Use an access token
-              </button>
-            )}
-
-            {tab === "staff" && known?.staff_password && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void signIn("/auth/login", { username, password });
-                }}
-                className="space-y-6"
-              >
-                <Field id="username" label="Username">
-                  <input
-                    id="username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="input"
-                  />
-                </Field>
-                <Field id="password" label="Password">
-                  <input
-                    id="password"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="input"
-                  />
-                </Field>
-                <div className="flex flex-wrap items-center gap-x-7 gap-y-4">
-                  <button type="submit" disabled={loading} className="btn btn-primary">
-                    {loading ? "Please wait" : "Sign in"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchTab("token")}
-                    className="text-link min-h-11 cursor-pointer font-medium"
-                  >
-                    Use an access token
-                  </button>
-                </div>
-              </form>
+            {tab === "staff" && known && (
+              <StaffSignIn options={known} loading={loading} signIn={signIn} onToken={() => switchTab("token")} />
             )}
 
             {tab === "token" && (
@@ -472,26 +422,6 @@ export default function LoginPage() {
               </form>
             )}
           </div>
-
-          {known?.developer && <section className="mt-8 rounded-panel border border-brand-100 bg-surface p-5">
-            <h2 className="text-[16px] font-semibold">Developer sign-in (no password)</h2>
-            <p className="mt-1 text-[14px] text-iron">
-              Local development shortcut. Backend refuses this outside development mode.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {DEV_ROLES.map((role) => (
-                <button
-                  key={role}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void signIn("/auth/dev-login", { role })}
-                  className="btn btn-ghost px-4"
-                >
-                  {ROLE_LABEL[role]}
-                </button>
-              ))}
-            </div>
-          </section>}
         </div>
       </div>
     </main>

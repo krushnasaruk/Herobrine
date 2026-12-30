@@ -76,7 +76,7 @@ const CORE: Feature[] = [
     title: "You have the last word",
     body: "Say whether the repair is real. If not, the case reopens and goes one level up.",
     flow: ["Fix proposed", "You check", "Closed or reopened"],
-    link: { href: "/track", label: "My complaints" },
+    link: { href: "/track", label: "Citizen dashboard" },
   },
   {
     icon: ScrollText,

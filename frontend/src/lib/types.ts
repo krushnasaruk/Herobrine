@@ -150,6 +150,38 @@ export interface ComplaintCommunication {
   created_at: string;
 }
 
+export interface CitizenArea {
+  unit_id: string;
+  name: string;
+  unit_type: string;
+  parent_name: string | null;
+}
+
+export interface CitizenProfile {
+  signs_in_with: "phone" | "email" | "google";
+  phone: string | null;
+  email: string | null;
+  area: CitizenArea | null;
+}
+
+/** A complaint that a neighbour shared. */
+export interface AreaPost {
+  post_id: string;
+  category_label: string;
+  description: string;
+  area_name: string;
+  department_name: string | null;
+  status: ComplaintStatus;
+  created_at: string;
+  upvotes: number;
+  downvotes: number;
+  score: number;
+  my_vote: -1 | 0 | 1;
+  is_own: boolean;
+  has_photo: boolean;
+  has_completion_photo?: boolean;
+}
+
 export interface CitizenComplaintSummary {
   complaint_id: string;
   originating_channel: Channel;
@@ -226,6 +258,8 @@ export interface StaffComplaintListItem {
   requires_identity_hiding: boolean;
   assigned_department_code: string | null;
   assigned_officer_id: string | null;
+  routing_status?: string | null;
+  routing_failure_reason?: string | null;
   incident_id: string | null;
   sla_risk_level: string | null;
   sla_breach_probability: number | null;
@@ -233,6 +267,19 @@ export interface StaffComplaintListItem {
   dispute_count: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface WorkspaceCase extends StaffComplaintListItem {
+  evidence_count: number;
+  review: "pending" | "approved" | "changes_requested" | null;
+}
+
+export interface TransferRight {
+  allowed: boolean;
+  reason: string | null;
+  /** The department that sent the case here. An officer cannot send it back. */
+  came_from: string | null;
+  may_name_officer: boolean;
 }
 
 export interface DepartmentCandidate {
@@ -423,6 +470,8 @@ export interface StaffComplaintDetail {
   assigned_department_code: string | null;
   assigned_officer_id: string | null;
   assigned_at: string | null;
+  routing_status?: string | null;
+  routing_failure_reason?: string | null;
   resolution_summary: string | null;
   resolution_proposed_by: string | null;
   resolution_proposed_at: string | null;
@@ -608,6 +657,7 @@ export interface DepartmentListResponse {
 export interface CategoryItem {
   category_code: string;
   category_name: string;
+  labels: Record<Language, string>;
   subcategory_code: string | null;
   subcategory_name: string | null;
   description: string;

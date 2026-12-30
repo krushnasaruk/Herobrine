@@ -5,6 +5,7 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 | Owner | Feature | Works today |
 |---|---|---|
 | Krushna | [Accounts and sign-in](#1-accounts-and-sign-in-krushna) | Yes. The Google button needs a client ID |
+| Krushna | [Officer workspace](#officer-workspace) | Yes |
 | Krushna | [Features page](#2-features-page-krushna) | Yes |
 | Samy | [District view](#3-district-view-samy) | Yes |
 | Pranav | [App page and APK](#4-app-page-and-apk-pranav) | Page yes. No APK is published |
@@ -12,7 +13,7 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 | Shivam | [Location checks](#6-location-checks-shivam) | Yes |
 | Shivam | [ER diagram and policies](#7-er-diagram-and-policies-shivam) | Yes |
 
-**Before the first start:** `alembic upgrade head` (migration `0029`), then `python scripts/seed_demo_staff.py` for the demo posts of the collector and the senior officer. Without `0029` citizen accounts fail.
+**Before the first start:** `alembic upgrade head` (migrations `0029` and `0030`), then `python scripts/seed_demo_staff.py` for the demo posts of the collector and the senior officer. Without them citizen accounts fail.
 
 ## 1. Accounts and sign-in (Krushna)
 
@@ -20,26 +21,73 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 
 | Tab | For | Ways in |
 |---|---|---|
-| Citizen | Reporting and following | Google, or phone number and password |
+| Citizen | Reporting and following | Email address and password. Phone accounts of the app also work |
 | Track a complaint | One report from WhatsApp, a call or Telegram | Complaint number and a code |
-| Staff | Staff | Google, the demo password, or an access token |
+| Staff | Staff | Choose role and department, then Google, the demo password, or an access token |
 
 **Rules**
 
 - The page asks the server which ways work, and shows only those.
 - Staff pages always ask for sign-in. Before, developer mode silently opened them as a supervisor.
 - After sign-in you return to the page you wanted, only inside this website and only if your role fits.
-- Google: a person in `GOOGLE_STAFF_ACCOUNTS` gets that role, everyone else becomes a citizen. We keep Google's account number, not the name or e-mail.
-- Developer buttons appear only with `AUTH_DEV_LOGIN_ENABLED=true`, never in staging or production.
+- Google is for staff. A person in `GOOGLE_STAFF_ACCOUNTS` gets their role, or any role with `all`. Everyone else is refused. We keep Google's account number, not the name or e-mail.
+- "Continue without a password" appears only with `AUTH_DEV_LOGIN_ENABLED=true`, never in staging or production.
 
 | Part | Where |
 |---|---|
-| API | `GET /auth/options`, `POST /auth/google`, `POST /auth/citizen/register`, `POST /auth/citizen/login` |
+| API | `GET /auth/options`, `GET /auth/departments`, `POST /auth/google`, `POST /auth/citizen/register`, `POST /auth/citizen/login` |
 | Backend | `api/v1/auth.py`, `services/google_identity.py` |
-| Website | `app/login/page.tsx`, `components/GoogleButton.tsx`, `lib/roles.ts` |
-| Tests | `test_google_identity.py`, `test_district_and_google_postgres.py`, `frontend/tests/roles.test.ts` |
+| Website | `app/login/page.tsx`, `components/StaffSignIn.tsx`, `components/GoogleButton.tsx`, `lib/roles.ts` |
+| Tests | `test_google_identity.py`, `test_district_and_google_postgres.py`, `test_community_postgres.py`, `frontend/tests/roles.test.ts` |
 
-**Missing:** the client ID ([GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md)), so no real Google account was tested. A forgotten password cannot be reset on the page; the team uses `scripts/reset_citizen_password.py`. Phone numbers are not proven by SMS. The app has phone sign-in only.
+**Missing:** no real Google account was tested yet ([GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md)). A forgotten password cannot be reset on the page; the team uses `scripts/reset_citizen_password.py`. Phone numbers and email addresses are not proven. An email account and a Google account with the same address stay separate. The app has phone sign-in only.
+
+### Officer workspace
+
+**Use:** sign in as an officer and open **Workspace** (`/dashboard/workspace`). A new complaint from any channel is under **To start**.
+
+1. **Start work** puts your name on the case.
+2. Solve it. Then send a text, photos (before, after) and other files (PDF, JPEG, PNG; at most 10 files of 5 MB).
+3. A different supervisor or administrator checks the proof and approves it or asks for changes.
+4. The citizen gets "Your problem is solved" with your text, where they reported it. They answer yes or no. A no brings the case back to you.
+
+| Reported on | The message |
+|---|---|
+| Website | A window on any citizen page, and an alert |
+| App | A sheet when the app is open, checked every minute. No push message when it is closed |
+| Telegram | A chat message with buttons for yes and no, and then for the reason |
+| WhatsApp, phone | The text by WhatsApp or SMS, once those services are set up |
+
+**Another department:** who may move a case depends on the role.
+
+| Role | May move |
+|---|---|
+| Officer | Ordinary cases of their department. Not protected cases, not cases raised to a higher level, not back to the department that sent it, and without naming the officer there |
+| Supervisor, administrator | Every case they see, also back, and may name the officer |
+| Senior officer, collector | None. They give instructions |
+
+Nobody moves a case while its proof is being checked or the fix is with the citizen. The new department gets an alert with the reason.
+
+| Part | Where |
+|---|---|
+| API | `GET /staff/workspace`, `GET /staff/complaints/{id}/transfer`, `POST /complaints/{id}/assign`, `/staff/complaints/{id}/execution/...` |
+| Backend | `services/complaint_workflow_service.py`, `services/complaint_execution_service.py`, `notifications/`, `channels/telegram/` |
+| Website, app | `app/dashboard/workspace/`, `components/ProofForm.tsx`, `components/SolvedMessage.tsx`, `mobile/lib/screens/shell.dart` |
+| Tests | `test_officer_workspace_postgres.py`, `frontend/tests/workspace.test.ts`, `mobile/test/app_test.dart` |
+
+**Limits:** citizens read the text; the photos and files stay with staff. Protected cases show no details in the message.
+
+### Citizen dashboard
+
+| Page | What the citizen does |
+|---|---|
+| `/track` | Sees figures, current complaints and new ones in the area; starts a complaint |
+| `/track/new` | Files a complaint with a photo and place, chooses who sees it, checks what neighbours will read |
+| `/track/complaints` | Current and past complaints |
+| `/track/area` | Votes on complaints in the area, sees the most supported, flags a photo |
+| `/track/account` | Area, language, alerts, sign-out |
+
+An account complaint needs a photo with a place within 200 m, as in the app. Confidential types need none. Rules: [COMMUNITY.md](COMMUNITY.md). Texts: `lib/citizenText.ts`; `frontend/tests/citizen_text.test.ts` fails when a translation is missing. The case trace, escalation details and policy questions are in English only.
 
 ## 2. Features page (Krushna)
 

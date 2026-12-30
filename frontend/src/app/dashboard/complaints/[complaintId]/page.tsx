@@ -275,6 +275,13 @@ export default function ComplaintDetailWorkspacePage() {
       back={{ href: "/dashboard/complaints", label: "All complaints" }}
       title={detail ? categoryName(detail.category_code, detail.category_label) : "Complaint"}
       subtitle={detail?.location}
+      action={
+        detail && (
+          <Link href={`/dashboard/workspace/${complaintId}`} className="btn btn-primary print:hidden">
+            Open in the workspace
+          </Link>
+        )
+      }
       lead={
         detail && (
           <Facts

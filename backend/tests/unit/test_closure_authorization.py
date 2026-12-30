@@ -181,6 +181,14 @@ async def test_closure_authorization_and_citizen_confirmation_lifecycle() -> Non
                 headers=adm_h,
                 json={"status": "closed", "reason": "Admin bypass attempt"},
             ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"/api/v1/complaints/{cid}/status",
+                headers=sup_h,
+                json={"status": "closed", "reason": "Supervisor bypass attempt"},
+            ).status_code
             == 409
         )
 
@@ -305,6 +313,14 @@ async def test_closure_authorization_and_citizen_confirmation_lifecycle() -> Non
             client.post(
                 f"/api/v1/complaints/{cid}/status",
                 headers=adm_h,
+                json={"status": "closed", "reason": "Stale confirmation bypass"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"/api/v1/complaints/{cid}/status",
+                headers=sup_h,
                 json={"status": "closed", "reason": "Stale confirmation bypass"},
             ).status_code
             == 409

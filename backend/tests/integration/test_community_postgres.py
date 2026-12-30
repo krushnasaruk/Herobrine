@@ -265,6 +265,61 @@ async def test_accounts_register_sign_in_and_lock(pg_uri: str) -> None:
         assert profile.status_code == 403
 
 
+async def test_email_accounts_sign_in_and_report(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+
+        async def call(action: str, **body: str) -> httpx.Response:
+            return await api.http.post(f"/api/v1/auth/citizen/{action}", json=body)
+
+        made = await call("register", email=" Asha.Patil@Example.org ", password=PASSWORD)
+        assert made.status_code == 201, made.text
+        taken = await call("register", email="asha.patil@example.org", password=PASSWORD)
+        assert (taken.status_code, taken.json()["code"]) == (409, "email_taken")
+        bad: tuple[dict[str, str], ...] = (
+            {},
+            {"email": "asha"},
+            {"email": "asha@localhost"},
+            {"email": "a@b.org", "phone": "9876512345"},
+        )
+        for body in bad:
+            assert (await call("register", password=PASSWORD, **body)).status_code == 422
+            assert (await call("login", password=PASSWORD, **body)).status_code == 422
+
+        signed_in = await call("login", email="ASHA.patil@example.org", password=PASSWORD)
+        assert signed_in.status_code == 200
+        assert signed_in.json()["actor_id"] == made.json()["actor_id"]
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+        profile = (await api.http.get("/api/v1/citizen/profile", headers=headers)).json()
+        assert (profile["signs_in_with"], profile["email"], profile["phone"]) == (
+            "email",
+            "asha.patil@example.org",
+            None,
+        )
+        saved = await api.http.put(
+            "/api/v1/citizen/profile/area",
+            headers=headers,
+            json={"unit_id": await api.unit("tal-kandhar")},
+        )
+        assert saved.status_code == 200, saved.text
+        # The address never becomes part of a complaint.
+        number = await api.reported(headers, policy_answers='{"landmark": "Old well"}')
+        stored = await api.sql(
+            "SELECT c::text FROM complaints c WHERE complaint_id = :id", id=number
+        )
+        assert "asha" not in stored[0][0]
+        unread = await api.report(headers, policy_answers="[1]")
+        assert (unread.status_code, unread.json()["code"]) == (422, "invalid_policy_answers")
+
+        wrong = [
+            await call("login", email="asha.patil@example.org", password="wrong password")
+            for _ in range(5)
+        ]
+        locked = await call("login", email="asha.patil@example.org", password=PASSWORD)
+        unknown = await call("login", email="nobody@example.org", password=PASSWORD)
+        assert {r.status_code for r in (*wrong, locked, unknown)} == {401}
+        assert len({r.json()["message"] for r in (*wrong, locked, unknown)}) == 1
+
+
 async def test_area_must_be_a_taluka_or_village(pg_uri: str) -> None:
     async with running(pg_uri) as api:
         citizen = await api.citizen()

@@ -110,8 +110,13 @@ class ComplaintRepository(Protocol):
         department_code: str | None,
         assigned_office_id: UUID | None,
         updated_at: datetime,
+        officer_id: str | None = None,
+        assigned_at: datetime | None = None,
+        routing_status: str | None = None,
+        routing_failure_reason: str | None = None,
+        policy_decision_id: UUID | None = None,
     ) -> ComplaintRecord:
-        """Persist initial deterministic department/office routing without assigning an officer."""
+        """Persist initial deterministic department/office/officer routing atomically."""
         ...
 
     async def propose_resolution(

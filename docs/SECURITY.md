@@ -17,17 +17,17 @@ Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident step
 | Role | Can see | Can do |
 |---|---|---|
 | Citizen (`student` in code) | Own complaints; in the app also shared, masked ones nearby | File, answer, confirm, dispute, vote |
-| Officer | Own department | Investigate, ask, propose a fix, escalate |
+| Officer | Own department | Investigate, ask, prove a fix, transfer, escalate |
 | Supervisor | Own department, or all when no department is set | Assign, approve, sign off sensitive cases |
 | Senior officer, collector | Area of their post, or the district; reporter hidden | Instruct staff |
 | Admin | All | Load data, view policy and AI traces |
 
 - Tokens are signed (HS256), expire, carry role and department.
 - A one-time code gives a token for one complaint only. App accounts use a password (PBKDF2, 600,000 rounds), lock after 5 wrong tries, and get a 7-day token.
-- Google sign-in: the API checks signature, audience, issuer and age. Staff roles come only from `GOOGLE_STAFF_ACCOUNTS`. Only Google's account number is stored.
+- Google sign-in: signature, audience, issuer and age are checked. Staff roles: only `GOOGLE_STAFF_ACCOUNTS`; `all` allows any. Only Google's account number is stored.
 - One-time codes are stored as a keyed hash, expire, and lock after too many tries.
 - Live updates use a one-time ticket, not the token in the URL.
-- Production refuses demo accounts. Developer sign-in is off by default, and refused in staging too.
+- Production refuses demo accounts. Developer sign-in is off by default, and refused in staging.
 
 ## 3. Sensitive cases
 

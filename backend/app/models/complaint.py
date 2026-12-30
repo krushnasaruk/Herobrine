@@ -136,6 +136,8 @@ class ComplaintRecord(BaseModel):
     assigned_at: datetime | None = None
     administrative_unit_id: UUID | None = None
     assigned_office_id: UUID | None = None
+    routing_status: str = "pending_routing"
+    routing_failure_reason: str | None = None
     resolution_summary: str | None = None
     resolution_proposed_by: str | None = None
     resolution_proposed_at: datetime | None = None

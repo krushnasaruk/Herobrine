@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
+from pydantic import Field, TypeAdapter, ValidationError
 
 from app.api.dependencies import (
     get_audit_sink,
@@ -16,6 +17,7 @@ from app.api.dependencies import (
     get_complaint_service,
     get_complaint_workflow_service,
     get_container,
+    require_canonical_roles,
     require_roles,
 )
 from app.core.errors import (
@@ -33,8 +35,17 @@ from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType, Channel, ComplaintStatus, Language, Role, UrgencyLevel
+from app.models.enums import (
+    ActorType,
+    CanonicalRole,
+    Channel,
+    ComplaintStatus,
+    Language,
+    Role,
+    UrgencyLevel,
+)
 from app.policy.models import PolicyDecision
+from app.policy.runtime import PolicyAnswer
 from app.schemas.community import (
     CitizenArea,
     CitizenProfileResponse,
@@ -62,6 +73,10 @@ MAX_ACCURACY_M = 200.0
 MAX_PHOTO_AGE = timedelta(hours=24)
 MAX_CLOCK_AHEAD = timedelta(minutes=5)
 
+_ANSWERS: TypeAdapter[dict[str, PolicyAnswer]] = TypeAdapter(
+    Annotated[dict[str, PolicyAnswer], Field(max_length=16)]
+)
+
 
 def get_community_repository(request: Request) -> PostgresCommunityRepository:
     """Provide community storage, which exists only on PostgreSQL."""
@@ -76,7 +91,16 @@ def get_community_repository(request: Request) -> PostgresCommunityRepository:
 Repo = Annotated[PostgresCommunityRepository, Depends(get_community_repository)]
 Workflow = Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)]
 Citizen = Annotated[ActorContext, Depends(require_roles(Role.STUDENT))]
-Staff = Annotated[ActorContext, Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN))]
+Staff = Annotated[
+    ActorContext,
+    Depends(
+        require_canonical_roles(
+            CanonicalRole.LOCAL_OFFICER,
+            CanonicalRole.LOCAL_SUPERVISOR,
+            CanonicalRole.SYSTEM_ADMIN,
+        )
+    ),
+]
 
 
 async def get_account(actor: Citizen, repo: Repo) -> Mapping[Any, Any]:
@@ -110,7 +134,9 @@ def _jpeg(image: bytes | None) -> Response:
 
 def _profile(account: Mapping[Any, Any]) -> CitizenProfileResponse:
     return CitizenProfileResponse(
+        signs_in_with="phone" if account["phone"] else "email" if account["email"] else "google",
         phone=account["phone"],
+        email=account["email"],
         area=CitizenArea(
             unit_id=account["unit_id"],
             name=account["name"],
@@ -124,7 +150,7 @@ def _profile(account: Mapping[Any, Any]) -> CitizenProfileResponse:
 
 @router.get("/citizen/profile", response_model=CitizenProfileResponse)
 async def get_citizen_profile(account: Account) -> CitizenProfileResponse:
-    """Return the caller's phone number and area."""
+    """Return how the caller signs in, and their area."""
     return _profile(account)
 
 
@@ -162,6 +188,16 @@ def _check_capture(captured_at: datetime, accuracy_m: float, now: datetime) -> d
     return captured_at.astimezone(UTC)
 
 
+def _policy_answers(raw: str) -> dict[str, PolicyAnswer]:
+    """Read the answers to the category's rule questions, sent as JSON in the form."""
+    try:
+        return _ANSWERS.validate_json(raw)
+    except ValidationError as exc:
+        raise ValidationAppError(
+            "The answers to the questions could not be read.", code="invalid_policy_answers"
+        ) from exc
+
+
 @router.post(
     "/community/complaints",
     response_model=CommunityComplaintResponse,
@@ -180,6 +216,7 @@ async def submit_app_complaint(
     idempotency_key: Annotated[str, Form(min_length=8, max_length=128)],
     is_public: Annotated[bool, Form()] = False,
     location: Annotated[str | None, Form(max_length=500)] = None,
+    policy_answers: Annotated[str, Form(max_length=10_000)] = "{}",
     photo: Annotated[UploadFile | None, File()] = None,
     latitude: Annotated[float | None, Form(ge=-90, le=90, allow_inf_nan=False)] = None,
     longitude: Annotated[float | None, Form(ge=-180, le=180, allow_inf_nan=False)] = None,
@@ -191,6 +228,7 @@ async def submit_app_complaint(
     Sensitive complaints need no photo, are never shared, and use a typed place instead.
     """
     unit_id = _area(account)
+    answers = _policy_answers(policy_answers)
     photo_row: dict[str, Any] | None = None
     if photo is not None:
         if latitude is None or longitude is None or accuracy_m is None or captured_at is None:
@@ -236,6 +274,7 @@ async def submit_app_complaint(
             urgency=urgency,
             confirmed_by_submitter=True,
             idempotency_key=idempotency_key,
+            policy_answers=answers,
         ),
         request_id=getattr(request.state, "request_id", None) or request_id_var.get(),
         before_commit=save_photo,
@@ -302,6 +341,16 @@ async def get_post_photo(post_id: UUID, account: Account, repo: Repo) -> Respons
     """Return a shared photo to a neighbour while it is shown in their feed."""
     post = await _visible_post(account, repo, post_id)
     return _jpeg(await repo.photo_bytes(post_id=post_id) if post.has_photo else None)
+
+
+@router.get("/community/posts/{post_id}/completion-photo")
+async def get_post_completion_photo(post_id: UUID, account: Account, repo: Repo) -> Response:
+    """Return the sanitized completion photo when publicly published and not hidden."""
+    post = await _visible_post(account, repo, post_id)
+    raw = await repo.completion_photo_bytes(post_id=post_id) if post.has_completion_photo else None
+    if raw is None:
+        raise NotFoundError("Photo not found.", code="photo_not_found")
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/community/posts/{post_id}/flag-photo", status_code=status.HTTP_204_NO_CONTENT)
@@ -422,6 +471,43 @@ async def set_photo_visibility(
                 actor_type=ActorType.USER,
                 actor_id=actor.actor_id,
                 action="photo_hidden" if payload.hidden else "photo_shown",
+                timestamp=now,
+                request_id=request_id_var.get(),
+            )
+        )
+
+
+@router.put(
+    "/staff/complaints/{complaint_id}/completion-photo/visibility",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def set_completion_photo_visibility(
+    complaint_id: str,
+    payload: PhotoVisibilityRequest,
+    request: Request,
+    actor: Staff,
+    repo: Repo,
+    workflow: Workflow,
+    clock: Annotated[Clock, Depends(get_clock)],
+    audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+) -> None:
+    """Hide a public completion photo from neighbours, or restore it cleanly."""
+    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    now = clock.now_utc()
+    async with get_container(request).transaction_manager.transaction():
+        if not await repo.set_completion_photo_hidden(
+            complaint_id=record.complaint_id,
+            hidden=payload.hidden,
+            actor_id=actor.actor_id,
+            now=now,
+        ):
+            raise NotFoundError("Completion photo not found.", code="photo_not_found")
+        await audit_sink.record(
+            AuditEntry(
+                complaint_id=record.complaint_id,
+                actor_type=ActorType.USER,
+                actor_id=actor.actor_id,
+                action="completion_photo_hidden" if payload.hidden else "completion_photo_shown",
                 timestamp=now,
                 request_id=request_id_var.get(),
             )

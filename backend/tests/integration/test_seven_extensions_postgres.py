@@ -133,14 +133,17 @@ def test_demo_staff_own_tasks_loops_and_escalations(
     assert created.status_code == 201, created.text
     assert created.json()["assigned_officer_id"] == "DEMO-OFFICER-D001"
     task = f"/api/v1/staff/work-orders/{created.json()['work_order_id']}"
+    sup_d001 = _headers("DEMO-SUPERVISOR-D001", Role.SUPERVISOR, "d001")
+    sup_d002 = _headers("DEMO-SUPERVISOR-D002", Role.SUPERVISOR, "d002")
     move = {"action": "transfer", "department_code": "d002", "reason": "Water comes first."}
-    handed = client.patch(task, headers=admin, json=move)
+    handed = client.patch(task, headers=sup_d001, json=move)
+    assert handed.is_success, handed.text
     assert handed.json()["assigned_officer_id"] == "DEMO-OFFICER-D002"
     back = {**move, "department_code": "d001"}
-    frozen = client.patch(task, headers=admin, json=back)
+    frozen = client.patch(task, headers=sup_d002, json=back)
     assert frozen.json()["transfer_frozen"] is True
     assert frozen.json()["assigned_officer_id"] == "DEMO-SUPERVISOR-D002"
-    assert client.patch(task, headers=admin, json=back).status_code == 409
+    assert client.patch(task, headers=sup_d002, json=back).status_code == 409
 
     async def alerts() -> list[str]:
         table = notifications_table
@@ -154,9 +157,10 @@ def test_demo_staff_own_tasks_loops_and_escalations(
 
     assert portal.call(alerts) == ["DEMO-SUPERVISOR-D002"]
 
+    officer = _headers("DEMO-OFFICER-D001", Role.OFFICER, "d001")
     proposal = {"resolution_summary": "The pothole was filled."}
     proposed = client.post(
-        f"/api/v1/complaints/{cid}/propose-resolution", headers=admin, json=proposal
+        f"/api/v1/complaints/{cid}/propose-resolution", headers=officer, json=proposal
     )
     assert proposed.is_success, proposed.text
     disputed = client.post(
@@ -199,12 +203,13 @@ def test_reused_photos_are_found_across_cases(clock_client: tuple[TestClient, Pa
     assert client.post(
         "/api/v1/policy/bundles", headers=admin, json=synthetic_bundle("V2")
     ).is_success
+    officer = _headers("extension-photo-officer", Role.OFFICER, "d001")
     before, after = _jpeg(_scene(21)), _jpeg(_scene(21, repaired=True))
 
     def review(cid: object, photos: dict[str, bytes]) -> dict[str, object]:
         began = client.post(
             f"/api/v1/complaints/{cid}/status",
-            headers=admin,
+            headers=officer,
             json={"status": "under_review", "reason": "Start the field work."},
         )
         assert began.is_success, began.text
@@ -214,7 +219,7 @@ def test_reused_photos_are_found_across_cases(clock_client: tuple[TestClient, Pa
                 f"{base}/evidence/{uuid4()}",
                 params={"role": role},
                 headers={
-                    **admin,
+                    **officer,
                     "X-Evidence-Filename": f"{role}.jpg",
                     "Content-Type": "image/jpeg",
                 },
@@ -223,9 +228,9 @@ def test_reused_photos_are_found_across_cases(clock_client: tuple[TestClient, Pa
             assert sent.is_success, sent.text
         path = f"{base}/reviews/{uuid4()}"
         body = {"resolution_summary": "The road crew filled the pothole."}
-        submitted = client.put(path, headers=admin, json=body)
+        submitted = client.put(path, headers=officer, json=body)
         assert submitted.is_success, submitted.text
-        assert client.put(path, headers=admin, json=body).json() == submitted.json()
+        assert client.put(path, headers=officer, json=body).json() == submitted.json()
         return dict(submitted.json()["assessment"])
 
     first = _submit(client, "extension-photo-a", "Station road, Nanded")["complaint_id"]

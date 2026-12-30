@@ -1,6 +1,6 @@
 # Sign in with Google
 
-Citizens and staff can sign in with Google once a client ID is set. Without it the button is hidden. There is no client secret: the browser gets a signed token from Google and the API checks its signature, audience, issuer and age.
+Staff sign in with Google on the **Staff** tab of `/login`, after they choose their role. Citizens use an email address or phone number with a password. Without a client ID the button is hidden. There is no client secret: the browser gets a signed token from Google and the API checks its signature, audience, issuer and age.
 
 ## 1. Make the client ID (owner)
 
@@ -19,13 +19,14 @@ GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 GOOGLE_STAFF_ACCOUNTS={"collector@example.org": {"actor_id": "COLLECTOR-NANDED", "role": "collector"}, "water@example.org": {"actor_id": "OFFICER-WATER-1", "role": "officer", "department_code": "d002"}}
 ```
 
-Run `alembic upgrade head` (migration `0029`), then restart the API.
+Run `alembic upgrade head` (migrations `0029` and `0030`), then restart the API.
 
-- Everyone in `GOOGLE_STAFF_ACCOUNTS` gets that role. Everyone else becomes a citizen.
-- Roles: `officer` (needs a department), `supervisor`, `authority_head`, `collector`, `admin`.
+- Only people in `GOOGLE_STAFF_ACCOUNTS` can sign in on the Staff tab, and only with their own role. Others are refused.
+- Role `all` lets one person choose any role and department at each sign-in, for demos: `{"actor_id": "NAME", "role": "all"}`. The audit log keeps the `actor_id` of the person. Such a person can approve their own work from another role, so do not use it for real complaints.
+- Roles: `officer` (needs a department), `supervisor`, `authority_head`, `collector`, `admin`, `all`.
 - Use only addresses of a Google mailbox or a Google Workspace. Google does not vouch for other addresses, so the API ignores them for staff.
 - An `authority_head` sees only the area of their post. `scripts/seed_demo_staff.py` shows how posts are stored.
 
 ## 3. Test
 
-Open `/login` in a private window. A citizen account must open **My complaints**, a listed address must open the staff pages. "Error 400: origin_mismatch" means that the website address is missing in step 1.4.
+Open `/login` in a private window, choose **Staff**, a role and a department. A listed address must open the staff pages, any other address must be refused. "Error 400: origin_mismatch" means that the website address is missing in step 1.4.

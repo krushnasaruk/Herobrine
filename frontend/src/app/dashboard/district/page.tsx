@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { ArrowUp, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { BarList } from "@/components/charts";
@@ -15,6 +14,7 @@ interface Counts {
   open: number;
   late: number;
   escalated: number;
+  reopened?: number;
 }
 
 interface DistrictCase {
@@ -28,6 +28,8 @@ interface DistrictCase {
   due_at: string | null;
   late: boolean;
   sensitive: boolean;
+  dispute_count?: number;
+  pending_supervisor_review?: boolean;
 }
 
 interface Overview {
@@ -39,6 +41,11 @@ interface Overview {
   departments: Array<Counts & { name: string }>;
   attention: DistrictCase[];
   chain: Array<{ title: string; role: string; offices: number; people: number }>;
+  pending_supervisor_reviews?: number;
+  pending_sensitive_reviews?: number;
+  repeatedly_reopened_count?: number;
+  recurring_areas?: Array<Counts & { name: string }>;
+  reopened_cases?: DistrictCase[];
 }
 
 interface CaseDetail extends DistrictCase {
@@ -159,7 +166,7 @@ export default function DistrictPage() {
 
   return (
     <AppShell
-      allowedRoles={["authority_head", "collector", "admin"]}
+      allowedRoles={["authority_head", "collector"]}
       title="District"
       subtitle={
         view
@@ -192,6 +199,18 @@ export default function DistrictPage() {
                 value: view.levels[3]?.cases ?? 0,
                 note: "Every level was tried. Someone has to step in.",
                 alarm: (view.levels[3]?.cases ?? 0) > 0,
+              },
+              {
+                label: "Pending supervisor checks",
+                value: view.pending_supervisor_reviews ?? 0,
+                note: `${plural(view.pending_sensitive_reviews ?? 0, "sensitive case")} open`,
+                alarm: (view.pending_sensitive_reviews ?? 0) > 0,
+              },
+              {
+                label: "Repeatedly reopened",
+                value: view.repeatedly_reopened_count ?? 0,
+                note: "Disputed by citizens twice or more",
+                alarm: (view.repeatedly_reopened_count ?? 0) > 0,
               },
             ]}
           />
@@ -233,6 +252,42 @@ export default function DistrictPage() {
           <Panel title="Departments">
             <CountTable rows={view.departments} label="Departments" />
           </Panel>
+
+          {view.recurring_areas && view.recurring_areas.length > 0 && (
+            <Panel title="Recurring hotspots" note="Areas with repeated reopenings, escalations, or overdue queues">
+              <CountTable rows={view.recurring_areas} label="Recurring hotspots" />
+            </Panel>
+          )}
+
+          {view.reopened_cases && view.reopened_cases.length > 0 && (
+            <section>
+              <SectionTitle>Repeatedly reopened or escalated reviews</SectionTitle>
+              <ul className="mt-3 divide-y divide-brand-100 border-y border-brand-100">
+                {view.reopened_cases.map((item) => (
+                  <li key={item.complaint_id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3.5">
+                    <div className="min-w-0">
+                      <p className="font-semibold">
+                        {shortCategory(item.category_label)}
+                        {item.dispute_count ? ` (${plural(item.dispute_count, "dispute")})` : ""}
+                      </p>
+                      <p className="text-[13px] leading-5 text-iron">
+                        {item.complaint_id}, {item.area}, {item.department_name}.
+                        {item.pending_supervisor_review ? " Waiting for supervisor check." : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void showCase(item.complaint_id)}
+                      className="btn btn-ghost"
+                    >
+                      Open
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section>
             <SectionTitle>Cases that need attention</SectionTitle>
@@ -294,11 +349,6 @@ export default function DistrictPage() {
                     ]}
                   />
                 </div>
-                {session?.role === "admin" && (
-                  <Link href={`/dashboard/complaints/${openCase.complaint_id}`} className="text-link mt-4 inline-block">
-                    Open the full case
-                  </Link>
-                )}
 
                 <h3 className="mt-6 text-[15px] font-semibold">Steps up</h3>
                 {openCase.steps.length === 0 ? (

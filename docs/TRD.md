@@ -55,7 +55,7 @@ Base path `/api/v1`. JSON. Bearer token except health, metadata, login and webho
 | Complaints | `POST /complaints`, `GET /complaints`, `GET /complaints/{id}`, `/related`, `/prediction`, `POST /duplicate-check` |
 | Citizen actions | `/citizen/complaints/{id}`: `/clarify`, `/resolution/confirm`, `/resolution/dispute` |
 | Staff views | `GET /staff/complaints`, `/staff/complaints/{id}`, `/staff/dashboard/summary` |
-| Staff actions | `POST /complaints/{id}`: `/assign`, `/status`, `/notes`, `/request-clarification`, `/propose-resolution`, `/escalate` |
+| Staff actions | `POST /complaints/{id}`: `/assign`, `/status`, `/notes`, `/request-clarification`, `/propose-resolution`, `/escalate`. `GET /staff/workspace`, `GET /staff/complaints/{id}/transfer` |
 | Master data | `GET /categories`, `GET /departments`, `POST /admin/master-data/validate`, `/import` |
 | History | `/historical/...`, `/admin/historical/...` |
 | Incidents | `/incidents`, `/incidents/{id}/complaints`, `/incidents/{id}/risk` |

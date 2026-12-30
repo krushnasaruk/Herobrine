@@ -33,6 +33,7 @@ from app.database.engine import DatabaseManager
 from app.database.tables import (
     complaint_communications_table,
     complaint_escalations_table,
+    complaint_resolution_reviews_table,
     complaint_runtime_policies_table,
     complaints_table,
     departments_table,
@@ -55,10 +56,15 @@ from app.services.authorization_service import (
 
 _c = complaints_table
 _events = complaint_escalations_table
+_reviews = complaint_resolution_reviews_table
 _AREA_TYPES = {AdministrativeUnitType.TALUKA, AdministrativeUnitType.URBAN_LOCAL_BODY}
 _CLOSED = ("resolved", "closed")
 _ATTENTION_LIMIT = 50
 AREA_UNKNOWN = "Area not named"
+_SENSITIVE_OVERSIGHT_REDACTED = (
+    "[Sensitive grievance narrative redacted in oversight view — inspect via authorized "
+    "supervisor or officer workspace.]"
+)
 
 # The order a case travels in, from the village office to the collector.
 _CHAIN: tuple[tuple[str, CanonicalRole, tuple[OfficeType, ...]], ...] = (
@@ -139,6 +145,15 @@ def _sensitive() -> ColumnElement[bool]:
     )
 
 
+def _pending_supervisor_review() -> ColumnElement[bool]:
+    return (
+        select(_reviews.c.complaint_id)
+        .where(_reviews.c.complaint_id == _c.c.complaint_id, _reviews.c.decision.is_(None))
+        .correlate(_c)
+        .exists()
+    )
+
+
 class DistrictOverview:
     """Scoped counts, the chain of command and single cases for the senior roles."""
 
@@ -157,8 +172,8 @@ class DistrictOverview:
     async def _reach(
         self, actor: ActorContext, units: Sequence[AdministrativeUnitRecord]
     ) -> _Reach:
-        if actor.canonical_role is CanonicalRole.SYSTEM_ADMIN:
-            return _Reach(true(), "Whole district")
+        if actor.canonical_role not in {CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD}:
+            raise AuthorizationError()
         scopes = [
             scope
             for scope in await self._auth.resolve_active_scopes(actor)
@@ -206,6 +221,8 @@ class DistrictOverview:
             reach = await self._reach(actor, units)
             level = func.coalesce(_latest(_events.c.level), 0)
             is_open = _c.c.status.notin_(_CLOSED)
+            pending_review = _pending_supervisor_review()
+            is_sensitive = _sensitive()
             row_set = (
                 select(
                     _c.c.administrative_unit_id.label("unit_id"),
@@ -214,6 +231,9 @@ class DistrictOverview:
                     level.label("level"),
                     is_open.label("open"),
                     and_(is_open, _due() <= now).label("late"),
+                    and_(is_open, pending_review).label("pending_review"),
+                    and_(is_open, is_sensitive).label("pending_sensitive"),
+                    (_c.c.dispute_count >= 2).label("repeatedly_reopened"),
                 )
                 .where(reach.condition)
                 .subquery()
@@ -251,20 +271,50 @@ class DistrictOverview:
                     .mappings()
                     .all()
                 )
+                reopened_rows = (
+                    (
+                        await session.execute(
+                            self._case_columns(now)
+                            .where(
+                                reach.condition,
+                                is_open,
+                                or_(_c.c.dispute_count >= 2, level >= 2, pending_review),
+                            )
+                            .order_by(
+                                _c.c.dispute_count.desc(),
+                                level.desc(),
+                                _c.c.complaint_id,
+                            )
+                            .limit(_ATTENTION_LIMIT)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
             chain = await self._chain(now)
         area_of = _AreaNames(units)
         areas: defaultdict[str, Counter[str]] = defaultdict(Counter)
         departments: defaultdict[str, Counter[str]] = defaultdict(Counter)
         totals: Counter[str] = Counter()
         levels: Counter[int] = Counter()
+        pending_supervisor_reviews = 0
+        pending_sensitive_reviews = 0
+        repeatedly_reopened_count = 0
         for group in groups:
             cases = int(group["cases"])
+            if group["pending_review"]:
+                pending_supervisor_reviews += cases
+            if group["pending_sensitive"]:
+                pending_sensitive_reviews += cases
+            if group["repeatedly_reopened"]:
+                repeatedly_reopened_count += cases
             tally = Counter(
                 {
                     "total": cases,
                     "open": cases if group["open"] else 0,
                     "late": cases if group["late"] else 0,
                     "escalated": cases if group["open"] and group["level"] > 0 else 0,
+                    "reopened": cases if group["repeatedly_reopened"] else 0,
                 }
             )
             totals.update(tally)
@@ -272,6 +322,26 @@ class DistrictOverview:
             departments[names.get(group["department"] or "", "Not assigned")].update(tally)
             if group["open"]:
                 levels[int(group["level"])] += cases
+        recurring_areas = [
+            {"name": name, **_counts(tally), "reopened": tally["reopened"]}
+            for name, tally in sorted(
+                (
+                    (name, tally)
+                    for name, tally in areas.items()
+                    if tally["reopened"] > 0
+                    or tally["escalated"] > 0
+                    or tally["late"] > 0
+                    or tally["total"] >= 2
+                ),
+                key=lambda item: (
+                    -item[1]["reopened"],
+                    -item[1]["escalated"],
+                    -item[1]["late"],
+                    -item[1]["open"],
+                    item[0],
+                ),
+            )[:10]
+        ]
         return {
             "scope": reach.title,
             "generated_at": now,
@@ -281,6 +351,11 @@ class DistrictOverview:
             "departments": _ranked(departments),
             "attention": [self._case(row, names, area_of) for row in attention],
             "chain": chain,
+            "pending_supervisor_reviews": pending_supervisor_reviews,
+            "pending_sensitive_reviews": pending_sensitive_reviews,
+            "repeatedly_reopened_count": repeatedly_reopened_count,
+            "recurring_areas": recurring_areas,
+            "reopened_cases": [self._case(row, names, area_of) for row in reopened_rows],
         }
 
     async def case(self, actor: ActorContext, complaint_id: str) -> dict[str, Any]:
@@ -306,6 +381,19 @@ class DistrictOverview:
                 if row is None:
                     # The same answer for "not yours" and "does not exist".
                     raise NotFoundError("Complaint not found in your area.")
+                if actor.canonical_role is CanonicalRole.COLLECTOR:
+                    has_oversight_trigger = (
+                        int(row["level"] or 0) > 0
+                        or bool(row["late"])
+                        or int(row["dispute_count"] or 0) >= 2
+                        or (bool(row["sensitive"]) and str(row["status"]) not in _CLOSED)
+                    )
+                    if not has_oversight_trigger:
+                        raise AuthorizationError(
+                            "District collector individual case access is limited to escalated, "
+                            "overdue, repeatedly reopened, or pending sensitive cases.",
+                            code="collector_oversight_scope_only",
+                        )
                 steps = (
                     (
                         await session.execute(
@@ -352,7 +440,11 @@ class DistrictOverview:
                 }
         return {
             **self._case(row, names, _AreaNames(units)),
-            "description": row["description"],
+            "description": (
+                _SENSITIVE_OVERSIGHT_REDACTED
+                if bool(row["sensitive"])
+                else row["description"]
+            ),
             "created_at": row["created_at"],
             "urgency": row["urgency"],
             "channel": row["channel"],
@@ -377,6 +469,8 @@ class DistrictOverview:
                 "late"
             ),
             _sensitive().label("sensitive"),
+            _c.c.dispute_count,
+            _pending_supervisor_review().label("pending_supervisor_review"),
         )
 
     @staticmethod
@@ -394,6 +488,8 @@ class DistrictOverview:
             "due_at": row["due_at"],
             "late": row["late"],
             "sensitive": row["sensitive"],
+            "dispute_count": int(row["dispute_count"] or 0),
+            "pending_supervisor_review": bool(row["pending_supervisor_review"]),
         }
 
     async def _chain(self, now: datetime) -> list[dict[str, Any]]:

@@ -25,6 +25,7 @@ from app.api.v1.citizen_community import get_community_repository
 from app.core.config import Settings
 from app.core.errors import (
     AuthenticationError,
+    AuthorizationError,
     ConflictError,
     NotFoundError,
     ServiceUnavailableError,
@@ -67,6 +68,7 @@ from app.schemas.phase8 import (
     DevLoginRequest,
     GoogleLoginRequest,
     PrototypeContextRequest,
+    SignInDepartment,
     SignInOptionsResponse,
     StaffLoginRequest,
 )
@@ -137,6 +139,32 @@ _DEV_STAFF_DIRECTORY: dict[str, tuple[str, _StaffRole, str | None, tuple[str, ..
 
 _DEV_CITIZEN_REF = "demo-citizen-1"
 
+_StaffAccount = tuple[str, _StaffRole, str | None, tuple[str, ...]]
+
+
+async def _staff_post(
+    role: str, department_code: str | None, departments: MasterDataRepository
+) -> _StaffAccount:
+    """The post behind a chosen role. Its IDs equal those of scripts/seed_demo_staff.py."""
+    _, signed_role, _, scopes = _DEV_STAFF_DIRECTORY[role]
+    if isinstance(signed_role, CanonicalRole):
+        # A senior post covers areas, not one department.
+        return _DEV_STAFF_DIRECTORY[role]
+    code = department_code.strip().lower() if department_code else None
+    if code:
+        department = await departments.get_department(code)
+        if department is None or not department.is_active:
+            raise NotFoundError(
+                f"Department '{code}' not found in official master data.",
+                code="department_not_found",
+            )
+    if signed_role == Role.OFFICER and not code:
+        raise AuthenticationError(
+            "Select a department for officer context, or use supervisor for all departments.",
+            code="department_required_for_officer",
+        )
+    return f"DEMO-{role.upper()}-{(code or 'ALL').upper()}", signed_role, code, scopes
+
 
 def _require_signing_secret(settings: Settings) -> str:
     if (
@@ -151,7 +179,7 @@ def _require_signing_secret(settings: Settings) -> str:
 
 
 def _staff_session(
-    account: tuple[str, _StaffRole, str | None, tuple[str, ...]],
+    account: _StaffAccount,
     *,
     signing_secret: str,
     settings: Settings,
@@ -201,6 +229,18 @@ async def sign_in_options(
     )
 
 
+@router.get("/departments", response_model=list[SignInDepartment])
+async def sign_in_departments(
+    master_data_repo: Annotated[MasterDataRepository, Depends(get_master_data_repository)],
+) -> list[SignInDepartment]:
+    """Department names for the staff form. They are public, so no sign-in is needed."""
+    found = await master_data_repo.list_departments(active_only=True, limit=200, offset=0)
+    return [
+        SignInDepartment(department_code=d.department_code, department_name=d.department_name)
+        for d in found
+    ]
+
+
 def get_google_verifier(
     request: Request, settings: Annotated[Settings, Depends(get_app_settings)]
 ) -> GoogleIdentityVerifier:
@@ -223,9 +263,14 @@ async def google_login(
     clock: Annotated[Clock, Depends(get_clock)],
     verifier: Annotated[GoogleIdentityVerifier, Depends(get_google_verifier)],
     repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
+    master_data_repo: Annotated[MasterDataRepository, Depends(get_master_data_repository)],
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
 ) -> AuthTokenResponse:
-    """Sign in with Google. Listed staff get their role; everyone else is a citizen."""
+    """Sign in with Google. Listed staff get their role; everyone else is a citizen.
+
+    The staff form names a role. It must be the listed one, and an address that is not listed is
+    refused there instead of becoming a citizen account by mistake.
+    """
     signing_secret = _require_signing_secret(settings)
     now = clock.now_utc()
     identity = await verifier.verify(payload.credential, now=now)
@@ -234,8 +279,24 @@ async def google_login(
         if identity.email is not None and identity.email_trusted
         else None
     )
+    if staff is None and payload.role is not None:
+        raise AuthorizationError(
+            "This Google account is not a staff account. Citizens sign in under Citizen.",
+            code="not_staff",
+        )
     if staff is not None:
-        _, role, _, scopes = _DEV_STAFF_DIRECTORY[staff.role]
+        if staff.role == "all":
+            account = await _staff_post(
+                payload.role or "admin", payload.department_code, master_data_repo
+            )
+        elif payload.role not in {None, staff.role}:
+            raise AuthorizationError(
+                "Your account does not have this role. Choose the role you were given.",
+                code="role_not_allowed",
+            )
+        else:
+            _, role, _, scopes = _DEV_STAFF_DIRECTORY[staff.role]
+            account = (staff.actor_id, role, staff.department_code, scopes)
         await audit_sink.record(
             AuditEntry(
                 actor_type=ActorType.USER,
@@ -243,12 +304,16 @@ async def google_login(
                 action="staff_signed_in_with_google",
                 reason="A listed staff member signed in with Google.",
                 request_id=request_id_var.get(),
-                metadata={"role": staff.role, "department_code": staff.department_code or "all"},
+                metadata={
+                    "role": account[1].value,
+                    "department_code": account[2] or "all",
+                    "acts_as": account[0],
+                },
                 timestamp=now,
             )
         )
         return _staff_session(
-            (staff.actor_id, role, staff.department_code, scopes),
+            account,
             signing_secret=signing_secret,
             settings=settings,
             clock=clock,
@@ -265,6 +330,7 @@ async def staff_login(
     request: Request,
     settings: Annotated[Settings, Depends(get_app_settings)],
     clock: Annotated[Clock, Depends(get_clock)],
+    master_data_repo: Annotated[MasterDataRepository, Depends(get_master_data_repository)],
 ) -> AuthTokenResponse:
     """Authenticate configured development staff accounts cleanly (strictly disabled in prod)."""
     _ = request
@@ -290,6 +356,8 @@ async def staff_login(
     pw_ok = hmac.compare_digest(payload.password, expected_pw)
     if account is None or not pw_ok:
         raise AuthenticationError("Invalid credentials.", code="invalid_credentials")
+    if payload.department_code and username_key in {"officer", "supervisor"}:
+        account = await _staff_post(username_key, payload.department_code, master_data_repo)
 
     return _staff_session(account, signing_secret=signing_secret, settings=settings, clock=clock)
 
@@ -362,39 +430,8 @@ async def switch_prototype_context(
             code="invalid_prototype_role",
         )
     signing_secret = _require_signing_secret(settings)
-    if isinstance(payload.role, CanonicalRole):
-        return _staff_session(
-            _DEV_STAFF_DIRECTORY[payload.role.value],
-            signing_secret=signing_secret,
-            settings=settings,
-            clock=clock,
-        )
-    dept_code = payload.department_code.strip().lower() if payload.department_code else None
-    if dept_code:
-        dept = await master_data_repo.get_department(dept_code)
-        if dept is None or not dept.is_active:
-            raise NotFoundError(
-                f"Department '{dept_code}' not found in official master data.",
-                code="department_not_found",
-            )
-    if payload.role == Role.OFFICER and not dept_code:
-        raise AuthenticationError(
-            "Select a department for officer context, or use supervisor for all departments.",
-            code="department_required_for_officer",
-        )
-    _, _, _, base_scopes = _DEV_STAFF_DIRECTORY[payload.role.value]
-    actor_id = f"DEMO-{payload.role.value.upper()}-{(dept_code or 'ALL').upper()}"
-    now = clock.now_utc()
-    token = create_signed_token(
-        actor_id=actor_id,
-        role=payload.role,
-        signing_secret=signing_secret,
-        issuer=settings.auth_issuer,
-        ttl_seconds=settings.auth_token_ttl_seconds,
-        now=now,
-        department_code=dept_code,
-        scopes=base_scopes,
-    )
+    account = await _staff_post(payload.role.value, payload.department_code, master_data_repo)
+    actor_id, _, dept_code, _ = account
     await audit_sink.record(
         AuditEntry(
             actor_type=ActorType.USER,
@@ -407,17 +444,10 @@ async def switch_prototype_context(
                 "department_code": dept_code or "all",
                 "prototype_mode": True,
             },
-            timestamp=now,
+            timestamp=clock.now_utc(),
         )
     )
-    return AuthTokenResponse(
-        access_token=token,
-        expires_in=settings.auth_token_ttl_seconds,
-        actor_id=actor_id,
-        role=payload.role,
-        department_code=dept_code,
-        scopes=list(base_scopes),
-    )
+    return _staff_session(account, signing_secret=signing_secret, settings=settings, clock=clock)
 
 
 _APP_SCOPES = (
@@ -464,10 +494,14 @@ async def register_citizen(
     clock: Annotated[Clock, Depends(get_clock)],
     repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
 ) -> AuthTokenResponse:
-    """Create an app account. The phone number is not verified: there is no SMS code yet."""
+    """Create a citizen account. Neither a phone number nor an email address is verified yet."""
     _require_signing_secret(settings)
     password_hash = await asyncio.to_thread(hash_password, payload.password)
-    account_id = await repo.create_account(phone=payload.phone, password_hash=password_hash)
+    account_id = await repo.create_account(
+        phone=payload.phone, email=payload.email, password_hash=password_hash
+    )
+    if account_id is None and payload.email is not None:
+        raise ConflictError("This email address already has an account.", code="email_taken")
     if account_id is None:
         raise ConflictError("This phone number already has an account.", code="phone_taken")
     return _app_session(account_id, settings=settings, clock=clock)
@@ -480,14 +514,15 @@ async def login_citizen(
     clock: Annotated[Clock, Depends(get_clock)],
     repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
 ) -> AuthTokenResponse:
-    """Sign in to an app account. Five wrong tries lock it for 15 minutes."""
+    """Sign in to a citizen account. Five wrong tries lock it for 15 minutes."""
     _require_signing_secret(settings)
-    account = await repo.begin_login(phone=payload.phone, now=clock.now_utc())
+    account = await repo.begin_login(phone=payload.phone, email=payload.email, now=clock.now_utc())
     account_id, password_hash = account or (None, _UNKNOWN_ACCOUNT_HASH)
     matches = await asyncio.to_thread(verify_password, payload.password, password_hash)
     if account_id is None or not matches:
         raise AuthenticationError(
-            "Wrong phone number or password. After 5 wrong tries, wait 15 minutes.",
+            f"Wrong {'email address' if payload.email else 'phone number'} or password. "
+            "After 5 wrong tries, wait 15 minutes.",
             code="invalid_credentials",
         )
     await repo.finish_login(account_id)

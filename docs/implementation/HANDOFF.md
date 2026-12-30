@@ -1,6 +1,14 @@
 # Restart checkpoint
 
-## Current state
+**Next work:** close the remaining gaps in the grievance hierarchy (HIER-01 to HIER-07). [HIERARCHY_PLAN.md](HIERARCHY_PLAN.md) lists what is built, what is missing and the full project context.
+
+## Grievance hierarchy verification · 2026-12-30
+
+On `feat/complete-seven-extensions` at `83e4d45`, the PostgreSQL race and scope suite passed all **11** cases after four failures were fixed. Both disposable PostgreSQL demos exited **0**. The nine requested integration files passed **32** cases. The workspace rerun passed **5** cases, including the corrected Collector access test. The optional Whisper test passed when run with access to the host's offline speech voice.
+
+The complementary batch reported **595 passed, 2 failed, 0 skipped**. The Collector workspace case and the optional Whisper case both passed their targeted reruns. The batches and reruns account for **629 distinct passing backend cases**. Ruff and mypy passed. The only Alembic head is `0031_completion_public_photos`. [STATUS.md](STATUS.md) records the commands, results and coverage boundaries. [TASKS.md](TASKS.md) tracks HIER-01 through HIER-07. Changes are local and uncommitted.
+
+## Earlier extension checkpoints
 
 **Update, 2026-12-30:** the full backend suite, mypy, lint and the website build were run after PR #5 was merged with the six-agent work. The bugs they found are fixed locally and not committed. The Alembic head is now `0025_merge_agent_heads`. See [progress.md](../../progress.md). **Update after PR #7:** `DUP-04`, `COM-03`, `COM-04`, `REC-02` and `QA-02` had gaps and are now complete; their checkpoints in [TASKS.md](TASKS.md) are current. The head is `0028_community_photos_follows`. Where the text below says something is unverified or names another head, this note is newer.
 

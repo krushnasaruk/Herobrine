@@ -22,12 +22,16 @@ from app.models.enums import Environment
 
 
 class GoogleStaffAccount(BaseModel):
-    """What one staff member may do after signing in with Google."""
+    """What one staff member may do after signing in with Google.
+
+    The role "all" lets one person pick any staff role at each sign-in. The session then acts as
+    that role's post, and `actor_id` names the person in the audit log.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     actor_id: str = Field(min_length=2, max_length=128)
-    role: Literal["officer", "supervisor", "authority_head", "collector", "admin"]
+    role: Literal["officer", "supervisor", "authority_head", "collector", "admin", "all"]
     department_code: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")

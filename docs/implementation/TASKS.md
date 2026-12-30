@@ -4,6 +4,20 @@ This file orders tasks by priority and dependency. READY means the task has been
 
 Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks can follow while dependent work waits. For background, see [STATUS.md](STATUS.md) and [DECISIONS.md](DECISIONS.md).
 
+## Grievance hierarchy
+
+| Task | Status | Verification |
+| --- | --- | --- |
+| HIER-01 | Implemented and exercised | The hierarchy and workspace suites cover posting, revocation, staff access and System Admin separation. The race suite verifies scoped staff writes, citizen ownership and department-private feedback. |
+| HIER-02 | Implemented and exercised | The hierarchy suite checks scoped intake routing. The race suite checks no new history, audit or notification when auto-assignment selects the existing officer again. |
+| HIER-03 | Implemented and exercised | The hierarchy suite covers GPS evidence, routine auto-proposal, sensitive review and public JPEG metadata removal. The extensions demo verifies that reused photos are flagged and corrected evidence can pass independent review. |
+| HIER-04 | Implemented and exercised | The hierarchy and workspace suites cover jurisdiction, Collector redaction and purpose-based detail access. The escalation suite covers durable ownership and retry behavior. |
+| HIER-05 | Implemented and exercised | The hierarchy suite checks dispute, re-proposal and repeated confirmation. The reminder suite and extensions demo check that silence leaves the case open. |
+| HIER-06 | Implemented with prior frontend verification | The incoming checkpoint records lint, TypeScript, 22 passed frontend tests and a production build with 29 routes. |
+| HIER-07 | Requested verification complete | The focused race suite passed 11 cases after four failures were fixed. Both demos exited 0. The two final batches and targeted reruns account for all 629 backend cases. The status checkpoint documents the two initial failures and the remaining hierarchy scenario coverage limits. |
+
+See [STATUS.md](STATUS.md#grievance-hierarchy-verification--2026-12-30) for the commands and counts. [QA-03](#qa-03) describes the earlier extensions release check.
+
 ## Test command key
 
 - **BE** means run `python -m pytest -q -k <test_module_without_py_or_node_selection>` from `backend/`. To run a file directly, locate the named file with `rg --files tests`. New test paths are proposed in the task.

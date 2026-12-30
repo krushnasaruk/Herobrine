@@ -5,6 +5,8 @@ import { afterSignIn, homeFor } from "../src/lib/roles.ts";
 test("every role starts on a page it may open", () => {
   assert.equal(homeFor("student"), "/track");
   assert.equal(homeFor("officer"), "/dashboard");
+  assert.equal(homeFor("supervisor"), "/dashboard");
+  assert.equal(homeFor("admin"), "/dashboard/admin");
   assert.equal(homeFor("collector"), "/dashboard/district");
   assert.equal(homeFor("authority_head"), "/dashboard/district");
 });
@@ -17,6 +19,6 @@ test("sign-in returns to the asked page only inside this website", () => {
     assert.equal(afterSignIn("student", next(bad)), "/track", bad);
   }
   assert.equal(afterSignIn("student", next("/dashboard/admin")), "/track");
-  assert.equal(afterSignIn("admin", next("/track/new")), "/dashboard");
-  assert.equal(afterSignIn("admin", ""), "/dashboard");
+  assert.equal(afterSignIn("admin", next("/track/new")), "/dashboard/admin");
+  assert.equal(afterSignIn("admin", ""), "/dashboard/admin");
 });

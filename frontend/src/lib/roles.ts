@@ -9,6 +9,9 @@ export const ROLE_LABEL: Record<Role, string> = {
   collector: "District collector",
 };
 
+/** Every staff role, lowest authority first, as people choose it when they sign in. */
+export const STAFF_ROLES = ["officer", "supervisor", "authority_head", "collector", "admin"] as const;
+
 export function isSenior(role: Role): boolean {
   return role === "authority_head" || role === "collector";
 }
@@ -16,6 +19,7 @@ export function isSenior(role: Role): boolean {
 /** The first page of a role. */
 export function homeFor(role: Role): string {
   if (role === "student") return "/track";
+  if (role === "admin") return "/dashboard/admin";
   return isSenior(role) ? "/dashboard/district" : "/dashboard";
 }
 

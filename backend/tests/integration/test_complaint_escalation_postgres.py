@@ -144,9 +144,10 @@ def test_dispute_and_deadline_advance_to_scoped_owners_once(
         json={"department_code": "d001", "officer_id": duty, "reason": "Synthetic duty officer."},
     )
     assert assigned.is_success, assigned.text
+    duty_h = _headers(duty, Role.OFFICER, "d001")
     proposed = client.post(
         f"{staff_path}/propose-resolution",
-        headers=admin,
+        headers=duty_h,
         json={"resolution_summary": "A synthetic repair was reported."},
     )
     assert proposed.is_success, proposed.text

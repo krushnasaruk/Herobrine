@@ -237,7 +237,7 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 
    The API address is fixed at build time. Deploy the website again if it changes.
 
-**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff sign in with a username (`officer`, `officer_water`, `supervisor`, `admin`) and one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then sign in with Google: [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md).
+**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff choose a role and department and use one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then sign in with Google: [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md).
 
 **Good to know**
 - A deployment or a changed secret restarts both containers. Open calls and live updates are interrupted.

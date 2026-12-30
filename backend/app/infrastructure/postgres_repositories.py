@@ -29,6 +29,7 @@ from app.database.engine import DatabaseManager
 from app.database.tables import (
     audit_logs_table,
     categories_table,
+    complaint_assignments_table,
     complaints_table,
     conversation_sessions_table,
     policy_decisions_table,
@@ -144,6 +145,12 @@ def _row_to_complaint(row: RowMapping) -> ComplaintRecord:
         ),
         assigned_office_id=(
             row["assigned_office_id"] if row.get("assigned_office_id") is not None else None
+        ),
+        routing_status=str(row.get("routing_status") or "pending_routing"),
+        routing_failure_reason=(
+            str(row["routing_failure_reason"])
+            if row.get("routing_failure_reason") is not None
+            else None
         ),
         resolution_summary=(
             str(row["resolution_summary"]) if row.get("resolution_summary") is not None else None
@@ -656,12 +663,27 @@ class PostgreSQLComplaintRepository:
         department_code: str | None,
         assigned_office_id: UUID | None,
         updated_at: datetime,
+        officer_id: str | None = None,
+        assigned_at: datetime | None = None,
+        routing_status: str | None = None,
+        routing_failure_reason: str | None = None,
+        policy_decision_id: UUID | None = None,
     ) -> ComplaintRecord:
-        """Persist initial deterministic department/office routing without assigning an officer."""
+        """Persist initial deterministic department/office/officer routing atomically."""
         ts = _to_utc(updated_at)
+        assigned_ts = (
+            _to_utc(assigned_at)
+            if assigned_at is not None
+            else (ts if officer_id else None)
+        )
+        resolved_status = routing_status or (
+            "assigned"
+            if officer_id
+            else ("awaiting_officer" if department_code else "pending_routing")
+        )
         try:
             async with self._db.session_scope() as (session, _):
-                if department_code is None and assigned_office_id is None:
+                if department_code is None and assigned_office_id is None and officer_id is None:
                     existing_row = (
                         (
                             await session.execute(
@@ -701,12 +723,52 @@ class PostgreSQLComplaintRepository:
                     .values(
                         assigned_department_code=department_code,
                         assigned_office_id=assigned_office_id,
+                        assigned_officer_id=officer_id,
+                        assigned_at=assigned_ts,
+                        routing_status=resolved_status,
+                        routing_failure_reason=routing_failure_reason,
                         updated_at=ts,
                     )
                     .returning(*complaints_table.c)
                 )
                 row = (await session.execute(stmt)).mappings().one_or_none()
                 if row is not None:
+                    await session.execute(
+                        pg_insert(complaint_assignments_table)
+                        .values(
+                            complaint_id=complaint_id,
+                            previous_department_code=None,
+                            new_department_code=department_code,
+                            previous_officer_id=None,
+                            new_officer_id=officer_id,
+                            assignment_source=(
+                                "automatic_policy" if officer_id else "unassigned_fallback"
+                            ),
+                            routing_status=resolved_status,
+                            reason=(
+                                routing_failure_reason
+                                or (
+                                    f"Automatically routed to {officer_id}."
+                                    if officer_id
+                                    else "Department routed; awaiting officer assignment."
+                                )
+                            ),
+                            actor_type="system",
+                            actor_id="system:jurisdiction_routing",
+                            policy_decision_id=policy_decision_id,
+                            idempotency_key=f"intake:{complaint_id}",
+                            metadata={
+                                "assigned_office_id": (
+                                    str(assigned_office_id) if assigned_office_id else None
+                                ),
+                            },
+                            created_at=ts,
+                        )
+                        .on_conflict_do_nothing(
+                            index_elements=[complaint_assignments_table.c.idempotency_key],
+                            index_where=complaint_assignments_table.c.idempotency_key.is_not(None),
+                        )
+                    )
                     return _row_to_complaint(row)
                 existing_row = (
                     (
@@ -724,7 +786,7 @@ class PostgreSQLComplaintRepository:
                 existing = _row_to_complaint(existing_row)
                 if (
                     existing.status is ComplaintStatus.AWAITING_REVIEW
-                    and existing.assigned_officer_id is None
+                    and existing.assigned_officer_id == officer_id
                     and existing.assigned_department_code == department_code
                     and existing.assigned_office_id == assigned_office_id
                 ):
@@ -764,6 +826,8 @@ class PostgreSQLComplaintRepository:
                 assigned_department_code=department_code,
                 assigned_officer_id=officer_id,
                 assigned_at=ts,
+                routing_status="assigned" if officer_id else "awaiting_officer",
+                routing_failure_reason=None,
                 status=new_status.value,
                 updated_at=ts,
             )

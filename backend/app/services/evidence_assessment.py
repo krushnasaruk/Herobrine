@@ -3,7 +3,7 @@
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from typing import Any, Literal, cast
@@ -14,12 +14,19 @@ from PIL import ExifTags, Image, ImageOps
 from app.ai.photo_comparison import PhotoComparison
 from app.core.errors import ValidationAppError
 from app.core.untrusted_report import advisory_report_text
-from app.models.execution import EvidenceAssessment, EvidenceFingerprint, EvidenceItem
+from app.models.execution import (
+    BaselineSource,
+    EvidenceAssessment,
+    EvidenceFingerprint,
+    EvidenceItem,
+)
 from app.policy.runtime import EvidenceMode
 
 _FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG"}
 _MAX_PIXELS = 16_000_000
 _SAME_PLACE_METRES = 300.0
+_MAX_DEVICE_ACCURACY_METRES = 200.0
+_MAX_DEVICE_AGE = timedelta(hours=24)
 # Phones write local time without a zone, so a day of difference proves nothing.
 _CLOCK_MARGIN = timedelta(days=1)
 _CROP_SIDE = 96
@@ -247,6 +254,17 @@ _CHANGE_NOTES = {
         "A photo carries no time of capture. Ask for the original file or another photo."
     ),
     "missing_location_metadata": "A photo carries no location. Confirm the place another way.",
+    "stale_device_location": "The device location reading is too old for the time of upload.",
+    "inaccurate_device_location": "The device GPS accuracy exceeds the permitted tolerance.",
+    "photo_device_location_conflict": (
+        "The photo's embedded EXIF GPS differs significantly from the device reading."
+    ),
+    "site_location_mismatch": (
+        "The submitted completion location does not match the recorded work site."
+    ),
+    "baseline_from_citizen_photo": (
+        "No officer before-photo was supplied; compared against the citizen's original photo."
+    ),
     "visual_comparison_unavailable": "The automatic visual comparison could not run.",
     "visual_comparison_uncertain": "The photos do not show enough to say if the place is the same.",
 }
@@ -292,30 +310,108 @@ def assess(
     *,
     checks: PairChecks | None = None,
     reported_at: datetime | None = None,
+    site_coordinates: tuple[float, float] | None = None,
+    site_tolerance_metres: float = 500.0,
+    citizen_baseline: EvidenceFingerprint | None = None,
+    allow_citizen_baseline: bool = True,
 ) -> EvidenceAssessment:
     """Describe agreements and doubts for the reviewer; it never accepts or rejects a repair."""
-    before = next(
-        (item.verification for item in reversed(items) if item.role == "repair_before"), None
+    before_item = next(
+        (item for item in reversed(items) if item.role == "repair_before"), None
     )
-    after = next(
-        (item.verification for item in reversed(items) if item.role == "repair_after"), None
+    after_item = next(
+        (item for item in reversed(items) if item.role == "repair_after"), None
     )
-    result = EvidenceAssessment(observation="Review the submitted field evidence.")
+    before = before_item.verification if before_item else None
+    after = after_item.verification if after_item else None
+
+    baseline_source: BaselineSource = "none"
+    effective_before = before
+    if before is not None:
+        baseline_source = "repair_before"
+    elif (
+        after is not None
+        and allow_citizen_baseline
+        and citizen_baseline is not None
+        and citizen_baseline.visual_hash
+        and not citizen_baseline.unclear
+    ):
+        effective_before = citizen_baseline
+        baseline_source = "citizen_original"
+
+    result = EvidenceAssessment(
+        observation="Review the submitted field evidence.",
+        baseline_source=baseline_source,
+    )
     if mode == "officer_note" and not any(item.role == "officer_note" for item in items):
         result.missing.append("officer_note")
     if mode == "before_after":
-        if before is None:
+        if effective_before is None:
             result.missing.append("repair_before")
         if after is None:
             result.missing.append("repair_after")
-    if before is None or after is None or not before.visual_hash or not after.visual_hash:
+    if baseline_source == "citizen_original":
+        result.matching_evidence.append("baseline_from_citizen_photo")
+
+    if after is not None and after_item is not None:
+        # Evaluate device reading vs EXIF GPS and confirmed work-site coordinates on the upload.
+        if (
+            after.device_location_accuracy_m is not None
+            and after.device_location_accuracy_m > _MAX_DEVICE_ACCURACY_METRES
+        ):
+            result.metadata_warnings.append("inaccurate_device_location")
+        if after.device_captured_at is not None:
+            uploaded_utc = (
+                after_item.uploaded_at.replace(tzinfo=UTC)
+                if after_item.uploaded_at.tzinfo is None
+                else after_item.uploaded_at.astimezone(UTC)
+            )
+            dev_utc = (
+                after.device_captured_at.replace(tzinfo=UTC)
+                if after.device_captured_at.tzinfo is None
+                else after.device_captured_at.astimezone(UTC)
+            )
+            if abs(uploaded_utc - dev_utc) > _MAX_DEVICE_AGE:
+                result.metadata_warnings.append("stale_device_location")
+
+        exif_coords = _coordinates(after.claimed_location) if after.claimed_location else None
+        dev_coords = _coordinates(after.device_location) if after.device_location else None
+        if exif_coords is not None and dev_coords is not None:
+            drift = _metres_between(exif_coords, dev_coords)
+            if drift > _SAME_PLACE_METRES:
+                result.inconsistencies.append("photo_device_location_conflict")
+                result.details.append(
+                    f"Photo EXIF GPS and device GPS are {drift:.0f} m apart."
+                )
+        chosen_coords = exif_coords or dev_coords
+        if site_coordinates is not None and chosen_coords is not None:
+            site_dist = _metres_between(chosen_coords, site_coordinates)
+            if site_dist > site_tolerance_metres:
+                result.inconsistencies.append("site_location_mismatch")
+                result.details.append(
+                    f"Submitted location is {site_dist:.0f} m from the confirmed site."
+                )
+            elif "location_metadata_match" not in result.matching_evidence:
+                result.matching_evidence.append("location_metadata_match")
+
+    if (
+        effective_before is None
+        or after is None
+        or not effective_before.visual_hash
+        or not after.visual_hash
+    ):
         return result
 
+    before = effective_before
+    before_visual_hash = before.visual_hash
+    after_visual_hash = after.visual_hash
+    if not before_visual_hash or not after_visual_hash:
+        return result
     if before.sha256 == after.sha256:
         result.inconsistencies.append("same_file_before_and_after")
         result.observation = "The before and after files are identical."
     else:
-        difference = (int(before.visual_hash, 16) ^ int(after.visual_hash, 16)).bit_count()
+        difference = (int(before_visual_hash, 16) ^ int(after_visual_hash, 16)).bit_count()
         if difference <= 6 and (checks is None or checks.near_copy is not False):
             result.inconsistencies.append("near_identical_before_and_after")
             result.observation = "The two photos have highly similar visual structure."
@@ -336,26 +432,26 @@ def assess(
         result.inconsistencies.append("claimed_capture_order_reversed")
     if not before.claimed_capture_time or not after.claimed_capture_time:
         result.metadata_warnings.append("missing_capture_timestamp_metadata")
-    if (
-        before.claimed_location
-        and after.claimed_location
-    ):
-        first, second = _coordinates(before.claimed_location), _coordinates(after.claimed_location)
+    before_loc = before.claimed_location or before.device_location
+    after_loc = after.claimed_location or after.device_location
+    if before_loc and after_loc:
+        first, second = _coordinates(before_loc), _coordinates(after_loc)
         if first is not None and second is not None:
             distance = _metres_between(first, second)
             far = distance > _SAME_PLACE_METRES
             shown = f"{distance / 1000:.1f} km" if distance >= 1000 else f"{distance:.0f} m"
             result.details.append(f"The photos' GPS positions are {shown} apart.")
         else:
-            far = (
-                before.claimed_location.strip().casefold()
-                != after.claimed_location.strip().casefold()
-            )
+            far = before_loc.strip().casefold() != after_loc.strip().casefold()
         if far:
             result.inconsistencies.append("location_metadata_mismatch")
-        else:
+        elif "location_metadata_match" not in result.matching_evidence:
             result.matching_evidence.append("location_metadata_match")
-    else:
+    elif after_loc and site_coordinates is None and baseline_source == "citizen_original":
+        # Device/EXIF GPS captured on completion without GPS in citizen preview still needs review
+        # unless corroborated by confirmed site coordinates.
+        result.metadata_warnings.append("missing_location_metadata")
+    elif not before_loc or not after_loc:
         result.metadata_warnings.append("missing_location_metadata")
     taken = _capture_time(after.claimed_capture_time)
     if (

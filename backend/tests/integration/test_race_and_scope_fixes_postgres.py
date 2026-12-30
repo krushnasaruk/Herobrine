@@ -156,13 +156,26 @@ def test_auto_assign_obeys_the_rules_of_a_normal_assignment(desk: Desk) -> None:
         "assigned",
     )
     assert desk.count(notifications_table, notices) >= 1
-    assert desk.count(complaint_assignments_table) == 1
-    assert desk.count(audit_logs_table, audit_logs_table.c.action == "complaint_assigned") == 1
+    history = complaint_assignments_table.c
+    assert desk.sql(
+        select(history.assignment_source, history.new_officer_id)
+        .where(history.complaint_id == cid)
+        .order_by(history.assignment_source)
+    ) == [
+        {"assignment_source": "automatic_policy", "new_officer_id": "officer-d001"},
+        {"assignment_source": "unassigned_fallback", "new_officer_id": None},
+    ]
+    assignment_audit = audit_logs_table.c.action == "complaint_assigned"
+    assert desk.count(audit_logs_table, assignment_audit) == 1
+    assigned_notice_count = desk.count(notifications_table, notices)
 
     # A case that waits for the citizen's answer stays there.
     desk.put(cid, status="resolution_proposed")
     assert desk.client.post(url, headers=insider).status_code == 200
     assert desk.row(cid)["status"] == "resolution_proposed"
+    assert desk.count(complaint_assignments_table, history.complaint_id == cid) == 2
+    assert desk.count(audit_logs_table, assignment_audit) == 1
+    assert desk.count(notifications_table, notices) == assigned_notice_count
 
 
 def test_feedback_is_private_to_the_department(desk: Desk) -> None:
@@ -176,8 +189,11 @@ def test_feedback_is_private_to_the_department(desk: Desk) -> None:
     for role in (Role.OFFICER, Role.SUPERVISOR):
         assert desk.client.get(url, headers=_headers("x", role, "d999")).status_code == 403
         assert desk.client.get(url, headers=_headers("y", role, "d001")).json()["rating"] == 2
-    assert desk.client.get(url, headers=_headers(CITIZEN, Role.STUDENT)).json()["rating"] == 2
+    owned = desk.client.get(url, headers=_headers(CITIZEN, Role.STUDENT))
+    assert owned.status_code == 200, owned.text
+    assert owned.json()["rating"] == 2
     assert desk.client.get(url, headers=_headers("other", Role.STUDENT)).status_code == 403
+    assert desk.client.get(url, headers=desk.admin).status_code == 403
 
 
 @pytest.mark.parametrize("action", ["assign", "status", "ask", "answer"])
@@ -186,14 +202,18 @@ def test_a_waiting_change_sees_the_status_that_was_just_saved(desk: Desk, action
     desk.put(cid, status="resolution_proposed")
     workflow = desk.container.complaint_workflow_service
     citizen = ActorContext(actor_id=CITIZEN, role=Role.STUDENT)
+    officer = ActorContext(actor_id="officer-d001", role=Role.OFFICER, department_code="d001")
     calls: dict[str, Callable[[], Awaitable[Any]]] = {
         "assign": lambda: workflow.assign_complaint(
             ADMIN, complaint_id=cid, department_code="d001"
         ),
         "status": lambda: workflow.change_status(
-            ADMIN, complaint_id=cid, new_status=ComplaintStatus.UNDER_REVIEW, reason="Look again."
+            officer,
+            complaint_id=cid,
+            new_status=ComplaintStatus.UNDER_REVIEW,
+            reason="Look again.",
         ),
-        "ask": lambda: workflow.request_clarification(ADMIN, complaint_id=cid, question="Where?"),
+        "ask": lambda: workflow.request_clarification(officer, complaint_id=cid, question="Where?"),
         "answer": lambda: workflow.submit_citizen_clarification(
             citizen, complaint_id=cid, response_text="Near the library."
         ),
