@@ -1,0 +1,147 @@
+# Tests every pull request. A push to main that passes is deployed: first the API and
+# the background worker on the server, then the website. Setup: docs/DEPLOYMENT.md, section 6.
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  API_URL: https://16-112-79-200.sslip.io/api/v1
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, integration]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      # av decodes the photo, video and voice proofs that one unit test sends.
+      - run: pip install -r requirements-dev.txt av
+      - run: ruff check app tests
+      - run: python -m pytest -q tests/${{ matrix.suite }}
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: ${{ env.API_URL }}
+
+  deploy-server:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Never stop a deployment halfway.
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SECURITY_GROUP: sg-091778fff9c3b4e04
+      SERVER: ubuntu@16.112.79.200
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::952669595787:role/takrarsetu-github-deploy
+          aws-region: ap-south-2
+      - name: Prepare SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Open SSH for this runner only
+        id: open
+        run: |
+          ip=$(curl -4fsS https://checkip.amazonaws.com)
+          aws ec2 authorize-security-group-ingress --group-id "$SECURITY_GROUP" \
+            --protocol tcp --port 22 --cidr "$ip/32" > /dev/null
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+      - name: Copy the code
+        # --delete works inside these folders only. The server's .env, Caddyfile and
+        # docker-compose.aws.yml stay as they are.
+        run: |
+          rsync -az --delete -e "ssh -o ConnectTimeout=20 -o ConnectionAttempts=5" \
+            backend scripts datasets docker-compose.yml "$SERVER:app/"
+      - name: Build and restart
+        # The backend runs the database migrations when it starts.
+        run: |
+          ssh -o ServerAliveInterval=30 "$SERVER" bash -s <<'REMOTE'
+          set -eu
+          cd ~/app
+          docker compose build --quiet backend worker
+          docker compose up -d --wait --wait-timeout 240 postgres backend worker caddy || {
+            docker compose ps
+            docker compose logs --tail 60 backend worker
+            exit 1
+          }
+          docker image prune -f
+          REMOTE
+      - name: Close SSH
+        if: always() && steps.open.outcome == 'success'
+        run: |
+          aws ec2 revoke-security-group-ingress --group-id "$SECURITY_GROUP" \
+            --protocol tcp --port 22 --cidr "${{ steps.open.outputs.ip }}/32" > /dev/null
+      - run: curl -fsS --retry 5 --retry-all-errors --max-time 15 "$API_URL/health/ready"
+
+  deploy-website:
+    needs: deploy-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-website
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run deploy
+        env:
+          NEXT_PUBLIC_API_BASE_URL: ${{ env.API_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
