@@ -20,7 +20,7 @@ interface ProofFile {
 
 const INPUTS: Array<{ role: ProofRole; label: string; hint: string; accept: string }> = [
   { role: "repair_after", label: "Photos after the work", hint: "JPEG or PNG", accept: PHOTOS },
-  { role: "repair_before", label: "Photos before the work", hint: "If you have them", accept: PHOTOS },
+  { role: "repair_before", label: "Photos before the work", hint: "Needed for some types, such as potholes", accept: PHOTOS },
   { role: "general", label: "Other files", hint: "PDF, JPEG or PNG", accept: TYPES.join(",") },
 ];
 

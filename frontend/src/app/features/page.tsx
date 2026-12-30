@@ -140,8 +140,8 @@ const EXTENSIONS: Feature[] = [
   {
     icon: BellRing,
     title: "Moves up when nobody acts",
-    body: "A missed deadline or a dispute sends the case to a supervisor, then a senior officer, then to a person who must step in.",
-    flow: ["Officer", "Supervisor", "Senior officer", "Person steps in"],
+    body: "A missed deadline or a dispute sends the case to a supervisor, then an authority head, then to the human help queue.",
+    flow: ["Officer", "Supervisor", "Authority head", "Human help"],
     link: { href: "/dashboard/district", label: "District", staff: true },
   },
 ];

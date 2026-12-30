@@ -1,5 +1,21 @@
 # Implementation status
 
+## Controls for every level of the hierarchy · 2026-12-31
+
+Follows `TAKRARSETU_COMPLAINT_WORKFLOW.md`: `/dashboard/team`, the human help queue, the Collector sign-off that changes nothing, the posted supervisor first in an escalation, and cases returned when a posting ends. No new migration.
+
+| Check | Result |
+| --- | --- |
+| Database tests | 150 passed: 145 in the parallel run, 5 in a rerun because their throwaway PostgreSQL did not start in time. `test_hierarchy_desks_postgres.py` then got 4 channel tests: its 9 pass |
+| Unit tests | 502 passed |
+| Ruff, mypy | Clean |
+| Website: tests, types, lint, build | 23 passed, others clean |
+| Policy V2 to V4, then demo staff, on throwaway PostgreSQL | Loaded; each of the 28 departments has an officer |
+
+**Owner's database:** at `0032`, policy V4 active, 66 demo postings added. A supervisor with 16 postings waited 33 s for the case list; areas and offices are now read once per request, and it takes 1.4 s.
+
+The channel tests set the channel of a stored complaint. They check the officers' side, not a real phone call.
+
 ## Merge of `main` and access fixes · 2026-12-31
 
 PR #11 (`feat/complete-seven-extensions`) now contains `main` with PR #12 (app redesign, staff app, WhatsApp rebuild). `0032_merge_fix_checks` joins the two migration lines and is the only head. Both completion flows stay: the website's proof form and the staff app, which needs a posting.

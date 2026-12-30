@@ -1,9 +1,9 @@
-"""District view for the collector and senior officers, and location checks for staff."""
+"""The desks of the supervisor, the authority head and the collector, and location checks."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, status
@@ -14,7 +14,7 @@ from app.api.dependencies import (
     get_container,
     require_canonical_roles,
 )
-from app.core.errors import ServiceUnavailableError
+from app.core.errors import ConflictError, ServiceUnavailableError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
 from app.models.audit import AuditEntry
@@ -36,6 +36,16 @@ router = APIRouter(tags=["district"])
 SeniorActor = Annotated[
     ActorContext,
     Depends(require_canonical_roles(CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD)),
+]
+
+
+DeskActor = Annotated[
+    ActorContext,
+    Depends(
+        require_canonical_roles(
+            CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD, CanonicalRole.LOCAL_SUPERVISOR
+        )
+    ),
 ]
 
 
@@ -78,6 +88,7 @@ class DistrictCase(BaseModel):
     category_label: str
     status: str
     area: str
+    department_code: str | None = None
     department_name: str
     owner_id: str | None
     level: int
@@ -125,6 +136,12 @@ class SeniorInstruction(BaseModel):
     created_at: datetime
 
 
+class SignOff(SeniorInstruction):
+    """The collector's recorded view of a sensitive case."""
+
+    decision: Literal["agreed", "concerns"]
+
+
 class DistrictCaseResponse(DistrictCase):
     """One case for a senior role. Who reported it is never included."""
 
@@ -134,6 +151,49 @@ class DistrictCaseResponse(DistrictCase):
     channel: str
     steps: list[EscalationStep]
     instructions: list[SeniorInstruction]
+    sign_offs: list[SignOff] = Field(default_factory=list)
+
+
+class WorkCounts(BaseModel):
+    """Open work: all, late, moved up, and waiting for a supervisor's check."""
+
+    open: int
+    late: int
+    raised: int
+    check: int
+
+
+class TeamMember(WorkCounts):
+    """One person below the caller."""
+
+    actor_id: str
+    name: str
+    role: CanonicalRole
+    department_code: str | None
+    areas: list[str]
+    posted: bool
+
+
+class TeamResponse(BaseModel):
+    """The levels below the caller and the cases that wait for the caller."""
+
+    role: CanonicalRole
+    scope: str
+    totals: WorkCounts
+    people: list[TeamMember]
+    came_up: list[DistrictCase]
+    unassigned: list[DistrictCase]
+    help_queue: list[DistrictCase]
+    sensitive: list[DistrictCase]
+
+
+class SignOffRequest(BaseModel):
+    """The collector agrees with how a sensitive case is handled, or has concerns."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    decision: Literal["agreed", "concerns"]
+    remarks: str = Field(min_length=10, max_length=1000)
 
 
 class InstructionRequest(BaseModel):
@@ -185,6 +245,7 @@ def get_district_overview(request: Request) -> DistrictOverview:
         container.hierarchy_repository,
         container.authorization_service,
         container.clock,
+        legacy_department_access=container.settings.allows_legacy_department_access,
     )
 
 
@@ -208,10 +269,67 @@ async def district_overview(actor: SeniorActor, overview: Overview) -> dict[str,
 
 @router.get("/district/complaints/{complaint_id}", response_model=DistrictCaseResponse)
 async def district_case(
-    complaint_id: str, actor: SeniorActor, overview: Overview
+    complaint_id: str, actor: DeskActor, overview: Overview
 ) -> dict[str, Any]:
     """One case in the caller's area, with its escalation steps."""
     return await overview.case(actor, complaint_id.strip().upper())
+
+
+@router.get("/staff/team", response_model=TeamResponse)
+async def team(actor: DeskActor, overview: Overview) -> dict[str, Any]:
+    """The people below the caller, their open work, and the cases that came up."""
+    return await overview.team(actor)
+
+
+@router.post("/staff/help-queue/{complaint_id}/take", response_model=DistrictCaseResponse)
+async def take_from_help_queue(
+    complaint_id: str, actor: SeniorActor, overview: Overview, request: Request
+) -> dict[str, Any]:
+    """An authority head takes a case that missed every deadline."""
+    container = get_container(request)
+    cleaned = complaint_id.strip().upper()
+    assert container.database_manager is not None  # noqa: S101
+    async with container.database_manager.transaction():
+        await overview.take_from_help_queue(actor, cleaned)
+        await container.audit_sink.record(
+            AuditEntry(
+                complaint_id=cleaned,
+                actor_type=ActorType.USER,
+                actor_id=actor.actor_id,
+                action="human_help_case_taken",
+                timestamp=container.clock.now_utc(),
+                request_id=request_id_var.get(),
+            )
+        )
+    return await overview.case(actor, cleaned)
+
+
+@router.post(
+    "/district/complaints/{complaint_id}/sign-off",
+    response_model=DistrictCaseResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def sign_off_sensitive_case(
+    complaint_id: str,
+    payload: SignOffRequest,
+    actor: Annotated[ActorContext, Depends(require_canonical_roles(CanonicalRole.COLLECTOR))],
+    overview: Overview,
+    request: Request,
+) -> dict[str, Any]:
+    """Record the collector's view of a sensitive case. The case itself does not change."""
+    case = await overview.case(actor, complaint_id.strip().upper())
+    if not case["sensitive"]:
+        raise ConflictError("Only a sensitive case needs a sign-off.", code="not_sensitive")
+    await _leave_note(
+        request,
+        actor,
+        case,
+        text=payload.remarks,
+        kind="collector_sign_off",
+        action="collector_sign_off_recorded",
+        extra={"decision": payload.decision},
+    )
+    return await overview.case(actor, case["complaint_id"])
 
 
 @router.post(
@@ -222,13 +340,35 @@ async def district_case(
 async def give_instruction(
     complaint_id: str,
     payload: InstructionRequest,
-    actor: SeniorActor,
+    actor: DeskActor,
     overview: Overview,
     request: Request,
 ) -> dict[str, Any]:
     """Tell the responsible officer what to do. Status, owner and deadline stay as they are."""
-    container = get_container(request)
     case = await overview.case(actor, complaint_id.strip().upper())
+    await _leave_note(
+        request,
+        actor,
+        case,
+        text=payload.text,
+        kind="senior_instruction",
+        action="senior_instruction_given",
+    )
+    return await overview.case(actor, case["complaint_id"])
+
+
+async def _leave_note(
+    request: Request,
+    actor: ActorContext,
+    case: dict[str, Any],
+    *,
+    text: str,
+    kind: str,
+    action: str,
+    extra: dict[str, str] | None = None,
+) -> None:
+    """Store a staff-only note, write it to the audit and alert the responsible person."""
+    container = get_container(request)
     record = await container.complaint_repository.get_by_id(case["complaint_id"])
     assert record is not None and container.database_manager is not None  # noqa: S101
     now = container.clock.now_utc()
@@ -239,8 +379,8 @@ async def give_instruction(
         visibility=CommunicationVisibility.STAFF_ONLY,
         author_actor_type=ActorType.USER,
         author_actor_id=actor.actor_id,
-        body=payload.text,
-        metadata={"kind": "senior_instruction", "role": actor.role.value},
+        body=text,
+        metadata={"kind": kind, "role": actor.role.value, **(extra or {})},
         created_at=now,
     )
     async with container.database_manager.transaction():
@@ -250,11 +390,15 @@ async def give_instruction(
                 complaint_id=record.complaint_id,
                 actor_type=ActorType.USER,
                 actor_id=actor.actor_id,
-                action="senior_instruction_given",
+                action=action,
                 timestamp=now,
-                reason=payload.text,
+                reason=text,
                 request_id=request_id_var.get(),
-                metadata={"communication_id": str(note.id), "role": actor.role.value},
+                metadata={
+                    "communication_id": str(note.id),
+                    "role": actor.role.value,
+                    **(extra or {}),
+                },
             )
         )
     await container.notification_service.notify_event(
@@ -269,7 +413,6 @@ async def give_instruction(
         target_channels=(NotificationChannel.IN_APP,),
         force_sensitive_redaction=case["sensitive"],
     )
-    return await overview.case(actor, record.complaint_id)
 
 
 @router.get(

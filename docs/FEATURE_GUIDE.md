@@ -13,7 +13,7 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 | Shivam | [Location checks](#6-location-checks-shivam) | Yes |
 | Shivam | [ER diagram and policies](#7-er-diagram-and-policies-shivam) | Yes |
 
-**Before the first start:** `alembic upgrade head` (migrations `0029` and `0030`), then `python scripts/seed_demo_staff.py` for the demo posts of the collector and the senior officer. Without them citizen accounts fail.
+**Before the first start:** `alembic upgrade head` (migrations `0029` and `0030`), then `python scripts/seed_demo_staff.py` for the demo posts of the collector and the authority head. Without them citizen accounts fail.
 
 ## 1. Accounts and sign-in (Krushna)
 
@@ -63,8 +63,8 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 | Role | May move |
 |---|---|
 | Officer | Ordinary cases of their department. Not protected cases, not cases raised to a higher level, not back to the department that sent it, and without naming the officer there |
-| Supervisor, administrator | Every case they see, also back, and may name the officer |
-| Senior officer, collector | None. They give instructions |
+| Supervisor, authority head | Every case they see, also back, and may name the officer |
+| Collector, administrator | None. The collector gives instructions |
 
 Nobody moves a case while its proof is being checked or the fix is with the citizen. The new department gets an alert with the reason.
 
@@ -93,29 +93,31 @@ An account complaint needs a photo with a place within 200 m, as in the app. Con
 
 `/features` shows eight abilities of the problem statement and the seven extensions. Each card has its steps and a link to the real screen. Links marked "Staff sign-in" need a staff role. It is an information page; the features run in their own screens. Code: `app/features/page.tsx`.
 
-## 3. District view (Samy)
+## 3. District and team view (Samy)
 
-**Use:** sign in as collector, senior officer or admin, open `/dashboard/district`.
+**Use:** sign in as collector or authority head, open `/dashboard/district`. `/dashboard/team` is also for supervisors.
 
 1. Read the open, late and escalated cases, by taluka or town and by department.
 2. Under **Cases that need attention**, press **Open**.
 3. Write an instruction of 10 to 1,000 characters and send it.
 
-**Chain:** officer, supervisor, senior officer, collector. A missed deadline or a dispute moves a case up one level. After the senior officer it is marked "Needs a person to step in".
+**Chain:** officer, supervisor, authority head, human help queue. A missed deadline or a dispute moves a case up one step. The supervisor posted for the area comes first, then one of the department. The collector watches all levels and is not a step.
+
+**Team page:** the people below you with their open, late and moved-up cases, the cases that came up to you, and cases without an officer. A supervisor or authority head gives a case to an officer. An authority head takes a case from the human help queue; a case without a known place is shown to every authority head. The collector records a sign-off on a sensitive case, and the case does not change.
 
 **Rules**
 
-- The collector and admin see the district. A senior officer sees only the area of their post: rural areas for the Zilla Parishad, or one town.
+- The collector sees the district. An authority head sees only the area of their post: rural areas for the Zilla Parishad, or one town.
 - The reporter is never shown.
 - An instruction goes to the responsible person, or to the supervisors when nobody is assigned. It is saved on the case and in the audit log. It changes no status, owner or deadline, and the citizen does not see it.
 - When no area was chosen, the area is read from the place text. Otherwise the case counts as "Area not named".
 
 | Part | Where |
 |---|---|
-| API | `GET /district/overview`, `GET /district/complaints/{id}`, `POST /district/complaints/{id}/instructions` |
+| API | `GET /district/overview`, `GET /district/complaints/{id}`, `POST .../instructions`, `POST .../sign-off`, `GET /staff/team`, `POST /staff/help-queue/{id}/take` |
 | Backend | `api/v1/district.py`, `services/district_overview.py` |
-| Website | `app/dashboard/district/page.tsx` |
-| Tests | `test_district_and_google_postgres.py` |
+| Website | `app/dashboard/district/page.tsx`, `app/dashboard/team/page.tsx`, `components/CaseDesk.tsx` |
+| Tests | `test_district_and_google_postgres.py`, `test_hierarchy_desks_postgres.py` |
 
 **Missing:** automatic escalation needs policy V4, loaded in order V2, V3, V4 on the Admin page.
 

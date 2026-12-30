@@ -45,6 +45,7 @@ from app.prediction.services.prioritization_service import PrioritizationService
 from app.prediction.services.sla_prediction_service import SLAPredictionService, SLAWorkload
 from app.realtime.broker import RealtimeEventBroker
 from app.services.authorization_service import (
+    ActorReach,
     ComplaintAccessAction,
     HierarchicalAuthorizationService,
 )
@@ -279,6 +280,7 @@ class ComplaintWorkflowService:
         *,
         decisions: tuple[PolicyDecision, ...] = (),
         action: ComplaintAccessAction = ComplaintAccessAction.READ,
+        reach: ActorReach | None = None,
     ) -> bool:
         canonical = actor.canonical_role
         if canonical is None or canonical is CanonicalRole.CITIZEN:
@@ -288,15 +290,27 @@ class ComplaintWorkflowService:
             # Administrators may look a case up for support. They never change or decide one.
             return action is ComplaintAccessAction.READ
 
-        if await self._use_hierarchy_scope(actor):
+        if reach is not None or await self._use_hierarchy_scope(actor):
             if self._auth is None:
                 return False
+            reach = reach or await self._auth.load_reach(actor)
+            if (
+                record.assigned_officer_id == actor.actor_id
+                and canonical in {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.AUTHORITY_HEAD}
+                and any(
+                    scope.assignment_role is canonical
+                    for scope in reach.scopes
+                )
+            ):
+                # The case was escalated to this person, also when its place is not known.
+                return True
             return await self._auth.can_access_complaint(
                 actor,
                 action=action,
                 complaint_unit_id=record.administrative_unit_id,
                 complaint_office_id=record.assigned_office_id,
                 complaint_department_code=dept,
+                reach=reach,
             )
 
         # Explicit legacy compatibility adapter for unposted legacy Role.OFFICER/SUPERVISOR tokens.
@@ -423,6 +437,7 @@ class ComplaintWorkflowService:
         """Compute live operational dashboard counts scoped to the caller."""
         now = self._clock.now_utc()
         use_hierarchy = await self._use_hierarchy_scope(actor)
+        reach = await self._auth.load_reach(actor) if use_hierarchy and self._auth else None
         scoped_dept = (
             actor.department_code.strip().lower()
             if (
@@ -437,7 +452,7 @@ class ComplaintWorkflowService:
             decisions_by_cid: dict[str, tuple[PolicyDecision, ...]] = {}
             async for rec, decs in self._scan_with_decisions(routed_department_code=scoped_dept):
                 if use_hierarchy and not await self._can_access_staff_record(
-                    actor, rec, decisions=decs, action=ComplaintAccessAction.READ
+                    actor, rec, decisions=decs, reach=reach
                 ):
                     continue
                 records.append(rec)
@@ -598,6 +613,7 @@ class ComplaintWorkflowService:
     ) -> tuple[StaffComplaintSummaryItem, ...]:
         """List operational complaints with policy, incident, and SLA enrichment."""
         use_hierarchy = await self._use_hierarchy_scope(actor)
+        reach = await self._auth.load_reach(actor) if use_hierarchy and self._auth else None
         effective_dept = department_code
         if (
             not use_hierarchy
@@ -633,7 +649,7 @@ class ComplaintWorkflowService:
                 created_before=created_before,
             ):
                 if use_hierarchy and not await self._can_access_staff_record(
-                    actor, rec, decisions=decs, action=ComplaintAccessAction.READ
+                    actor, rec, decisions=decs, reach=reach
                 ):
                     continue
                 if requires_human_review is not None:

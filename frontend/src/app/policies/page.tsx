@@ -23,7 +23,7 @@ const SECTIONS: Array<{ id: string; title: string; points: string[] }> = [
     title: "Who sees it",
     points: [
       "Officers of the department that handles your complaint, with your contact details masked.",
-      "The collector and senior officers see cases in their area, without who reported them.",
+      "The collector and authority heads see cases in their area, without who reported them.",
       "Neighbours see a complaint only if you chose to share it. Phone numbers and emails in the text are hidden.",
       "Confidential types, such as women’s safety or child protection, are never shown to neighbours. A person always decides them.",
     ],

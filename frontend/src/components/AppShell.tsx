@@ -35,10 +35,14 @@ const OFFICER_NAV = [
 ];
 const SUPERVISOR_NAV = [
   ...OFFICER_NAV,
+  { href: "/dashboard/team", label: "Team" },
   { href: "/dashboard/supervisor", label: "Departments" },
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
-const SENIOR_NAV = [{ href: "/dashboard/district", label: "District" }];
+const SENIOR_NAV = [
+  { href: "/dashboard/district", label: "District" },
+  { href: "/dashboard/team", label: "Team" },
+];
 const ADMIN_NAV = [
   { href: "/dashboard/admin", label: "Admin" },
   { href: "/dashboard/observatory", label: "AI steps" },
@@ -385,8 +389,8 @@ export function AppShell({
                         <option value="role:officer">Officer (all departments)</option>
                       )}
                       <option value="role:supervisor">Supervisor (all departments)</option>
-                      <option value="role:authority_head">Senior officer</option>
-                      <option value="role:collector">District collector</option>
+                      <option value="role:authority_head">Authority head</option>
+                      <option value="role:collector">Collector</option>
                       <option value="role:admin">System administrator</option>
                       {departments.map((d) => (
                         <option key={d.department_code} value={d.department_code}>

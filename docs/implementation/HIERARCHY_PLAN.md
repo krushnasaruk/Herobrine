@@ -55,7 +55,7 @@ Missing:
 
 - Done: admin may read a case, but cannot assign it or act on its work orders. Still check admin's rights in `api/v1/incident_proofs.py`.
 - Done: `LEGACY_DEPARTMENT_ACCESS` controls the adapter for unposted staff. Unset means off in production and on elsewhere, staging included.
-- **Ending a posting leaves its open cases** with the former officer. Reassign them or move them to the unassigned queue.
+- Done: ending the last posting puts its open cases in the unassigned list, with an audit entry for each.
 - The reason for creating or ending a posting has a default text. The brief asks for real accountability; consider requiring it.
 
 ### HIER-02 Assignment
@@ -86,7 +86,7 @@ Built: pending reviews, repeated reopenings and recurring areas in the district 
 Missing:
 
 - **The Collector's reach is still the whole database** (`true()` in `services/district_overview.py`). That is right only while there is one district. The brief asks for a district limit.
-- **Escalation ownership did not change.** `ComplaintEscalation._owner` still takes any directory supervisor of the department before a posted one, and level 3 has no owner. Prefer posted, in-scope people, and notify the posted Collector at level 3.
+- Done, by the owner's workflow file (`TAKRARSETU_COMPLAINT_WORKFLOW.md`): the posted supervisor of the area comes first. Step 3 is the human help queue without an owner; an authority head takes the case. The Collector is not a step.
 
 ### HIER-05 Confirmation
 
