@@ -184,6 +184,7 @@ class ServiceContainer:
     voice_handler: VoiceCallHandler
     web_conversation_store: ConversationStore | None = None
     verified_whatsapp_drafts: VerifiedWhatsAppDrafts | None = None
+    work_order_workflow: WorkOrderWorkflow | None = None
 
     async def aclose(self) -> None:
         """Release managed database connection pools on shutdown."""
@@ -546,6 +547,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         observability_service=observability_service,
         duplicate_service=duplicate_detection_service,
     )
+    work_order_workflow = WorkOrderWorkflow(database_manager, clock) if database_manager else None
     complaint_workflow_service = ComplaintWorkflowService(
         complaint_repository=complaint_repository,
         communication_repository=communication_repository,
@@ -562,7 +564,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         transaction_manager=transaction_manager,
-        work_tasks=WorkOrderWorkflow(database_manager, clock) if database_manager else None,
+        work_tasks=work_order_workflow,
         policy_service=policy_service,
         escalation=(
             ComplaintEscalation(
@@ -689,4 +691,5 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         whatsapp_adapter=whatsapp_adapter,
         voice_handler=voice_handler,
         verified_whatsapp_drafts=verified_whatsapp_drafts,
+        work_order_workflow=work_order_workflow,
     )

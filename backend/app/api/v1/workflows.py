@@ -488,7 +488,7 @@ async def list_citizen_complaint_escalations(
 
     from app.database.tables import complaint_escalations_table
 
-    record = await workflow_service.get_citizen_complaint_detail(actor, complaint_id)
+    record, _ = await workflow_service.get_citizen_complaint_detail(actor, complaint_id)
     db = get_container(request).database_manager
     if db is None:
         return {"complaint_id": record.complaint_id, "items": [], "latest": None}

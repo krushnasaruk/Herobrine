@@ -106,7 +106,7 @@ def assess(items: list[EvidenceItem], mode: EvidenceMode) -> EvidenceAssessment:
     ):
         result.inconsistencies.append("claimed_capture_order_reversed")
     if not before.claimed_capture_time or not after.claimed_capture_time:
-        result.missing.append("capture_timestamp_metadata")
+        result.metadata_warnings.append("missing_capture_timestamp_metadata")
     if (
         before.claimed_location
         and after.claimed_location
@@ -114,7 +114,7 @@ def assess(items: list[EvidenceItem], mode: EvidenceMode) -> EvidenceAssessment:
     ):
         result.inconsistencies.append("location_metadata_mismatch")
     elif not before.claimed_location or not after.claimed_location:
-        result.missing.append("location_metadata")
+        result.metadata_warnings.append("missing_location_metadata")
     if result.inconsistencies or result.matching_evidence:
         result.recommended_action = "inspect_originals_and_confirm_location"
     return result

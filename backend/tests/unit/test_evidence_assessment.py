@@ -62,8 +62,9 @@ def test_assess_flags_missing_and_mismatched_metadata_without_auto_rejection() -
         visual_hash="ffffffffffffffff",
     )
     missing_res = assess([before, after_missing], "before_after")
-    assert "capture_timestamp_metadata" in missing_res.missing
-    assert "location_metadata" in missing_res.missing
+    assert missing_res.missing == []
+    assert "missing_capture_timestamp_metadata" in missing_res.metadata_warnings
+    assert "missing_location_metadata" in missing_res.metadata_warnings
 
 
 def test_assess_same_file_and_near_identical_flags() -> None:

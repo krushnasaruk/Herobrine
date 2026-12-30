@@ -66,7 +66,7 @@ class LocalDiskEmbeddingProvider:
     def _load_model_sync(self) -> Any:
         self._validate_directory()
         try:
-            from sentence_transformers import SentenceTransformer
+            from sentence_transformers import SentenceTransformer  # type: ignore[import-not-found]
         except ImportError as exc:
             raise EmbeddingProviderUnavailableError(
                 "sentence-transformers is not installed in this Python environment.",

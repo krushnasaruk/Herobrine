@@ -105,6 +105,23 @@ def create_app(
             ],
         )
 
+    # Ensure verified WhatsApp draft links and errors are never cached by browsers or proxies.
+    @fastapi_app.middleware("http")
+    async def whatsapp_draft_no_store(request: object, call_next: object) -> object:
+        from collections.abc import Awaitable, Callable
+
+        from fastapi import Request, Response
+
+        req: Request = request  # type: ignore[assignment]
+        nxt: Callable[[Request], Awaitable[Response]] = call_next  # type: ignore[assignment]
+        response = await nxt(req)
+        if str(getattr(getattr(req, "url", None), "path", "")).startswith(
+            "/api/v1/intake/whatsapp-draft"
+        ):
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     # Added after CORS so RequestContextMiddleware runs outermost and guarantees
     # X-Request-ID correlation and baseline security headers on every HTTP response.
     fastapi_app.add_middleware(

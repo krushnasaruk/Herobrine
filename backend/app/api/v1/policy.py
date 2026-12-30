@@ -77,7 +77,7 @@ async def apply_bundle(
         complaints=container.complaint_repository,
         routing=container.routing_service,
         actor_id=actor.actor_id,
-        work_orders=getattr(container, "work_order_workflow", None),
+        work_orders=container.work_order_workflow,
     )
     if active:
         await container.realtime_broker.publish(

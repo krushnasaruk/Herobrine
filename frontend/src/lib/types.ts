@@ -769,6 +769,7 @@ export interface WorkOrderItem {
     mandatory: boolean;
     due_at: string | null;
     transfer_frozen: boolean;
+    assigned_officer_id?: string | null;
   } | null;
   created_at: string;
 }

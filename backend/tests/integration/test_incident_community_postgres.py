@@ -59,7 +59,9 @@ def _policy_decision_row(
         "identity_hiding_required": sensitive,
         "sensitive": sensitive,
         "auto_resolution_allowed": False,
-        "permitted_actions": ["route_to_human_review"] if sensitive else ["assign_department"],
+        "permitted_actions": (
+            ["request_human_review"] if sensitive else ["route_to_department"]
+        ),
         "blocked_actions": ["auto_reject_complaint"],
         "decision_reasons": ["sensitive_category"] if sensitive else ["routine_category"],
         "requested_by_actor_id": "com01-seed",
@@ -104,7 +106,7 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
                     effective_at=now,
                     created_at=now,
                     created_by="com01-seed",
-                    is_active=True,
+                    is_active=False,
                 )
                 .on_conflict_do_nothing(index_elements=["version"])
             )
@@ -367,3 +369,27 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
     assert comp_status == "under_review"
     assert follow_state == "removed"
     assert mod_audit_count == 2
+
+    # COM-03: Public safe timeline returns structured events for eligible incident, 404 protected.
+    tl_ok = client.get(f"/api/v1/community/incidents/{inc_public}/timeline")
+    assert tl_ok.status_code == 200, tl_ok.text
+    tl_kinds = {ev["kind"] for ev in tl_ok.json()}
+    assert "incident_reported" in tl_kinds
+    assert "comment_approved" in tl_kinds
+    assert "main gate" not in tl_ok.text
+    assert client.get(f"/api/v1/community/incidents/{inc_protected}/timeline").status_code == 404
+
+    # COM-04: /my-follows requires verified session and honors unfollow immediately.
+    assert client.get("/api/v1/community/my-follows").status_code == 403
+    my_follows_after_unfollow = client.get("/api/v1/community/my-follows", headers=voter_headers)
+    assert my_follows_after_unfollow.status_code == 200, my_follows_after_unfollow.text
+    assert my_follows_after_unfollow.json() == []
+    assert (
+        client.post(
+            interact_url, headers=voter_headers, json={"kind": "follow", "active": True}
+        ).status_code
+        == 200
+    )
+    my_follows_active = client.get("/api/v1/community/my-follows", headers=voter_headers)
+    assert my_follows_active.status_code == 200, my_follows_active.text
+    assert [row["reference"] for row in my_follows_active.json()] == ["INC-COM01-PUB"]
