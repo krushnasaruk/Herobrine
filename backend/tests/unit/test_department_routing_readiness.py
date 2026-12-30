@@ -87,6 +87,7 @@ async def test_telegram_and_web_share_authoritative_routing_and_queue_isolation(
         assert web_rec.assigned_department_code is None
 
         # Admin sees both unmapped complaints in pending-routing queue; scoped officers do not
+        await container.post_submission_workflow.run_due(limit=100)
         admin_queue = client.get("/api/v1/staff/complaints", headers=admin_h).json()["items"]
         admin_ids = {i["complaint_id"] for i in admin_queue}
         assert tg_unmapped.complaint_id in admin_ids
@@ -171,6 +172,7 @@ async def test_telegram_and_web_share_authoritative_routing_and_queue_isolation(
             == 403
         )
 
+        await container.post_submission_workflow.run_due(limit=100)
         hostel_ids = {
             i["complaint_id"]
             for i in client.get("/api/v1/staff/complaints", headers=hostel_h).json()["items"]

@@ -57,3 +57,11 @@ class AgentJobRepository(Protocol):
     async def list_for_complaint(self, complaint_id: str) -> Sequence[AgentJobRecord]:
         """Return every job of a complaint, oldest first."""
         ...
+
+    async def list_for_complaints(self, complaint_ids: Sequence[str]) -> Sequence[AgentJobRecord]:
+        """Return the jobs of several complaints in one read."""
+        ...
+
+    async def unfinished_complaint_ids(self, *, since: datetime) -> frozenset[str]:
+        """Return complaints queued since then whose job is still waiting or running."""
+        ...

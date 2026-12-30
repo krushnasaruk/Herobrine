@@ -38,6 +38,7 @@ from app.schemas.phase8 import (
     TransferRightResponse,
 )
 from app.services.complaint_workflow_service import ComplaintWorkflowService
+from app.services.filing_progress import FilingResponse
 
 staff_router = APIRouter(tags=["officer-dashboard"])
 citizen_router = APIRouter(prefix="/citizen", tags=["citizen-tracking"])
@@ -108,6 +109,19 @@ async def list_staff_complaints(
         limit=limit,
         offset=offset,
     )
+
+
+@staff_router.get("/staff/filing", response_model=FilingResponse)
+async def list_complaints_being_filed(
+    actor: Annotated[
+        ActorContext,
+        Depends(require_canonical_roles(CanonicalRole.COLLECTOR, CanonicalRole.SYSTEM_ADMIN)),
+    ],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+) -> FilingResponse:
+    """Newest complaints and how far each of the six agents is with them."""
+    return await workflow_service.list_filing(actor, limit=limit)
 
 
 @staff_router.get("/staff/complaints/{complaint_id}", response_model=StaffComplaintDetailResponse)

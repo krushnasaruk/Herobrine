@@ -377,6 +377,9 @@ async def test_phase9_ten_scenario_acceptance_on_postgres(
             },
         )
         assert tg_conf.status_code == 200
+        # Officers see a complaint when the agents have checked it.
+        assert client.portal is not None
+        client.portal.call(client.app.state.container.post_submission_workflow.run_due)  # type: ignore[attr-defined]
         tg_list = client.get(
             "/api/v1/staff/complaints?originating_channel=telegram",
             headers=off_h,
@@ -418,6 +421,7 @@ async def test_phase9_ten_scenario_acceptance_on_postgres(
             )
             wr = client.post("/api/v1/channels/whatsapp/webhook", content=raw, headers=hdrs)
             assert wr.status_code == 200
+        client.portal.call(client.app.state.container.post_submission_workflow.run_due)  # type: ignore[attr-defined]
         wa_list = client.get(
             "/api/v1/staff/complaints?originating_channel=whatsapp",
             headers=off_h,

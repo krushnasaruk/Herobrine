@@ -31,6 +31,7 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | `/dashboard/incidents` | Officer, supervisor | Duplicate groups; example tab with made-up complaints | Built |
 | `/dashboard/supervisor` | Supervisor | SLA risk, workload, approvals | Built |
 | `/dashboard/admin` | Admin | Load data, view policy | Built |
+| `/dashboard/filing` | Admin, collector | New complaints and their six agent checks | Built |
 | `/dashboard/observatory` | Admin | AI runs, step by step | Built |
 
 The app in `mobile/` is for citizens and staff. Its screens are in `design/mobile-app-v2/` and follow the same rules.
