@@ -245,6 +245,60 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 - Rate limits and live updates are kept in memory, so do not run more than one `api` container.
 - If the voice channel is on, set `VOICE_PUBLIC_BASE_URL` to the API address without a path.
 
+### Automatic Deployment (GitHub Actions)
+
+[ci-cd.yml](../.github/workflows/ci-cd.yml) tests every pull request. A merge to `main` that passes is deployed to the demo: first the API and background worker on the AWS server, then the website on Cloudflare. Migrations run when the backend starts. You can also start it by hand: `gh workflow run ci-cd.yml`.
+
+The workflow opens port 22 only for its own address, and closes it when it ends. It never changes `.env`, `Caddyfile` or `docker-compose.aws.yml` on the server.
+
+**One-time setup.** Run it from the repository folder, on a computer that has the server key.
+
+1. Let `main` of this repository, and nothing else, open and close SSH on the demo security group. No AWS key is stored in GitHub.
+
+   ```bash
+   aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com \
+     --client-id-list sts.amazonaws.com
+   aws iam create-role --role-name takrarsetu-github-deploy --assume-role-policy-document '{
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Principal": {"Federated": "arn:aws:iam::952669595787:oidc-provider/token.actions.githubusercontent.com"},
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {"StringEquals": {
+         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+         "token.actions.githubusercontent.com:sub": "repo:krushnasaruk@233989855/new-@1516799733:ref:refs/heads/main"
+       }}
+     }]
+   }'
+   aws iam put-role-policy --role-name takrarsetu-github-deploy --policy-name ssh-rule --policy-document '{
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Action": ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"],
+       "Resource": "arn:aws:ec2:ap-south-2:952669595787:security-group/sg-091778fff9c3b4e04"
+     }]
+   }'
+   ```
+
+2. Create a separate SSH key for GitHub and add it to the server. If the connection times out, set the port 22 rule to your current address first.
+
+   ```bash
+   ssh-keygen -t ed25519 -N '' -C github-deploy -f ~/.ssh/takrarsetu-github
+   ssh -i ~/.ssh/takrarsetu-key -o UserKnownHostsFile=~/.ssh/takrarsetu-known_hosts \
+     ubuntu@16.112.79.200 'cat >> ~/.ssh/authorized_keys' < ~/.ssh/takrarsetu-github.pub
+   gh secret set DEPLOY_SSH_KEY < ~/.ssh/takrarsetu-github
+   gh secret set DEPLOY_KNOWN_HOSTS < ~/.ssh/takrarsetu-known_hosts
+   ```
+
+3. In the Cloudflare dashboard, create an API token from the **Edit Cloudflare Workers** template, for this account only. Then run these commands and paste each value:
+
+   ```bash
+   gh secret set CLOUDFLARE_API_TOKEN
+   gh secret set CLOUDFLARE_ACCOUNT_ID
+   ```
+
+Anyone who can push to `main` can deploy. The addresses and IDs in the workflow belong to the temporary demo server. When it is deleted, change them or remove the `deploy-server` job.
+
 ### Docker Compose with Supabase
 
 `docker-compose.yml` is for local use. It starts its own `postgres` service and fixes `DATABASE_URL` to it, so setting `DATABASE_URL` in `.env` does not switch it to Supabase. It also runs migrations with the application's address. Change both before using Compose in production.

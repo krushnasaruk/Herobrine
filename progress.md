@@ -17,6 +17,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **PRs #5 to #8**: merged. #8 adds task owners, loop alerts, photo checks, automatic resend, dated hotspots, area from text, demo staff (`scripts/seed_demo_staff.py`), app in Marathi and Hindi.
 - **PR #9**: same-issue choice, reviewed incident photos, follow messages, recurrence explanations, one demo for all seven. Migration `0028_community_photos_follows`.
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
+- **Audit fixes**: status locking, department scope, sends, worker.
 - **Database**: faster reads; 13 of 15 Supabase connections.
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden; incident grouping example tab.
 - **Telegram**: talks with the AI after `/start`, asks for proof, reads voice; grounded summaries.
@@ -24,8 +25,8 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Verified
 
-- Backend, with #8 and the local work: 458 unit and 103 integration tests and `ruff` pass. One unit test fails, one is skipped and `mypy` reports 9 errors, because this machine lacks `av`, `huggingface_hub` and `faster_whisper`.
-- Frontend: types, lint, 14 tests and production build pass.
+- Backend: 468 unit (with `av` installed), 120 integration tests, `ruff` pass; one skipped. `mypy`: 9 errors, optional packages missing.
+- Frontend: types, lint, 14 tests, production build pass.
 - App: `flutter analyze`, 14 tests and the debug APK build pass.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
@@ -44,6 +45,6 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Next
 
-1. Owner tests.
+1. Finish the [automatic deployment](docs/DEPLOYMENT.md) setup (section 6); never run yet.
 2. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 3. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.

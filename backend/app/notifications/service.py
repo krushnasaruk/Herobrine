@@ -36,6 +36,9 @@ from app.realtime.broker import RealtimeEventBroker
 
 _notif_logger = logging.getLogger(f"{APP_LOGGER_NAME}.notifications")
 
+# How long a direct send owns a new notification before the worker may retry it.
+_INLINE_SEND_LEASE = timedelta(seconds=60)
+
 
 class UnifiedNotificationService:
     """Central notification coordinator supporting multi-channel dispatch and privacy."""
@@ -181,14 +184,14 @@ class UnifiedNotificationService:
                     "whatsapp_template_name": rendered.whatsapp_template_name,
                     "whatsapp_params": list(rendered.whatsapp_params),
                 },
+                # Sent below, so the worker must leave it alone unless this process dies.
+                next_retry_at=None if queue_only else now + _INLINE_SEND_LEASE,
                 created_at=now,
                 updated_at=now,
             )
             persisted = await self._repo.create(record)
-            if queue_only or persisted.delivery_status not in {
-                NotificationDeliveryStatus.PENDING,
-                NotificationDeliveryStatus.FAILED,
-            }:
+            # A repeated event returns the first row; its creator or the worker sends that one.
+            if queue_only or persisted.notification_id != record.notification_id:
                 results.append(persisted)
                 continue
 

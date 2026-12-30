@@ -248,15 +248,28 @@ class ComplaintWorkflowService:
                 "Complaint belongs to a different department outside your assigned scope."
             )
 
+    async def _lock_and_get(self, complaint_id: str) -> ComplaintRecord:
+        """Read a complaint under its row lock, so a status decision cannot use an old copy."""
+        if self._execution is not None:
+            await self._execution.lock_complaint(complaint_id)
+        record = await self._complaints.get_by_id(complaint_id)
+        if record is None:
+            raise NotFoundError(f"Complaint '{complaint_id}' was not found.")
+        return record
+
     async def enforce_complaint_department_scope(
         self,
         actor: ActorContext,
         complaint_id: str,
+        *,
+        lock: bool = False,
     ) -> ComplaintRecord:
-        """Public helper allowing routers/services to enforce complaint department isolation."""
+        """Return the complaint if the caller may see it; `lock` holds it for a transaction."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
+        record = (
+            await self._lock_and_get(cleaned) if lock else await self._complaints.get_by_id(cleaned)
+        )
         if record is None:
             raise NotFoundError(f"Complaint '{cleaned}' was not found.")
         decs = (
@@ -718,35 +731,37 @@ class ComplaintWorkflowService:
         """Assign grievance to an authorized department/officer cleanly."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        decs = (
-            await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
-            if self._policy_repo is not None
-            else ()
-        )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
-        if record.status == ComplaintStatus.CLOSED:
-            raise ConflictError("Closed complaints cannot be reassigned without reopening.")
-        dept_norm = department_code.strip().lower()
-        if not dept_norm:
-            raise ValidationAppError("Department code is required.", code="invalid_department_code")
-        if self._master_repo is not None:
-            depts = await self._master_repo.list_departments(active_only=True, limit=500, offset=0)
-            if depts and not any(d.department_code.lower() == dept_norm for d in depts):
-                raise ValidationAppError(
-                    f"Department '{dept_norm}' does not exist in active directory.",
-                    code="unknown_department",
-                )
-
-        target_status = (
-            ComplaintStatus.UNDER_REVIEW
-            if record.status == ComplaintStatus.AWAITING_REVIEW
-            else record.status
-        )
-        now = self._clock.now_utc()
         async with self._tx.transaction():
+            record = await self._lock_and_get(cleaned)
+            decs = (
+                await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
+                if self._policy_repo is not None
+                else ()
+            )
+            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            if record.status == ComplaintStatus.CLOSED:
+                raise ConflictError("Closed complaints cannot be reassigned without reopening.")
+            dept_norm = department_code.strip().lower()
+            if not dept_norm:
+                raise ValidationAppError(
+                    "Department code is required.", code="invalid_department_code"
+                )
+            if self._master_repo is not None:
+                depts = await self._master_repo.list_departments(
+                    active_only=True, limit=500, offset=0
+                )
+                if depts and not any(d.department_code.lower() == dept_norm for d in depts):
+                    raise ValidationAppError(
+                        f"Department '{dept_norm}' does not exist in active directory.",
+                        code="unknown_department",
+                    )
+
+            target_status = (
+                ComplaintStatus.UNDER_REVIEW
+                if record.status == ComplaintStatus.AWAITING_REVIEW
+                else record.status
+            )
+            now = self._clock.now_utc()
             updated = await self._complaints.assign_complaint(
                 complaint_id=cleaned,
                 department_code=dept_norm,
@@ -770,39 +785,43 @@ class ComplaintWorkflowService:
                     },
                 )
             )
+            is_sensitive_any = any(d.sensitive for d in decs)
 
-        is_sensitive_any = any(d.sensitive for d in decs)
-        if self._realtime is not None:
-            await self._realtime.publish(
-                event_type="complaint.assigned",
-                complaint_id=updated.complaint_id,
-                department_code=dept_norm,
-                originating_channel=updated.originating_channel,
-                target_roles=(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN, Role.STUDENT),
-                target_actor_ids=(updated.channel_user_ref,),
-                payload={
-                    "complaint_id": updated.complaint_id,
-                    "department_code": dept_norm,
-                    "officer_id": updated.assigned_officer_id,
-                    "status": updated.status.value,
-                },
-            )
-        if self._notifications is not None:
-            await self._notifications.notify_event(
-                event_type=NotificationEventType.COMPLAINT_ASSIGNED,
-                recipient_user_ref=updated.channel_user_ref,
-                originating_channel=updated.originating_channel,
-                complaint_id=updated.complaint_id,
-                category_code=updated.category_code,
-                language=updated.language,
-                status_label=updated.status.value,
-                department_code=dept_norm,
-                known_sensitive=is_sensitive_any,
-                idempotency_prefix=(
-                    f"assign:{updated.complaint_id}:{dept_norm}:{int(now.timestamp() * 1_000_000)}"
-                ),
-                request_id=request_id,
-            )
+            async def announce() -> None:
+                if self._realtime is not None:
+                    await self._realtime.publish(
+                        event_type="complaint.assigned",
+                        complaint_id=updated.complaint_id,
+                        department_code=dept_norm,
+                        originating_channel=updated.originating_channel,
+                        target_roles=(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN, Role.STUDENT),
+                        target_actor_ids=(updated.channel_user_ref,),
+                        payload={
+                            "complaint_id": updated.complaint_id,
+                            "department_code": dept_norm,
+                            "officer_id": updated.assigned_officer_id,
+                            "status": updated.status.value,
+                        },
+                    )
+                if self._notifications is not None:
+                    await self._notifications.notify_event(
+                        event_type=NotificationEventType.COMPLAINT_ASSIGNED,
+                        recipient_user_ref=updated.channel_user_ref,
+                        originating_channel=updated.originating_channel,
+                        complaint_id=updated.complaint_id,
+                        category_code=updated.category_code,
+                        language=updated.language,
+                        status_label=updated.status.value,
+                        department_code=dept_norm,
+                        known_sensitive=is_sensitive_any,
+                        idempotency_prefix=(
+                            f"assign:{updated.complaint_id}:{dept_norm}:"
+                            f"{int(now.timestamp() * 1_000_000)}"
+                        ),
+                        request_id=request_id,
+                    )
+
+            self._tx.after_commit(announce)
         return updated
 
     async def change_status(
@@ -817,94 +836,85 @@ class ComplaintWorkflowService:
         """Transition grievance status while upholding sensitive-case human closure guards."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        decs = (
-            await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
-            if self._policy_repo is not None
-            else ()
-        )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
-        allowed_transitions: dict[ComplaintStatus, set[ComplaintStatus]] = {
-            ComplaintStatus.AWAITING_REVIEW: {
-                ComplaintStatus.UNDER_REVIEW,
-                ComplaintStatus.CLARIFICATION_REQUESTED,
-                ComplaintStatus.RESOLUTION_PROPOSED,
-            },
-            ComplaintStatus.UNDER_REVIEW: {
-                ComplaintStatus.UNDER_REVIEW,
-                ComplaintStatus.CLARIFICATION_REQUESTED,
-                ComplaintStatus.RESOLUTION_PROPOSED,
-                ComplaintStatus.RESOLVED,
-                ComplaintStatus.CLOSED,
-            },
-            ComplaintStatus.CLARIFICATION_REQUESTED: {
-                ComplaintStatus.UNDER_REVIEW,
-                ComplaintStatus.CLARIFICATION_REQUESTED,
-                ComplaintStatus.RESOLUTION_PROPOSED,
-            },
-            ComplaintStatus.RESOLUTION_PROPOSED: {
-                ComplaintStatus.UNDER_REVIEW,
-                ComplaintStatus.CLARIFICATION_REQUESTED,
-                ComplaintStatus.RESOLUTION_PROPOSED,
-            },
-            ComplaintStatus.RESOLVED: {
-                ComplaintStatus.RESOLVED,
-                ComplaintStatus.CLOSED,
-                ComplaintStatus.REOPENED,
-            },
-            ComplaintStatus.REOPENED: {
-                ComplaintStatus.UNDER_REVIEW,
-                ComplaintStatus.CLARIFICATION_REQUESTED,
-                ComplaintStatus.RESOLUTION_PROPOSED,
-                ComplaintStatus.REOPENED,
-            },
-            ComplaintStatus.CLOSED: {ComplaintStatus.REOPENED},
-        }
-        if record.status == ComplaintStatus.CLOSED and new_status != ComplaintStatus.REOPENED:
-            raise ConflictError(
-                "Closed complaints cannot be modified; reopen the grievance explicitly.",
-                code="invalid_status_transition",
-            )
-        is_sensitive, req_human, _ = _is_sensitive_or_review_protected(decs)
-        if (
-            new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
-            and (is_sensitive or req_human)
-            and actor.role not in {Role.SUPERVISOR, Role.ADMIN}
-        ):
-            raise AuthorizationError(
-                "Sensitive or mandatory human-review complaints require Supervisor or Admin "
-                "sign-off to resolve or close."
-            )
-        if new_status in {
-            ComplaintStatus.RESOLVED,
-            ComplaintStatus.CLOSED,
-        } and not _has_valid_citizen_confirmation(record):
-            raise ConflictError(
-                "Complaints cannot be resolved or closed without prior citizen resolution "
-                "confirmation.",
-                code="citizen_confirmation_required",
-            )
-        if new_status not in allowed_transitions.get(record.status, set()):
-            raise ConflictError(
-                f"Cannot transition complaint from '{record.status.value}' "
-                f"to '{new_status.value}'.",
-                code="invalid_status_transition",
-            )
-        effective_dept = routed_department_code_for(record, decs)
-
-        now = self._clock.now_utc()
         async with self._tx.transaction():
+            record = await self._lock_and_get(cleaned)
+            decs = (
+                await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
+                if self._policy_repo is not None
+                else ()
+            )
+            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            allowed_transitions: dict[ComplaintStatus, set[ComplaintStatus]] = {
+                ComplaintStatus.AWAITING_REVIEW: {
+                    ComplaintStatus.UNDER_REVIEW,
+                    ComplaintStatus.CLARIFICATION_REQUESTED,
+                    ComplaintStatus.RESOLUTION_PROPOSED,
+                },
+                ComplaintStatus.UNDER_REVIEW: {
+                    ComplaintStatus.UNDER_REVIEW,
+                    ComplaintStatus.CLARIFICATION_REQUESTED,
+                    ComplaintStatus.RESOLUTION_PROPOSED,
+                    ComplaintStatus.RESOLVED,
+                    ComplaintStatus.CLOSED,
+                },
+                ComplaintStatus.CLARIFICATION_REQUESTED: {
+                    ComplaintStatus.UNDER_REVIEW,
+                    ComplaintStatus.CLARIFICATION_REQUESTED,
+                    ComplaintStatus.RESOLUTION_PROPOSED,
+                },
+                ComplaintStatus.RESOLUTION_PROPOSED: {
+                    ComplaintStatus.UNDER_REVIEW,
+                    ComplaintStatus.CLARIFICATION_REQUESTED,
+                    ComplaintStatus.RESOLUTION_PROPOSED,
+                },
+                ComplaintStatus.RESOLVED: {
+                    ComplaintStatus.RESOLVED,
+                    ComplaintStatus.CLOSED,
+                    ComplaintStatus.REOPENED,
+                },
+                ComplaintStatus.REOPENED: {
+                    ComplaintStatus.UNDER_REVIEW,
+                    ComplaintStatus.CLARIFICATION_REQUESTED,
+                    ComplaintStatus.RESOLUTION_PROPOSED,
+                    ComplaintStatus.REOPENED,
+                },
+                ComplaintStatus.CLOSED: {ComplaintStatus.REOPENED},
+            }
+            if record.status == ComplaintStatus.CLOSED and new_status != ComplaintStatus.REOPENED:
+                raise ConflictError(
+                    "Closed complaints cannot be modified; reopen the grievance explicitly.",
+                    code="invalid_status_transition",
+                )
+            is_sensitive, req_human, _ = _is_sensitive_or_review_protected(decs)
+            if (
+                new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
+                and (is_sensitive or req_human)
+                and actor.role not in {Role.SUPERVISOR, Role.ADMIN}
+            ):
+                raise AuthorizationError(
+                    "Sensitive or mandatory human-review complaints require Supervisor or Admin "
+                    "sign-off to resolve or close."
+                )
+            if new_status in {
+                ComplaintStatus.RESOLVED,
+                ComplaintStatus.CLOSED,
+            } and not _has_valid_citizen_confirmation(record):
+                raise ConflictError(
+                    "Complaints cannot be resolved or closed without prior citizen resolution "
+                    "confirmation.",
+                    code="citizen_confirmation_required",
+                )
+            if new_status not in allowed_transitions.get(record.status, set()):
+                raise ConflictError(
+                    f"Cannot transition complaint from '{record.status.value}' "
+                    f"to '{new_status.value}'.",
+                    code="invalid_status_transition",
+                )
+            effective_dept = routed_department_code_for(record, decs)
+
+            now = self._clock.now_utc()
             if new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}:
-                if self._execution is not None:
-                    await self._execution.lock_complaint(cleaned)
-                    current = await self._complaints.get_by_id(cleaned)
-                    if current is None or current.updated_at != record.updated_at:
-                        raise ConflictError(
-                            "The complaint changed. Refresh before closing the case."
-                        )
-                    await self._require_current_policy_evidence(current)
+                await self._require_current_policy_evidence(record)
                 if self._work_tasks is not None:
                     await self._work_tasks.require_complete(cleaned)
             if new_status is ComplaintStatus.RESOLUTION_PROPOSED:
@@ -1032,30 +1042,28 @@ class ComplaintWorkflowService:
         """Request additional information from citizen and trigger notification."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        decs = (
-            await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
-            if self._policy_repo is not None
-            else ()
-        )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
-        if record.status == ComplaintStatus.CLOSED:
-            raise ConflictError("Closed complaints cannot accept clarification requests.")
-
-        now = self._clock.now_utc()
-        entry = ComplaintCommunicationRecord(
-            id=uuid4(),
-            complaint_id=cleaned,
-            entry_type=CommunicationEntryType.CLARIFICATION_REQUEST,
-            visibility=CommunicationVisibility.CITIZEN_VISIBLE,
-            author_actor_type=ActorType.USER,
-            author_actor_id=actor.actor_id,
-            body=question.strip(),
-            created_at=now,
-        )
         async with self._tx.transaction():
+            record = await self._lock_and_get(cleaned)
+            decs = (
+                await self._policy_repo.list_decisions_for_complaint(cleaned, limit=10_000)
+                if self._policy_repo is not None
+                else ()
+            )
+            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            if record.status == ComplaintStatus.CLOSED:
+                raise ConflictError("Closed complaints cannot accept clarification requests.")
+
+            now = self._clock.now_utc()
+            entry = ComplaintCommunicationRecord(
+                id=uuid4(),
+                complaint_id=cleaned,
+                entry_type=CommunicationEntryType.CLARIFICATION_REQUEST,
+                visibility=CommunicationVisibility.CITIZEN_VISIBLE,
+                author_actor_type=ActorType.USER,
+                author_actor_id=actor.actor_id,
+                body=question.strip(),
+                created_at=now,
+            )
             saved = await self._comms.add_entry(entry)
             updated = await self._complaints.update_status(
                 complaint_id=cleaned,
@@ -1111,31 +1119,29 @@ class ComplaintWorkflowService:
         """Allow owning citizen to respond to a clarification request securely."""
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
-        record = await self._complaints.get_by_id(cleaned)
-        if record is None:
-            raise NotFoundError(f"Complaint '{cleaned}' was not found.")
-        self._enforce_citizen_ownership(actor, record)
-        if record.status in {ComplaintStatus.CLOSED}:
-            raise ConflictError("Closed complaints cannot accept new clarifications.")
-
-        now = self._clock.now_utc()
-        entry = ComplaintCommunicationRecord(
-            id=uuid4(),
-            complaint_id=cleaned,
-            entry_type=CommunicationEntryType.CLARIFICATION_RESPONSE,
-            visibility=CommunicationVisibility.CITIZEN_VISIBLE,
-            author_actor_type=ActorType.USER,
-            author_actor_id=f"{record.originating_channel.value}:{mask_identifier(record.channel_user_ref)}",
-            body=response_text.strip(),
-            created_at=now,
-        )
-        next_status = (
-            ComplaintStatus.UNDER_REVIEW
-            if record.status
-            in {ComplaintStatus.CLARIFICATION_REQUESTED, ComplaintStatus.AWAITING_REVIEW}
-            else record.status
-        )
         async with self._tx.transaction():
+            record = await self._lock_and_get(cleaned)
+            self._enforce_citizen_ownership(actor, record)
+            if record.status in {ComplaintStatus.CLOSED}:
+                raise ConflictError("Closed complaints cannot accept new clarifications.")
+
+            now = self._clock.now_utc()
+            entry = ComplaintCommunicationRecord(
+                id=uuid4(),
+                complaint_id=cleaned,
+                entry_type=CommunicationEntryType.CLARIFICATION_RESPONSE,
+                visibility=CommunicationVisibility.CITIZEN_VISIBLE,
+                author_actor_type=ActorType.USER,
+                author_actor_id=f"{record.originating_channel.value}:{mask_identifier(record.channel_user_ref)}",
+                body=response_text.strip(),
+                created_at=now,
+            )
+            next_status = (
+                ComplaintStatus.UNDER_REVIEW
+                if record.status
+                in {ComplaintStatus.CLARIFICATION_REQUESTED, ComplaintStatus.AWAITING_REVIEW}
+                else record.status
+            )
             saved = await self._comms.add_entry(entry)
             updated = await self._complaints.update_status(
                 complaint_id=cleaned,
@@ -1361,11 +1367,7 @@ class ComplaintWorkflowService:
         cleaned = complaint_id.strip().upper()
         parse_complaint_id(cleaned)
         async with self._tx.transaction():
-            if self._execution is not None:
-                await self._execution.lock_complaint(cleaned)
-            record = await self._complaints.get_by_id(cleaned)
-            if record is None:
-                raise NotFoundError(f"Complaint '{cleaned}' was not found.")
+            record = await self._lock_and_get(cleaned)
             self._enforce_citizen_ownership(actor, record)
             if record.status != ComplaintStatus.RESOLUTION_PROPOSED:
                 raise ConflictError(

@@ -278,7 +278,8 @@ async def transcribe_voice_complaint(
     duration_seconds: Annotated[float | None, Form()] = None,
 ) -> SpeechTranscriptionResult:
     """Transcribe an uploaded citizen voice recording using configured STT provider."""
-    payload = await file.read()
+    # One byte past the limit is enough to refuse a file that is too large.
+    payload = await file.read(settings.stt_max_file_bytes + 1)
     safe_name, safe_mime = validate_audio_upload(
         filename=file.filename,
         content_type=file.content_type,
