@@ -8,4 +8,6 @@ tracks remaining work and the [handoff](implementation/HANDOFF.md) names the nex
 Run `python scripts/demo_runtime_policy.py` from the repository root using the
 backend development environment. It uses disposable PostgreSQL and the bundled
 [organizer instructions and fixtures](../datasets/policy_updates/README.txt).
-Run the integrated acceptance demo once task QA-02 provides it.
+Run `backend/.venv/bin/python scripts/demo_hackfusion_extensions.py` for all seven
+extensions in one story. It needs no keys: throwaway PostgreSQL, synthetic data, mock
+providers and a simulated clock. It stops with an error at the first failed check.

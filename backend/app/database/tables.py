@@ -1980,9 +1980,24 @@ incident_community_interactions_table = Table(
     Column("content", Text),
     Column("state", String(16), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    # Private: where to send notices. Exists only while the citizen follows the incident.
+    Column("recipient_ref", String(128)),
+    Column("notified_status", String(32)),
+    # Metadata-free JPEG, deleted as soon as a moderator rejects it.
+    Column("photo", LargeBinary),
     UniqueConstraint("incident_id", "participant", "kind", "operation_key"),
-    CheckConstraint("kind IN ('vote', 'confirm', 'comment', 'flag', 'follow')", name="valid_kind"),
+    CheckConstraint(
+        "kind IN ('vote', 'confirm', 'comment', 'flag', 'follow', 'photo')", name="valid_kind"
+    ),
     CheckConstraint("state IN ('active','pending','removed')", name="valid_state"),
+    CheckConstraint(
+        "recipient_ref IS NULL OR (kind = 'follow' AND state = 'active')",
+        name="recipient_only_while_following",
+    ),
+    CheckConstraint(
+        "(photo IS NOT NULL) = (kind = 'photo' AND state <> 'removed')",
+        name="photo_only_until_removed",
+    ),
 )
 Index(
     "ix_community_incident",

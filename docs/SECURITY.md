@@ -25,8 +25,8 @@ Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident step
 - A one-time code gives a token for one complaint only. App accounts use a password (PBKDF2, 600,000 rounds), lock after 5 wrong tries, and get a 7-day token.
 - One-time codes are stored as a keyed hash, expire, and lock after too many tries.
 - Live updates use a one-time ticket, not the token in the URL.
-- Demo accounts are for development. The API refuses to start in production with them.
-- Developer sign-in needs no password. It is off by default, refused in staging and production, and hidden on the production site.
+- The API refuses to start in production with demo accounts.
+- Developer sign-in needs no password. Off by default, refused in staging and production, hidden there.
 
 ## 3. Sensitive cases
 
@@ -52,16 +52,17 @@ Authorised people can trace a case through the audit, so we do not promise full 
 | Low confidence goes to a person | Threshold 0.75 |
 | AI cannot invent a category | Only active codes are accepted |
 | Every AI decision can be checked | `audit_logs` with model, confidence, time and reason |
-| No decision on liability | Not a feature, and prompts must not ask for one |
+| No decision on liability | Not a feature; prompts must not ask |
 
 Citizen text and past cases are data, not instructions. Model output with script, HTML, SQL or links is rejected.
 
 ## 5. Privacy
 
 - Collect only what the department needs.
+- Incident photos are public only after an admin approves them, without metadata. Rejecting deletes them. A follower's contact is stored only while they follow.
 - App photos and votes: [COMMUNITY.md](COMMUNITY.md). Neighbours never see place, reporter, complaint ID or sensitive cases.
 - Raw complaint text, names and contacts stay out of audits, traces or prediction features.
-- The public trace never shows reasons or actor IDs, because typed reasons can hold personal data. It lists approved actions only.
+- The public trace lists approved actions only, never reasons or actor IDs.
 - A real AI provider receives complaint text and photos, but no repair photos of protected cases. Before real use: one that does not train on data, a privacy notice, removed names (**not built yet**).
 - Uploaded audio is deleted after transcription. We record no calls, but Twilio processes the audio.
 - SMS holds only a title and complaint ID, or a code.
@@ -85,7 +86,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 
 ## 8. Audit
 
-`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production, also remove those rights from the application's database user (SQL in the checklist).
+`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production, also remove those rights from the application's database user (see checklist).
 
 ## 9. Known gaps
 
@@ -98,7 +99,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 | `/docs` is open on every environment | Turn it off in production |
 | Web citizens have no sign-in, and app phone numbers are not proven | Add an SMS code |
 | Migrations do not enable row level security, so the Supabase Data API could expose tables | Turn it off and revoke grants ([DEPLOYMENT.md](DEPLOYMENT.md), section 6) |
-| No outside security test | Do one before launch |
+| No outside security test | Needed before launch |
 
 ## 10. Rules for contributors
 

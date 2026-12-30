@@ -811,7 +811,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         clock=clock,
     )
     verified_whatsapp_drafts = (
-        VerifiedWhatsAppDrafts(database_manager, clock, complaint_service)
+        VerifiedWhatsAppDrafts(
+            database_manager, clock, complaint_service, intake_service, incident_service
+        )
         if database_manager and settings.whatsapp_evidence_origin
         else None
     )

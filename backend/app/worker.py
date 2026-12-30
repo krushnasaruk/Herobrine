@@ -15,15 +15,16 @@ from app.core.errors import ServiceUnavailableError
 from app.core.logging import APP_LOGGER_NAME, configure_logging
 from app.embeddings.providers.base import EmbeddingProviderError
 from app.infrastructure.observability import LangfuseCompatibleTracer
-from app.models.phase8 import WorkerHeartbeatRecord
+from app.models.phase8 import NotificationRecord, WorkerHeartbeatRecord
 from app.services.citizen_reminders import CitizenReminders
+from app.services.community_follows import FollowNotices
 
 _worker_logger = logging.getLogger(f"{APP_LOGGER_NAME}.worker")
 
 
 async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
     """Execute one deterministic background sweep iteration (reusable in tests and daemon)."""
-    reminders = 0
+    reminders = follow_notices = 0
     still_relevant = None
     if container.database_manager is not None and container.settings.notifications_enabled:
         scheduler = CitizenReminders(
@@ -35,7 +36,16 @@ async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
             audit=container.audit_sink,
         )
         reminders = await scheduler.sweep()
-        still_relevant = scheduler.still_relevant
+        follows = FollowNotices(
+            db=container.database_manager,
+            clock=container.clock,
+            notifications=container.notification_service,
+        )
+        follow_notices = await follows.sweep()
+
+        async def still_relevant(notice: NotificationRecord) -> bool:
+            return await scheduler.still_relevant(notice) and await follows.still_relevant(notice)
+
     retried = await container.notification_service.retry_pending_notifications(
         limit=50,
         still_relevant=still_relevant,
@@ -76,6 +86,7 @@ async def run_worker_iteration(container: ServiceContainer) -> dict[str, int]:
         "traces_flushed": flushed_traces,
         "complaints_escalated": escalated,
         "citizen_reminders_queued": reminders,
+        "follow_notices_queued": follow_notices,
     }
 
 

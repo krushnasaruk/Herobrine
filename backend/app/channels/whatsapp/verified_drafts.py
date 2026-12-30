@@ -7,22 +7,29 @@ import re
 from datetime import timedelta
 from hashlib import sha256
 from secrets import token_urlsafe
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import RowMapping, case, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.channels.intake_service import UnifiedChannelIntakeService
 from app.core.errors import AuthenticationError, ConflictError, ValidationAppError
+from app.core.security import mask_identifier
 from app.database.engine import DatabaseManager
 from app.database.tables import verified_whatsapp_drafts_table as drafts
+from app.historical.services.incident_service import IncidentService
 from app.infrastructure.postgres_execution_repository import PostgreSQLExecutionRepository
 from app.interfaces.clock import Clock
-from app.models.enums import Channel, Language, UrgencyLevel
+from app.models.complaint import ComplaintRecord
+from app.models.enums import ActorType, Channel, Language, UrgencyLevel
 from app.models.execution import EvidenceItem
+from app.models.historical import IncidentRelationshipType
+from app.policy.models import PolicyDecision
 from app.policy.runtime import PolicyAnswer
 from app.schemas.complaint import ComplaintCreateRequest
+from app.schemas.historical import IncidentLinkComplaintRequest
 from app.services.complaint_service import ComplaintService
 from app.services.evidence_assessment import fingerprint
 
@@ -37,13 +44,24 @@ class VerifiedDraftConfirmation(BaseModel):
     urgency: UrgencyLevel = UrgencyLevel.NORMAL
     answers: dict[str, PolicyAnswer] = Field(default_factory=dict, max_length=16)
     confirmed: bool
+    # The citizen compared this open incident with their own report and says it is the same.
+    same_incident_id: UUID | None = None
 
 
 class VerifiedWhatsAppDrafts:
-    def __init__(self, db: DatabaseManager, clock: Clock, complaints: ComplaintService) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        clock: Clock,
+        complaints: ComplaintService,
+        intake: UnifiedChannelIntakeService,
+        incidents: IncidentService,
+    ) -> None:
         self._db = db
         self._clock = clock
         self._complaints = complaints
+        self._intake = intake
+        self._incidents = incidents
         self._evidence = PostgreSQLExecutionRepository(db)
 
     @staticmethod
@@ -179,9 +197,55 @@ class VerifiedWhatsAppDrafts:
                     .values(attachments=data)
                 )
 
+    async def _chosen_match(
+        self, token: str, payload: VerifiedDraftConfirmation
+    ) -> dict[str, Any] | None:
+        """Accept only an incident that the preview would still offer for this draft."""
+        draft = await self._grant(token)
+        if payload.same_incident_id is None or draft["complaint_id"]:
+            return None
+        if payload.administrative_unit_id is None:
+            raise ValidationAppError("Choose the taluka before linking to a reported issue.")
+        preview = await self._intake.preview_verified_draft(
+            draft["description"], payload.category_code, payload.administrative_unit_id
+        )
+        for match in cast(list[dict[str, Any]], preview["candidates"]):
+            if match["incident_id"] == str(payload.same_incident_id):
+                return match
+        raise ConflictError(
+            "That reported issue no longer matches. Check again, or send this as a new issue.",
+            code="incident_choice_unavailable",
+        )
+
     async def confirm(self, token: str, payload: VerifiedDraftConfirmation) -> tuple[str, str]:
         if not payload.confirmed:
             raise ValidationAppError("Read and confirm the draft before submitting it.")
+        match = await self._chosen_match(token, payload)
+
+        async def link_same_issue(record: ComplaintRecord, decision: PolicyDecision | None) -> None:
+            if (
+                match is None
+                or decision is None
+                or decision.sensitive
+                or decision.identity_hiding_required
+            ):
+                return
+            await self._incidents.link_complaint(
+                incident_id=UUID(match["incident_id"]),
+                payload=IncidentLinkComplaintRequest(
+                    complaint_id=record.complaint_id,
+                    relationship_type=IncidentRelationshipType.DUPLICATE,
+                    similarity_score=match.get("similarity"),
+                    similarity_signals={"citizen_choice": True, "match_reason": match["reason"]},
+                    linking_reason=(
+                        "The citizen compared both and chose the same issue; "
+                        "every complaint stays open."
+                    ),
+                ),
+                actor_id=f"whatsapp:{mask_identifier(record.channel_user_ref)}",
+                actor_type=ActorType.USER,
+            )
+
         async with self._db.transaction():
             draft = await self._grant(token, lock=True)
             user_ref = str(draft["channel_user_ref"])
@@ -202,6 +266,7 @@ class VerifiedWhatsAppDrafts:
                     policy_answers=payload.answers,
                 ),
                 verified_whatsapp=True,
+                before_commit=link_same_issue,
             )
             for key, photo in draft["attachments"].items():
                 data = base64.b64decode(photo["content"])

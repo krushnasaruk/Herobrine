@@ -2,34 +2,40 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import re
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Select, and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.api.dependencies import get_container, get_optional_actor, require_roles
-from app.core.errors import AuthorizationError, NotFoundError, ServiceUnavailableError
+from app.core.errors import (
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+)
+from app.core.photos import MAX_PHOTO_BYTES, clean_photo
 from app.core.security import ActorContext
 from app.core.untrusted_report import advisory_report_text
-from app.database.tables import (
-    administrative_units_table,
-    complaints_table,
-    grievance_categories_table,
-    incident_complaints_table,
-    incidents_table,
-    policy_decisions_table,
-)
+from app.database.tables import complaints_table, incident_complaints_table, incidents_table
 from app.database.tables import incident_community_interactions_table as interactions
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType, Role
+from app.services.community_follows import public_incidents
 
 router = APIRouter(prefix="/community", tags=["civic community"])
+_MODERATED = or_(
+    interactions.c.state == "pending",
+    and_(interactions.c.kind == "photo", interactions.c.state == "active"),
+)
+_MAX_PHOTOS_PER_CITIZEN = 3
 _PRIVATE_TEXT = re.compile(r"\S+@\S+|(?:\+?\d[\s.-]?){7,}|https?://\S+", re.IGNORECASE)
 
 
@@ -62,79 +68,7 @@ class PublicComment(BaseModel):
     created_at: datetime
 
 
-def _eligible() -> Select[Any]:
-    policy = policy_decisions_table
-    complaint = complaints_table
-    link = incident_complaints_table
-    unit = administrative_units_table
-    observed_policy = (
-        select(policy.c.decision_id)
-        .where(
-            policy.c.complaint_id == complaint.c.complaint_id,
-        )
-        .correlate(complaint)
-        .exists()
-    )
-    protected = (
-        select(policy.c.decision_id)
-        .where(
-            policy.c.complaint_id == complaint.c.complaint_id,
-            or_(policy.c.sensitive.is_(True), policy.c.identity_hiding_required.is_(True)),
-        )
-        .correlate(complaint)
-        .exists()
-    )
-    unsafe_link = (
-        select(link.c.id)
-        .join(complaint, complaint.c.complaint_id == link.c.complaint_id)
-        .where(
-            link.c.incident_id == incidents_table.c.incident_id,
-            or_(
-                complaint.c.channel_identity_verified.is_not(True),
-                complaint.c.administrative_unit_id.is_(None),
-                protected,
-                ~observed_policy,
-            ),
-        )
-        .correlate(incidents_table)
-        .exists()
-    )
-    return (
-        select(
-            incidents_table.c.incident_id,
-            incidents_table.c.incident_reference.label("reference"),
-            func.min(grievance_categories_table.c.category_name).label("category"),
-            func.min(unit.c.name).label("area"),
-            incidents_table.c.status,
-            incidents_table.c.last_reported_at,
-            func.min(complaint.c.assigned_department_code).label("department"),
-            func.count(func.distinct(complaint.c.complaint_id)).label("reports"),
-        )
-        .join(link, link.c.incident_id == incidents_table.c.incident_id)
-        .join(complaint, complaint.c.complaint_id == link.c.complaint_id)
-        .join(unit, unit.c.id == complaint.c.administrative_unit_id)
-        .join(
-            grievance_categories_table,
-            and_(
-                grievance_categories_table.c.category_code == incidents_table.c.category_code,
-                grievance_categories_table.c.is_active.is_(True),
-            ),
-        )
-        .where(
-            ~unsafe_link,
-            unit.c.is_active.is_(True),
-            unit.c.unit_type.in_(["district", "taluka", "urban_local_body"]),
-        )
-        .group_by(
-            incidents_table.c.incident_id,
-            incidents_table.c.incident_reference,
-            incidents_table.c.status,
-            incidents_table.c.last_reported_at,
-        )
-    )
-
-
-def _participant(request: Request, actor: ActorContext | None, incident: UUID) -> str:
+def _verified_ref(actor: ActorContext | None) -> str:
     if (
         actor is None
         or actor.role != Role.STUDENT
@@ -143,12 +77,16 @@ def _participant(request: Request, actor: ActorContext | None, incident: UUID) -
         or not actor.actor_id.startswith("verified-whatsapp:")
     ):
         raise AuthorizationError("Verify WhatsApp ownership before participating.")
+    return actor.actor_id.removeprefix("verified-whatsapp:")
+
+
+def _participant(request: Request, user_ref: str, incident: UUID) -> str:
     signing = get_container(request).settings.auth_signing_secret
     if signing is None:
         raise ServiceUnavailableError("Community sessions are unavailable.")
     return hmac.digest(
         signing.get_secret_value().encode(),
-        f"community:{incident}:{actor.actor_id}".encode(),
+        f"community:{incident}:verified-whatsapp:{user_ref}".encode(),
         "sha256",
     ).hex()
 
@@ -163,7 +101,7 @@ async def public_feed(
     db = get_container(request).database_manager
     if db is None:
         return []
-    visible = _eligible().subquery()
+    visible = public_incidents().subquery()
     vote = (
         select(func.count())
         .where(
@@ -219,7 +157,7 @@ async def list_comments(incident_id: UUID, request: Request) -> list[PublicComme
         return []
     async with db.session_scope() as (session, _):
         visible = await session.scalar(
-            _eligible().where(incidents_table.c.incident_id == incident_id)
+            public_incidents().where(incidents_table.c.incident_id == incident_id)
         )
         if not visible:
             raise NotFoundError("Public incident not found.")
@@ -253,7 +191,8 @@ async def interact(
     request: Request,
     actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
 ) -> dict[str, str]:
-    participant = _participant(request, actor, incident_id)
+    user_ref = _verified_ref(actor)
+    participant = _participant(request, user_ref, incident_id)
     container = get_container(request)
     db = container.database_manager
     if db is None:
@@ -271,12 +210,23 @@ async def interact(
     )
     key = str(payload.operation_id) if payload.kind == "comment" else "once"
     async with db.transaction(), db.session_scope() as (session, _):
-        if not await session.scalar(
-            _eligible().where(incidents_table.c.incident_id == incident_id)
-        ):
+        incident = (
+            (
+                await session.execute(
+                    public_incidents().where(incidents_table.c.incident_id == incident_id)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if incident is None:
             raise NotFoundError("Public incident not found.")
-        if payload.kind == "confirm" and actor is not None:
-            reference = actor.actor_id.removeprefix("verified-whatsapp:")
+        following = payload.kind == "follow" and payload.active
+        notice = {
+            "recipient_ref": user_ref if following else None,
+            "notified_status": incident["status"] if following else None,
+        }
+        if payload.kind == "confirm":
             existing_reporter = await session.scalar(
                 select(incident_complaints_table.c.id)
                 .join(
@@ -285,7 +235,7 @@ async def interact(
                 )
                 .where(
                     incident_complaints_table.c.incident_id == incident_id,
-                    complaints_table.c.channel_user_key == reference,
+                    complaints_table.c.channel_user_key == user_ref,
                 )
                 .limit(1)
             )
@@ -300,6 +250,7 @@ async def interact(
             content=content,
             state=state,
             created_at=container.clock.now_utc(),
+            **notice,
         )
         index = [
             interactions.c.incident_id,
@@ -310,7 +261,7 @@ async def interact(
         if payload.kind in {"comment", "flag"}:
             stmt = stmt.on_conflict_do_nothing(index_elements=index)
         else:
-            stmt = stmt.on_conflict_do_update(index_elements=index, set_={"state": state})
+            stmt = stmt.on_conflict_do_update(index_elements=index, set_={"state": state, **notice})
         wrote = await session.scalar(stmt.returning(interactions.c.id))
         if wrote is not None and (payload.kind in {"comment", "flag"} or flagged):
             await container.audit_sink.record(
@@ -330,6 +281,142 @@ async def interact(
     return {"state": state}
 
 
+@router.post("/incidents/{incident_id}/photos")
+async def submit_photo(
+    incident_id: UUID,
+    request: Request,
+    actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
+    photo: Annotated[UploadFile, File()],
+    operation_id: Annotated[UUID, Form()],
+) -> dict[str, str]:
+    """Queue a photo for review. Only its pixels are kept, never the original file."""
+    participant = _participant(request, _verified_ref(actor), incident_id)
+    container = get_container(request)
+    db = container.database_manager
+    if db is None:
+        raise ServiceUnavailableError("Community photos require PostgreSQL.")
+    image = await asyncio.to_thread(clean_photo, await photo.read(MAX_PHOTO_BYTES + 1))
+    async with db.transaction(), db.session_scope() as (session, _):
+        if not await session.scalar(
+            public_incidents().where(incidents_table.c.incident_id == incident_id)
+        ):
+            raise NotFoundError("Public incident not found.")
+        earlier = await session.scalar(
+            select(func.count()).where(
+                interactions.c.incident_id == incident_id,
+                interactions.c.participant == participant,
+                interactions.c.kind == "photo",
+                interactions.c.operation_key != str(operation_id),
+            )
+        )
+        if (earlier or 0) >= _MAX_PHOTOS_PER_CITIZEN:
+            raise ConflictError("You have already sent three photos of this issue.")
+        wrote = await session.scalar(
+            insert(interactions)
+            .values(
+                id=uuid4(),
+                incident_id=incident_id,
+                participant=participant,
+                kind="photo",
+                operation_key=str(operation_id),
+                state="pending",
+                photo=image,
+                created_at=container.clock.now_utc(),
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    interactions.c.incident_id,
+                    interactions.c.participant,
+                    interactions.c.kind,
+                    interactions.c.operation_key,
+                ]
+            )
+            .returning(interactions.c.id)
+        )
+        if wrote is not None:
+            await container.audit_sink.record(
+                AuditEntry(
+                    actor_type=ActorType.USER,
+                    actor_id=f"community:{participant[:12]}",
+                    action="community_moderation_queued",
+                    timestamp=container.clock.now_utc(),
+                    metadata={
+                        "incident_id": str(incident_id),
+                        "interaction_id": str(wrote),
+                        "kind": "photo",
+                    },
+                )
+            )
+    return {"state": "pending"}
+
+
+class PublicPhoto(BaseModel):
+    id: UUID
+    created_at: datetime
+
+
+@router.get("/incidents/{incident_id}/photos")
+async def list_photos(incident_id: UUID, request: Request) -> list[PublicPhoto]:
+    """List approved photos of a public incident, newest first."""
+    db = get_container(request).database_manager
+    if db is None:
+        return []
+    visible = public_incidents().subquery()
+    async with db.session_scope() as (session, _):
+        rows = await session.execute(
+            select(interactions.c.id, interactions.c.created_at)
+            .join(visible, visible.c.incident_id == interactions.c.incident_id)
+            .where(
+                interactions.c.incident_id == incident_id,
+                interactions.c.kind == "photo",
+                interactions.c.state == "active",
+            )
+            .order_by(interactions.c.created_at.desc())
+            .limit(20)
+        )
+        return [PublicPhoto.model_validate(row) for row in rows.mappings()]
+
+
+def _photo_response(image: bytes | None) -> Response:
+    if image is None:
+        raise NotFoundError("Photo not found.", code="photo_not_found")
+    # Never cached, so a photo that a moderator removes is gone at once.
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/photos/{photo_id}")
+async def get_photo(photo_id: UUID, request: Request) -> Response:
+    """Return an approved photo while its incident is public."""
+    db = get_container(request).database_manager
+    if db is None:
+        return _photo_response(None)
+    visible = public_incidents().subquery()
+    async with db.session_scope() as (session, _):
+        return _photo_response(
+            await session.scalar(
+                select(interactions.c.photo)
+                .join(visible, visible.c.incident_id == interactions.c.incident_id)
+                .where(interactions.c.id == photo_id, interactions.c.state == "active")
+            )
+        )
+
+
+@router.get("/moderation/{item_id}/photo")
+async def get_moderation_photo(
+    item_id: UUID,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(require_roles(Role.ADMIN))],
+) -> Response:
+    """Show a moderator the photo that waits for a decision."""
+    db = get_container(request).database_manager
+    if db is None:
+        return _photo_response(None)
+    async with db.session_scope() as (session, _):
+        return _photo_response(
+            await session.scalar(select(interactions.c.photo).where(interactions.c.id == item_id))
+        )
+
+
 @router.get("/moderation")
 async def pending_moderation(
     request: Request,
@@ -341,15 +428,27 @@ async def pending_moderation(
     async with db.session_scope() as (session, _):
         rows = (
             await session.execute(
-                select(interactions)
-                .where(
-                    interactions.c.state == "pending",
+                select(
+                    interactions.c.id,
+                    interactions.c.kind,
+                    interactions.c.content,
+                    interactions.c.state,
                 )
-                .order_by(interactions.c.created_at.asc())
+                .where(_MODERATED)
+                # Waiting items first, then published photos, which can still be taken down.
+                .order_by(interactions.c.state.desc(), interactions.c.created_at.asc())
                 .limit(50)
             )
         ).mappings()
-        return [{"id": str(row["id"]), "kind": row["kind"], "text": row["content"]} for row in rows]
+        return [
+            {
+                "id": str(row["id"]),
+                "kind": row["kind"],
+                "text": row["content"],
+                "state": row["state"],
+            }
+            for row in rows
+        ]
 
 
 class ModerationDecision(BaseModel):
@@ -370,12 +469,13 @@ async def moderate(
         raise ServiceUnavailableError("Community moderation requires PostgreSQL.")
     state = "active" if payload.decision == "approve" else "removed"
     async with db.transaction(), db.session_scope() as (session, _):
-        query = update(interactions).where(
-            interactions.c.id == item_id,
-            interactions.c.state == "pending",
-        )
+        query = update(interactions).where(interactions.c.id == item_id, _MODERATED)
         if state == "active":
-            query = query.where(interactions.c.kind == "comment")
+            query = query.where(
+                interactions.c.kind.in_(["comment", "photo"]), interactions.c.state == "pending"
+            )
+        else:
+            query = query.values(photo=None)
         changed = await session.scalar(query.values(state=state).returning(interactions.c.id))
         if changed is None:
             raise NotFoundError("Pending moderation item not found.")
@@ -389,6 +489,12 @@ async def moderate(
             )
         )
     return {"state": state}
+
+
+_APPROVED_SUMMARY = {
+    "comment": "Moderator approved a community update.",
+    "photo": "Moderator approved a community photo.",
+}
 
 
 class PublicTimelineEvent(BaseModel):
@@ -410,7 +516,7 @@ async def public_incident_timeline(
         row = (
             (
                 await session.execute(
-                    _eligible().where(incidents_table.c.incident_id == incident_id)
+                    public_incidents().where(incidents_table.c.incident_id == incident_id)
                 )
             )
             .mappings()
@@ -418,22 +524,18 @@ async def public_incident_timeline(
         )
         if row is None:
             raise NotFoundError("Public incident not found.")
-        approved_comments = (
-            (
-                await session.execute(
-                    select(interactions.c.created_at)
-                    .where(
-                        interactions.c.incident_id == incident_id,
-                        interactions.c.kind == "comment",
-                        interactions.c.state == "active",
-                    )
-                    .order_by(interactions.c.created_at.asc())
-                    .limit(20)
+        approved = (
+            await session.execute(
+                select(interactions.c.kind, interactions.c.created_at)
+                .where(
+                    interactions.c.incident_id == incident_id,
+                    interactions.c.kind.in_(list(_APPROVED_SUMMARY)),
+                    interactions.c.state == "active",
                 )
+                .order_by(interactions.c.created_at.asc())
+                .limit(20)
             )
-            .scalars()
-            .all()
-        )
+        ).all()
     events = [
         PublicTimelineEvent(
             kind="incident_reported",
@@ -446,64 +548,69 @@ async def public_incident_timeline(
             timestamp=row["last_reported_at"],
         ),
     ]
-    for ts in approved_comments:
+    for kind, created_at in approved:
         events.append(
             PublicTimelineEvent(
-                kind="comment_approved",
-                summary="Moderator approved a community update.",
-                timestamp=ts,
+                kind=f"{kind}_approved", summary=_APPROVED_SUMMARY[kind], timestamp=created_at
             )
         )
     events.sort(key=lambda item: item.timestamp)
     return events
 
 
+class FollowedIncident(BaseModel):
+    incident_id: UUID
+    reference: str
+    area: str
+    status: str
+    # The caller's own complaints in this incident. No other citizen sees them.
+    my_complaints: list[str]
+
+
 @router.get("/my-follows")
 async def list_my_follows(
     request: Request,
+    response: Response,
     actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
-) -> list[dict[str, str]]:
+) -> list[FollowedIncident]:
     """Return the verified citizen's active followed incidents (honors unfollow immediately)."""
-    if (
-        actor is None
-        or actor.role != Role.STUDENT
-        or actor.channel != "whatsapp"
-        or "community:participate" not in actor.scopes
-        or not actor.actor_id.startswith("verified-whatsapp:")
-    ):
-        raise AuthorizationError("Verify WhatsApp ownership before viewing followed incidents.")
-    signing = get_container(request).settings.auth_signing_secret
-    if signing is None:
-        raise ServiceUnavailableError("Community sessions are unavailable.")
+    user_ref = _verified_ref(actor)
+    response.headers["Cache-Control"] = "private, no-store"
     db = get_container(request).database_manager
     if db is None:
         return []
-    visible = _eligible().subquery()
     async with db.session_scope() as (session, _):
-        candidates = (await session.execute(select(visible))).mappings().all()
-        followed_rows = []
-        for row in candidates:
-            inc_id = row["incident_id"]
-            participant = hmac.digest(
-                signing.get_secret_value().encode(),
-                f"community:{inc_id}:{actor.actor_id}".encode(),
-                "sha256",
-            ).hex()
-            active = await session.scalar(
-                select(interactions.c.id).where(
-                    interactions.c.incident_id == inc_id,
-                    interactions.c.participant == participant,
+        visible = {
+            row["incident_id"]: row
+            for row in (await session.execute(public_incidents())).mappings()
+        }
+        followed = (
+            await session.scalars(
+                select(interactions.c.incident_id).where(
+                    interactions.c.participant.in_(
+                        [_participant(request, user_ref, incident) for incident in visible]
+                    ),
                     interactions.c.kind == "follow",
                     interactions.c.state == "active",
                 )
             )
-            if active is not None:
-                followed_rows.append(
-                    {
-                        "incident_id": str(inc_id),
-                        "reference": str(row["reference"]),
-                        "area": str(row["area"]),
-                        "status": str(row["status"]),
-                    }
-                )
-    return followed_rows
+        ).all()
+        own: dict[UUID, list[str]] = {}
+        for incident, complaint in await session.execute(
+            select(incident_complaints_table.c.incident_id, complaints_table.c.complaint_id)
+            .join(
+                complaints_table,
+                complaints_table.c.complaint_id == incident_complaints_table.c.complaint_id,
+            )
+            .where(
+                incident_complaints_table.c.incident_id.in_(followed),
+                complaints_table.c.channel == "whatsapp",
+                complaints_table.c.channel_user_key == user_ref,
+            )
+            .order_by(complaints_table.c.created_at)
+        ):
+            own.setdefault(incident, []).append(complaint)
+    return [
+        FollowedIncident.model_validate({**visible[key], "my_complaints": own.get(key, [])})
+        for key in followed
+    ]

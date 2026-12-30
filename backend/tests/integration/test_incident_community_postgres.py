@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from io import BytesIO
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, select
+from PIL import Image
+from sqlalchemy import insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.security import create_signed_token
@@ -19,10 +21,13 @@ from app.database.tables import (
     incident_community_interactions_table,
     incident_complaints_table,
     incidents_table,
+    notifications_table,
     policy_decisions_table,
     policy_versions_table,
 )
 from app.models.enums import Role
+from app.services.community_follows import FollowNotices
+from app.worker import run_worker_iteration
 from tests.integration.test_execution_review_postgres import _TEST_SIGNING_SECRET, _headers
 from tests.integration.test_execution_review_postgres import execution_client as execution_client
 
@@ -398,3 +403,107 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
     my_follows_active = client.get("/api/v1/community/my-follows", headers=voter_headers)
     assert my_follows_active.status_code == 200, my_follows_active.text
     assert [row["reference"] for row in my_follows_active.json()] == ["INC-COM01-PUB"]
+    assert my_follows_active.json()[0]["my_complaints"] == []
+
+    # Only the reporter sees the link to their own complaint.
+    client.post(interact_url, headers=reporter_headers, json={"kind": "follow"})
+    own = client.get("/api/v1/community/my-follows", headers=reporter_headers)
+    assert own.json()[0]["my_complaints"] == [cid_pub]
+
+    # COM-04: followers hear about a change once; unfollowing also stops a queued message.
+    container = client.app.state.container
+    follows = FollowNotices(
+        db=db, clock=container.clock, notifications=container.notification_service
+    )
+
+    async def set_status(status: str) -> None:
+        async with db.session_scope() as (session, _):
+            await session.execute(
+                update(complaints_table)
+                .where(complaints_table.c.complaint_id == cid_pub)
+                .values(status=status)
+            )
+
+    async def notices(user_ref: str) -> list[tuple[str, str]]:
+        async with db.session_scope() as (session, _):
+            rows = await session.execute(
+                select(notifications_table.c.delivery_status, notifications_table.c.body)
+                .where(
+                    notifications_table.c.recipient_user_ref == user_ref,
+                    notifications_table.c.recipient_channel == "whatsapp",
+                    notifications_table.c.idempotency_key.startswith("community-follow:"),
+                )
+                .order_by(notifications_table.c.created_at)
+            )
+            return [(row.delivery_status, row.body) for row in rows]
+
+    assert portal.call(follows.sweep) == 0
+    portal.call(set_status, "resolved")
+    assert client.get("/api/v1/community/feed?view=resolved").json()[0]["status"] == "resolved"
+    assert portal.call(follows.sweep) == 2
+    assert portal.call(follows.sweep) == 0
+    client.post(interact_url, headers=voter_headers, json={"kind": "follow", "active": False})
+    portal.call(run_worker_iteration, container)
+    [(stopped, _)] = portal.call(notices, other_ref)
+    [(delivered, body)] = portal.call(notices, reporter_ref)
+    assert (stopped, delivered) == ("skipped", "sent")
+    assert "INC-COM01-PUB" in body and cid_pub not in body
+    portal.call(set_status, "under_review")
+    portal.call(run_worker_iteration, container)
+    assert len(portal.call(notices, other_ref)) == 1
+    assert [state for state, _ in portal.call(notices, reporter_ref)] == ["sent", "sent"]
+
+    # COM-03: a photo loses its metadata, stays private until approved, and can be taken down.
+    raw = BytesIO()
+    exif = Image.Exif()
+    exif[0x010F] = "PRIVATE-CAMERA"
+    Image.new("RGB", (64, 48), "green").save(raw, format="JPEG", exif=exif)
+    photos_url = f"/api/v1/community/incidents/{inc_public}/photos"
+
+    def send_photo(headers: dict[str, str], key: str, url: str = photos_url) -> int:
+        return client.post(
+            url,
+            headers=headers,
+            data={"operation_id": key},
+            files={"photo": ("a.jpg", raw.getvalue(), "image/jpeg")},
+        ).status_code
+
+    first_key = str(uuid4())
+    assert send_photo({}, first_key) == 403
+    hidden_incident = f"/api/v1/community/incidents/{inc_protected}/photos"
+    assert send_photo(voter_headers, first_key, hidden_incident) == 404
+    keys = [first_key, first_key, str(uuid4()), str(uuid4()), str(uuid4())]
+    assert [send_photo(voter_headers, key) for key in keys] == [200, 200, 200, 200, 409]
+    assert client.get(photos_url).json() == []
+
+    queue = client.get("/api/v1/community/moderation", headers=admin).json()
+    approve_id, reject_id, waiting_id = [item["id"] for item in queue if item["kind"] == "photo"]
+    preview = f"/api/v1/community/moderation/{approve_id}/photo"
+    assert client.get(preview, headers=voter_headers).status_code == 403
+    assert client.get(preview, headers=admin).status_code == 200
+
+    def decide(item: str, decision: str) -> int:
+        return client.patch(
+            f"/api/v1/community/moderation/{item}",
+            headers=admin,
+            json={"decision": decision, "reason": "public_safe"},
+        ).status_code
+
+    assert (decide(approve_id, "approve"), decide(reject_id, "hide")) == (200, 200)
+    assert [row["id"] for row in client.get(photos_url).json()] == [approve_id]
+    public = client.get(f"/api/v1/community/photos/{approve_id}")
+    assert public.headers["cache-control"] == "no-store"
+    assert public.content.startswith(b"\xff\xd8") and b"PRIVATE-CAMERA" not in public.content
+    for private in (reject_id, waiting_id):
+        assert client.get(f"/api/v1/community/photos/{private}").status_code == 404
+    timeline = client.get(f"/api/v1/community/incidents/{inc_public}/timeline").json()
+    assert "photo_approved" in {event["kind"] for event in timeline}
+
+    async def stored_photo(item: str) -> bytes | None:
+        table = incident_community_interactions_table
+        async with db.session_scope() as (session, _):
+            return await session.scalar(select(table.c.photo).where(table.c.id == item))
+
+    assert portal.call(stored_photo, reject_id) is None
+    assert decide(approve_id, "hide") == 200
+    assert client.get(f"/api/v1/community/photos/{approve_id}").status_code == 404

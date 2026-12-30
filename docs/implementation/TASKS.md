@@ -216,13 +216,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### REC-02
 
-- **Extension:** 06 · **Priority:** P1 · **Dependencies:** REC-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Extension:** 06 · **Priority:** P1 · **Dependencies:** REC-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/prediction/services/recurrence_prediction_service.py`, `frontend/src/app/dashboard/incidents/page.tsx`
 - **Reuse:** Trend and incident risk DTOs, recommendation review
 - **Implement:** Bound candidate clustering by geography/time and display references, plausible hypotheses and uncertainty for officer review.
 - **Accept when:** Approved repair history supports inspection evidence; ambiguous cases state uncertainty and no automatic assignment.
 - **Test:** BE test_prediction_services_and_scenarios.py, FE
-- **Checkpoint:** Added advisory recurrence & uncertainty panel in `frontend/src/app/dashboard/incidents/page.tsx` distinguishing linked complaint volume from single incident episodes and stating that spikes never prove root cause. `npm test` (13/13) passed; run `eslint`/`tsc`/`build` after `npm ci`.
+- **Checkpoint:** `GET /incidents/{id}/risk` returns `recurrence`: up to a fixed number of nearby earlier cases with repair dates, possible explanations, stated limits and whether an inspection is supported. Staff see only their department. The incidents page shows it. A repair counts only when the citizen confirmed it and did not dispute it later.
 
 ### DUP-01
 
@@ -256,13 +256,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### DUP-04
 
-- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, WA-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Extension:** Dedup · **Priority:** P1 · **Dependencies:** DUP-01, WA-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/channels/intake_service.py`, `backend/app/channels/whatsapp/handlers.py`, `frontend/src/app/track/whatsapp-evidence/page.tsx`
 - **Reuse:** UnifiedChannelIntakeService, draft preview, IncidentService
 - **Implement:** Place eligible preview before classification and build explicit reviewed link choice that preserves a new grievance.
 - **Accept when:** High-confidence candidate is shown safely; novel intake calls full triage; linking preserves original case/dispute rights.
 - **Test:** BE test_draft_dedup_postgres.py, FE
-- **Checkpoint:** Added `UnifiedChannelIntakeService.pre_triage_duplicate_check` (returning `llm_triage_avoided` on exact confirmed-area matches while never suppressing new grievance creation) and connected `whatsapp-evidence/page.tsx` to `GET /intake/whatsapp-draft/duplicate-preview`. `py_compile` and `npm test` (13/13) passed.
+- **Checkpoint:** The verified WhatsApp page shows safe matches and the citizen chooses a new or the same issue. The choice is checked again on the server and links a new complaint; it never replaces it. An exact match skips the model during post-submission triage and a person decides. Free-text chat triage still runs first, because no category or area is confirmed at that point.
 
 ### DUP-05
 
@@ -296,23 +296,23 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### COM-03
 
-- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01, EVD-02 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01, EVD-02 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/api/v1/community.py`, `frontend/src/app/track/community/page.tsx`
 - **Reuse:** Private evidence and canonical incidents
 - **Implement:** Add evidence submissions and a reviewed, metadata-stripped public photo/timeline projection.
 - **Accept when:** Raw evidence remains private; only approved sanitized artifacts and structured safe timeline events display.
 - **Test:** FE, BE test_incident_community_postgres.py
-- **Checkpoint:** Added `GET /community/incidents/{id}/timeline` returning structured privacy-safe lifecycle events (raw evidence bytes remain staff-only) and wired a "View safe timeline" toggle into `frontend/src/app/track/community/page.tsx`. `py_compile`, line-length (`<=100`), and `npm test` (13/13) passed.
+- **Checkpoint:** Citizens submit a JPEG for an incident. Metadata is removed, an admin approves or rejects it, and only approved photos and structured timeline events are public. Rejecting or taking down a photo deletes its bytes. Migration `0028_community_photos_follows`.
 
 ### COM-04
 
-- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** IMPLEMENTED BUT NOT FULLY VERIFIED · **Complexity:** M
+- **Extension:** Community · **Priority:** P2 · **Dependencies:** COM-01 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `backend/app/api/v1/community.py`, `backend/app/notifications/service.py`, `frontend/src/app/track/community/page.tsx`
 - **Reuse:** Incident follows, existing ownership and notification pipeline
 - **Implement:** Add private linked-case tracking and scoped follow notifications.
 - **Accept when:** Only the owner sees personal case links, and unfollow prevents future deliveries.
 - **Test:** FE, BE test_incident_community_postgres.py
-- **Checkpoint:** Added verified-owner `GET /community/my-follows` (honors unfollow immediately, HMAC-scoped per incident/citizen) and mounted the followed-incidents panel on `frontend/src/app/track/community/page.tsx`. `py_compile`, line-length (`<=100`), and `npm test` (13/13) passed.
+- **Checkpoint:** Followers get one message per public status change, sent by the worker through the normal notification queue. Unfollowing removes the stored contact and stops queued messages. `/my-follows` lists the owner's own linked complaints only. Follows made before migration `0028` have no contact, so those citizens must follow again.
 
 ### SEC-01
 
@@ -346,13 +346,13 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ### QA-02
 
-- **Extension:** Acceptance demonstration · **Priority:** P0 · **Dependencies:** POL-02, INJ-01, TASK-01, EVD-01, SLA-01, OFF-03, REC-01, WA-01, SEC-02 · **Status:** PARTIALLY IMPLEMENTED · **Complexity:** M
+- **Extension:** Acceptance demonstration · **Priority:** P0 · **Dependencies:** POL-02, INJ-01, TASK-01, EVD-01, SLA-01, OFF-03, REC-01, WA-01, SEC-02 · **Status:** COMPLETE · **Complexity:** M
 - **Likely files:** `scripts/demo_hackfusion_extensions.py`, `docs/HACKFUSION_4_EXTENSIONS.md`
 - **Reuse:** Policy demo, integration fixtures, mock providers and shared demo clock
 - **Implement:** Assemble repeatable acceptance demo across the seven compulsory extensions.
 - **Accept when:** Fresh scratch database runs the demos with explicit outcomes and simulated time where needed.
 - **Test:** ALL; python scripts/demo_hackfusion_extensions.py
-- **Checkpoint:** Created and ran `scripts/demo_hackfusion_extensions.py` verifying adversarial sanitization, evidence provenance/timestamp/location flags, image+text dedup scoring, and the dedup benchmark with mock providers only. Live PostgreSQL V2–V4 policy demo runs via `scripts/demo_runtime_policy.py` in `backend/.venv-dev`.
+- **Checkpoint:** `backend/.venv/bin/python scripts/demo_hackfusion_extensions.py` runs all seven extensions through the API and the worker on a throwaway PostgreSQL with a simulated clock. Every check passed on 2026-12-30 in about 9 seconds.
 
 ### QA-03
 

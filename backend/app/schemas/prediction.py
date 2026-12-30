@@ -16,6 +16,7 @@ from app.models.prediction import (
     RecommendationStatus,
     RecommendationTargetType,
     RecommendationType,
+    RecurrenceEvidence,
     RecurrenceTrendItem,
     RiskLevel,
     SLAPredictionRecord,
@@ -212,10 +213,13 @@ class IncidentRiskResponse(BaseModel):
     supporting_evidence: dict[str, Any]
     summary: str
     evaluated_at: datetime
+    recurrence: RecurrenceEvidence
 
     @classmethod
-    def from_assessment(cls, ass: IncidentRiskAssessment) -> IncidentRiskResponse:
-        return cls(**ass.model_dump())
+    def from_assessment(
+        cls, ass: IncidentRiskAssessment, recurrence: RecurrenceEvidence
+    ) -> IncidentRiskResponse:
+        return cls(**ass.model_dump(), recurrence=recurrence)
 
 
 class ModelDriftResponse(BaseModel):
