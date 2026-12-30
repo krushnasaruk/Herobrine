@@ -10,7 +10,7 @@ from app.api.dependencies import get_master_data_service, require_roles
 from app.core.errors import AuthorizationError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
-from app.models.enums import Role
+from app.models.enums import SIGNED_IN_ROLES, Role
 from app.schemas.master_data import (
     CategoryDetailResponse,
     CategoryListResponse,
@@ -24,13 +24,14 @@ from app.services.master_data_service import MasterDataService
 categories_router = APIRouter(prefix="/categories", tags=["master-data"])
 departments_router = APIRouter(prefix="/departments", tags=["master-data"])
 admin_master_data_router = APIRouter(prefix="/admin/master-data", tags=["master-data-admin"])
+_STAFF_ROLES = tuple(role for role in SIGNED_IN_ROLES if role != Role.STUDENT)
 
 
 @categories_router.get("", response_model=CategoryListResponse)
 async def list_categories(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     master_service: Annotated[MasterDataService, Depends(get_master_data_service)],
     include_inactive: Annotated[bool, Query()] = False,
@@ -52,7 +53,7 @@ async def get_category_detail(
     category_code: str,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     master_service: Annotated[MasterDataService, Depends(get_master_data_service)],
     include_inactive: Annotated[bool, Query()] = False,
@@ -76,7 +77,7 @@ async def get_category_detail(
 async def list_departments(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*_STAFF_ROLES)),
     ],
     master_service: Annotated[MasterDataService, Depends(get_master_data_service)],
     jurisdiction: Annotated[str | None, Query()] = None,
@@ -101,7 +102,7 @@ async def get_department(
     department_code: str,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*_STAFF_ROLES)),
     ],
     master_service: Annotated[MasterDataService, Depends(get_master_data_service)],
 ) -> DepartmentItemResponse:

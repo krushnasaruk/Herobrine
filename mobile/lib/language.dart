@@ -322,6 +322,11 @@ const _translations = <String, ({String mr, String hi})>{
     hi: 'अधिकारी ने सवाल पूछा है। जवाब दें।',
   ),
   'Fix due by': (mr: 'निराकरणाची मुदत', hi: 'समाधान की समय सीमा'),
+  'Your problem is solved': (mr: 'तुमची समस्या सोडवली आहे', hi: 'आपकी समस्या हल हो गई'),
+  'See what was done and answer': (
+    mr: 'काय केले ते पाहा आणि उत्तर द्या',
+    hi: 'क्या किया गया देखें और जवाब दें',
+  ),
   'Is it fixed?': (mr: 'समस्या सुटली का?', hi: 'समस्या हल हुई?'),
   'Answer the question': (mr: 'उत्तर द्या', hi: 'जवाब दें'),
   'on the same day': (mr: 'त्याच दिवशी', hi: 'उसी दिन'),
@@ -746,6 +751,14 @@ const _translations = <String, ({String mr, String hi})>{
   'Is the finished work clear?': (
     mr: 'पूर्ण झालेले काम स्पष्ट दिसते का?',
     hi: 'क्या पूरा हुआ काम साफ़ दिख रहा है?',
+  ),
+  'Neighbours may see the completed photo': (
+    mr: 'शेजारी पूर्ण कामाचा फोटो पाहू शकतात',
+    hi: 'पड़ोसी पूरे काम की फ़ोटो देख सकते हैं',
+  ),
+  'It shows no faces, number plates or documents.': (
+    mr: 'त्यात चेहरे, वाहन क्रमांक किंवा कागदपत्रे दिसत नाहीत.',
+    hi: 'इसमें चेहरे, गाड़ी के नंबर या दस्तावेज़ नहीं दिखते।',
   ),
   'Look at both photos yourself.': (mr: 'दोन्ही फोटो स्वतः पहा.', hi: 'दोनों फ़ोटो ख़ुद देखें।'),
   'Most supported': (mr: 'सर्वाधिक समर्थन', hi: 'सबसे ज़्यादा समर्थन'),

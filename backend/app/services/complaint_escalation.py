@@ -92,6 +92,11 @@ class ComplaintEscalation:
                 .one_or_none()
             )
 
+    async def level(self, complaint_id: str) -> int:
+        """How far above the officer the complaint is: 0 means that it is still with them."""
+        latest = await self._latest(complaint_id)
+        return int(latest["level"]) if latest is not None else 0
+
     async def _owner(self, record: ComplaintRecord, level: int) -> str | None:
         async with self.db.session_scope() as (session, _):
             if level == 1 and record.assigned_department_code:

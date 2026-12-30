@@ -44,6 +44,10 @@ from app.policy.models import PolicyDecision, routed_department_code_for
 from app.prediction.services.prioritization_service import PrioritizationService
 from app.prediction.services.sla_prediction_service import SLAPredictionService, SLAWorkload
 from app.realtime.broker import RealtimeEventBroker
+from app.services.authorization_service import (
+    ComplaintAccessAction,
+    HierarchicalAuthorizationService,
+)
 from app.services.complaint_escalation import ComplaintEscalation
 from app.services.policy_service import PolicyService
 from app.services.work_order_workflow import WorkOrderWorkflow
@@ -83,6 +87,17 @@ class StaffComplaintSummaryItem:
     sla_risk_level: str | None
     sla_breach_probability: float | None
     is_already_overdue: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TransferRight:
+    """Whether the caller may move a complaint to another department now, and if not, why."""
+
+    allowed: bool
+    reason: str | None = None
+    # An officer moves a case back to the department that sent it only through a supervisor.
+    came_from: str | None = None
+    may_name_officer: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +201,8 @@ class ComplaintWorkflowService:
         work_tasks: WorkOrderWorkflow | None = None,
         policy_service: PolicyService | None = None,
         escalation: ComplaintEscalation | None = None,
+        authorization_service: HierarchicalAuthorizationService | None = None,
+        legacy_department_access: bool = True,
     ) -> None:
         self._complaints = complaint_repository
         self._comms = communication_repository
@@ -206,6 +223,8 @@ class ComplaintWorkflowService:
         self._work_tasks = work_tasks
         self._policy_service = policy_service
         self._escalation = escalation
+        self._auth = authorization_service
+        self._legacy_department_access = legacy_department_access
 
     def _schedule_realtime_post_commit(
         self,
@@ -235,26 +254,76 @@ class ComplaintWorkflowService:
 
         self._tx.after_commit(_publish)
 
-    def _enforce_staff_department_scope(
+    async def _use_hierarchy_scope(self, actor: ActorContext) -> bool:
+        """True when canonical postings govern access instead of legacy department claims."""
+        canonical = actor.canonical_role
+        if canonical in {CanonicalRole.AUTHORITY_HEAD, CanonicalRole.COLLECTOR}:
+            return True
+        if actor.role in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}:
+            return True
+        if not self._legacy_department_access and canonical in {
+            CanonicalRole.LOCAL_OFFICER,
+            CanonicalRole.LOCAL_SUPERVISOR,
+        }:
+            return True
+        return bool(
+            self._auth is not None
+            and canonical in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}
+            and await self._auth.has_posting(actor)
+        )
+
+    async def _can_access_staff_record(
         self,
         actor: ActorContext,
         record: ComplaintRecord,
         *,
         decisions: tuple[PolicyDecision, ...] = (),
-    ) -> None:
-        """Enforce department isolation when caller (officer/supervisor) is department-scoped."""
+        action: ComplaintAccessAction = ComplaintAccessAction.READ,
+    ) -> bool:
+        canonical = actor.canonical_role
+        if canonical is None or canonical is CanonicalRole.CITIZEN:
+            return False
+        dept = routed_department_code_for(record, decisions)
+        if canonical is CanonicalRole.SYSTEM_ADMIN:
+            # Administrators may look a case up for support. They never change or decide one.
+            return action is ComplaintAccessAction.READ
+
+        if await self._use_hierarchy_scope(actor):
+            if self._auth is None:
+                return False
+            return await self._auth.can_access_complaint(
+                actor,
+                action=action,
+                complaint_unit_id=record.administrative_unit_id,
+                complaint_office_id=record.assigned_office_id,
+                complaint_department_code=dept,
+            )
+
+        # Explicit legacy compatibility adapter for unposted legacy Role.OFFICER/SUPERVISOR tokens.
         if (
-            actor.canonical_role
-            not in {
-                CanonicalRole.LOCAL_OFFICER,
-                CanonicalRole.LOCAL_SUPERVISOR,
-            }
-            or not actor.department_code
+            canonical in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}
+            and actor.department_code
         ):
-            return
-        if routed_department_code_for(record, decisions) != actor.department_code.strip().lower():
+            return dept == actor.department_code.strip().lower()
+        return canonical in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}
+
+    async def _enforce_staff_department_scope(
+        self,
+        actor: ActorContext,
+        record: ComplaintRecord,
+        *,
+        decisions: tuple[PolicyDecision, ...] = (),
+        action: ComplaintAccessAction = ComplaintAccessAction.READ,
+    ) -> None:
+        """Enforce centralized hierarchical scope, falling back only for unposted legacy staff."""
+        if not await self._can_access_staff_record(
+            actor,
+            record,
+            decisions=decisions,
+            action=action,
+        ):
             raise AuthorizationError(
-                "Complaint belongs to a different department outside your assigned scope."
+                "Complaint belongs to a jurisdiction or department outside your assigned scope."
             )
 
     async def _lock_and_get(self, complaint_id: str) -> ComplaintRecord:
@@ -272,6 +341,7 @@ class ComplaintWorkflowService:
         complaint_id: str,
         *,
         lock: bool = False,
+        action: ComplaintAccessAction = ComplaintAccessAction.READ,
     ) -> ComplaintRecord:
         """Return the complaint if the caller may see it; `lock` holds it for a transaction."""
         cleaned = complaint_id.strip().upper()
@@ -286,7 +356,12 @@ class ComplaintWorkflowService:
             if self._policy_repo is not None
             else ()
         )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
+        await self._enforce_staff_department_scope(
+            actor,
+            record,
+            decisions=decs,
+            action=action,
+        )
         return record
 
     async def is_protected_case(self, complaint_id: str) -> bool:
@@ -347,15 +422,24 @@ class ComplaintWorkflowService:
     async def get_dashboard_summary(self, actor: ActorContext) -> OfficerDashboardSummary:
         """Compute live operational dashboard counts scoped to the caller."""
         now = self._clock.now_utc()
+        use_hierarchy = await self._use_hierarchy_scope(actor)
         scoped_dept = (
             actor.department_code.strip().lower()
-            if actor.role in {Role.OFFICER, Role.SUPERVISOR} and actor.department_code
+            if (
+                not use_hierarchy
+                and actor.role in {Role.OFFICER, Role.SUPERVISOR}
+                and actor.department_code
+            )
             else None
         )
         async with self._tx.read_session():
             records: list[ComplaintRecord] = []
             decisions_by_cid: dict[str, tuple[PolicyDecision, ...]] = {}
             async for rec, decs in self._scan_with_decisions(routed_department_code=scoped_dept):
+                if use_hierarchy and not await self._can_access_staff_record(
+                    actor, rec, decisions=decs, action=ComplaintAccessAction.READ
+                ):
+                    continue
                 records.append(rec)
                 decisions_by_cid[rec.complaint_id] = decs
             open_statuses = {
@@ -513,8 +597,13 @@ class ComplaintWorkflowService:
         offset: int = 0,
     ) -> tuple[StaffComplaintSummaryItem, ...]:
         """List operational complaints with policy, incident, and SLA enrichment."""
+        use_hierarchy = await self._use_hierarchy_scope(actor)
         effective_dept = department_code
-        if actor.role in {Role.OFFICER, Role.SUPERVISOR} and actor.department_code:
+        if (
+            not use_hierarchy
+            and actor.role in {Role.OFFICER, Role.SUPERVISOR}
+            and actor.department_code
+        ):
             if department_code and department_code.strip().lower() != actor.department_code.lower():
                 raise AuthorizationError(
                     "Staff cannot query complaints outside their assigned department."
@@ -543,6 +632,10 @@ class ComplaintWorkflowService:
                 created_after=created_after,
                 created_before=created_before,
             ):
+                if use_hierarchy and not await self._can_access_staff_record(
+                    actor, rec, decisions=decs, action=ComplaintAccessAction.READ
+                ):
+                    continue
                 if requires_human_review is not None:
                     _, req_human, _ = _is_sensitive_or_review_protected(decs)
                     if req_human != requires_human_review:
@@ -665,7 +758,9 @@ class ComplaintWorkflowService:
                 if self._policy_repo is not None
                 else ()
             )
-            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            await self._enforce_staff_department_scope(
+                actor, record, decisions=decs, action=ComplaintAccessAction.READ
+            )
 
         is_sensitive, _, _ = _is_sensitive_or_review_protected(decs)
 
@@ -741,6 +836,57 @@ class ComplaintWorkflowService:
             recommendations=recs,
         )
 
+    async def _transfer_right(
+        self,
+        actor: ActorContext,
+        record: ComplaintRecord,
+        decisions: tuple[PolicyDecision, ...],
+    ) -> TransferRight:
+        """Apply the authority levels: officers move ordinary cases, supervisors move the rest."""
+        if record.status in {
+            ComplaintStatus.RESOLUTION_PROPOSED,
+            ComplaintStatus.RESOLVED,
+            ComplaintStatus.CLOSED,
+        }:
+            return TransferRight(False, "The fix is with the citizen. Reopen the case to move it.")
+        if self._execution is not None:
+            review = await self._execution.get_review(record.complaint_id)
+            if review is not None and review.decision is None:
+                return TransferRight(False, "Finish the pending check of the fix first.")
+        if actor.canonical_role is not CanonicalRole.LOCAL_OFFICER:
+            return TransferRight(True, may_name_officer=True)
+        if any(d.sensitive or d.identity_hiding_required for d in decisions):
+            return TransferRight(False, "Only a supervisor can move a protected case.")
+        history = [
+            entry
+            for entry in await self._audit.list_entries(complaint_id=record.complaint_id)
+            if entry.action in {"complaint_assigned", "complaint_escalated"}
+        ]
+        # A request to a supervisor stands until someone assigns the case again.
+        asked = bool(history) and history[-1].action == "complaint_escalated"
+        if asked or (
+            self._escalation is not None and await self._escalation.level(record.complaint_id)
+        ):
+            return TransferRight(
+                False, "This case was raised to a higher level. Only a supervisor can move it now."
+            )
+        moves = [
+            entry.metadata["previous_department_code"]
+            for entry in history
+            if entry.metadata.get("previous_department_code")
+        ]
+        return TransferRight(True, came_from=str(moves[-1]) if moves else None)
+
+    async def transfer_right(self, actor: ActorContext, complaint_id: str) -> TransferRight:
+        """Tell the workspace what the caller may do, using the same rule as the transfer."""
+        record = await self.enforce_complaint_department_scope(actor, complaint_id)
+        decisions = (
+            await self._policy_repo.list_decisions_for_complaint(record.complaint_id, limit=10_000)
+            if self._policy_repo is not None
+            else ()
+        )
+        return await self._transfer_right(actor, record, tuple(decisions))
+
     async def assign_complaint(
         self,
         actor: ActorContext,
@@ -761,7 +907,12 @@ class ComplaintWorkflowService:
                 if self._policy_repo is not None
                 else ()
             )
-            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            await self._enforce_staff_department_scope(
+                actor,
+                record,
+                decisions=decs,
+                action=ComplaintAccessAction.MANAGE,
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot be reassigned without reopening.")
             dept_norm = department_code.strip().lower()
@@ -779,6 +930,44 @@ class ComplaintWorkflowService:
                         code="unknown_department",
                     )
 
+            previous = routed_department_code_for(record, decs)
+            moved_from = previous if previous and previous != dept_norm else None
+            if moved_from is not None:
+                right = await self._transfer_right(actor, record, tuple(decs))
+                if not right.allowed:
+                    raise ConflictError(right.reason or "", code="transfer_not_allowed")
+                if right.came_from == dept_norm:
+                    raise ConflictError(
+                        "That department sent this case to you. Ask a supervisor to decide.",
+                        code="transfer_back_needs_supervisor",
+                    )
+                if officer_id and officer_id.strip() and not right.may_name_officer:
+                    raise AuthorizationError(
+                        "The other department chooses its own officer.",
+                        code="officer_choice_not_allowed",
+                    )
+
+            clean_officer = officer_id.strip() if officer_id and officer_id.strip() else None
+            if clean_officer is not None and self._auth is not None:
+                target_actor = ActorContext(
+                    actor_id=clean_officer,
+                    role=CanonicalRole.LOCAL_OFFICER,
+                )
+                if await self._auth.has_posting(target_actor) and (
+                    not await self._auth.can_access_complaint(
+                        target_actor,
+                        action=ComplaintAccessAction.MANAGE,
+                        complaint_unit_id=record.administrative_unit_id,
+                        complaint_office_id=record.assigned_office_id,
+                        complaint_department_code=dept_norm,
+                    )
+                ):
+                        raise ValidationAppError(
+                            f"Target officer '{clean_officer}' does not hold an active "
+                            f"assignment covering this jurisdiction and department '{dept_norm}'.",
+                            code="target_officer_out_of_scope",
+                        )
+
             target_status = (
                 ComplaintStatus.UNDER_REVIEW
                 if record.status == ComplaintStatus.AWAITING_REVIEW
@@ -788,7 +977,7 @@ class ComplaintWorkflowService:
             updated = await self._complaints.assign_complaint(
                 complaint_id=cleaned,
                 department_code=dept_norm,
-                officer_id=officer_id.strip() if officer_id and officer_id.strip() else None,
+                officer_id=clean_officer,
                 new_status=target_status,
                 assigned_at=now,
             )
@@ -805,6 +994,7 @@ class ComplaintWorkflowService:
                         "department_code": dept_norm,
                         "officer_id": updated.assigned_officer_id,
                         "status": updated.status.value,
+                        **({"previous_department_code": moved_from} if moved_from else {}),
                     },
                 )
             )
@@ -843,6 +1033,25 @@ class ComplaintWorkflowService:
                         ),
                         request_id=request_id,
                     )
+                    if moved_from is not None:
+                        # The new department learns about it in its own alerts.
+                        await self._notifications.notify_event(
+                            event_type=NotificationEventType.COMPLAINT_ASSIGNED,
+                            recipient_user_ref=updated.assigned_officer_id or "officer-queue",
+                            originating_channel=updated.originating_channel,
+                            complaint_id=updated.complaint_id,
+                            category_code=updated.category_code,
+                            status_label=updated.status.value,
+                            detail_summary=reason,
+                            department_code=dept_norm,
+                            known_sensitive=is_sensitive_any,
+                            idempotency_prefix=(
+                                f"moved:{updated.complaint_id}:{dept_norm}:"
+                                f"{int(now.timestamp() * 1_000_000)}"
+                            ),
+                            target_channels=(NotificationChannel.IN_APP,),
+                            request_id=request_id,
+                        )
 
             self._tx.after_commit(announce)
         return updated
@@ -866,7 +1075,12 @@ class ComplaintWorkflowService:
                 if self._policy_repo is not None
                 else ()
             )
-            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            await self._enforce_staff_department_scope(
+                actor,
+                record,
+                decisions=decs,
+                action=ComplaintAccessAction.MANAGE,
+                )
             allowed_transitions: dict[ComplaintStatus, set[ComplaintStatus]] = {
                 ComplaintStatus.AWAITING_REVIEW: {
                     ComplaintStatus.UNDER_REVIEW,
@@ -909,15 +1123,31 @@ class ComplaintWorkflowService:
                     code="invalid_status_transition",
                 )
             is_sensitive, req_human, _ = _is_sensitive_or_review_protected(decs)
-            if (
-                new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
-                and (is_sensitive or req_human)
-                and actor.role not in {Role.SUPERVISOR, Role.ADMIN}
+            if new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED} and (
+                is_sensitive or req_human
             ):
-                raise AuthorizationError(
-                    "Sensitive or mandatory human-review complaints require Supervisor or Admin "
-                    "sign-off to resolve or close."
-                )
+                sign_off_ok = actor.canonical_role in {
+                    CanonicalRole.LOCAL_SUPERVISOR,
+                    CanonicalRole.AUTHORITY_HEAD,
+                    CanonicalRole.COLLECTOR,
+                }
+                if (
+                    sign_off_ok
+                    and await self._use_hierarchy_scope(actor)
+                    and self._auth is not None
+                ):
+                    sign_off_ok = await self._auth.can_access_complaint(
+                        actor,
+                        action=ComplaintAccessAction.SIGN_OFF_SENSITIVE,
+                        complaint_unit_id=record.administrative_unit_id,
+                        complaint_office_id=record.assigned_office_id,
+                        complaint_department_code=routed_department_code_for(record, decs),
+                    )
+                if not sign_off_ok:
+                    raise AuthorizationError(
+                        "Sensitive or mandatory human-review complaints require authorized "
+                        "Supervisor, Authority Head, or Collector sign-off within jurisdiction."
+                    )
             if new_status in {
                 ComplaintStatus.RESOLVED,
                 ComplaintStatus.CLOSED,
@@ -1011,7 +1241,12 @@ class ComplaintWorkflowService:
             if self._policy_repo is not None
             else ()
         )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
+        await self._enforce_staff_department_scope(
+            actor,
+            record,
+            decisions=decs,
+            action=ComplaintAccessAction.MANAGE,
+        )
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError(
                 "Closed complaints cannot accept new internal notes.",
@@ -1072,7 +1307,12 @@ class ComplaintWorkflowService:
                 if self._policy_repo is not None
                 else ()
             )
-            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            await self._enforce_staff_department_scope(
+                actor,
+                record,
+                decisions=decs,
+                action=ComplaintAccessAction.MANAGE,
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot accept clarification requests.")
 
@@ -1272,7 +1512,7 @@ class ComplaintWorkflowService:
             review is None
             or review.review_id != approved_review_id
             or review.decision != "approved"
-            or review.reviewed_by != actor_id
+            or review.reviewed_by != (actor_id)
             or review.resolution_summary != resolution_summary
             or (mandatory_version is not None and review.policy_version != mandatory_version)
         ):
@@ -1289,6 +1529,7 @@ class ComplaintWorkflowService:
         resolution_summary: str,
         request_id: str | None = None,
         approved_review_id: UUID | None = None,
+        approved_by_id: str | None = None,
     ) -> ComplaintRecord:
         """Officer proposes resolution for citizen review/confirmation (no automatic close)."""
         cleaned = complaint_id.strip().upper()
@@ -1299,7 +1540,7 @@ class ComplaintWorkflowService:
             await self._require_resolution_review(
                 cleaned,
                 approved_review_id=approved_review_id,
-                actor_id=actor.actor_id,
+                actor_id=approved_by_id or actor.actor_id,
                 resolution_summary=summary_clean,
             )
             record = await self._complaints.get_by_id(cleaned)
@@ -1310,7 +1551,12 @@ class ComplaintWorkflowService:
                 if self._policy_repo is not None
                 else ()
             )
-            self._enforce_staff_department_scope(actor, record, decisions=decs)
+            await self._enforce_staff_department_scope(
+                actor,
+                record,
+                decisions=decs,
+                action=ComplaintAccessAction.MANAGE,
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot accept new resolution proposals.")
 
@@ -1392,6 +1638,17 @@ class ComplaintWorkflowService:
         async with self._tx.transaction():
             record = await self._lock_and_get(cleaned)
             self._enforce_citizen_ownership(actor, record)
+            if (
+                record.status in {ComplaintStatus.RESOLVED, ComplaintStatus.UNDER_REVIEW}
+                and record.citizen_resolution_confirmed_at is not None
+                and record.resolution_proposed_at is not None
+                and record.citizen_resolution_confirmed_at >= record.resolution_proposed_at
+                and (
+                    record.last_disputed_at is None
+                    or record.citizen_resolution_confirmed_at >= record.last_disputed_at
+                )
+            ):
+                return record
             if record.status != ComplaintStatus.RESOLUTION_PROPOSED:
                 raise ConflictError(
                     "Resolution confirmation is only valid when resolution is proposed."
@@ -1613,7 +1870,12 @@ class ComplaintWorkflowService:
             if self._policy_repo is not None
             else ()
         )
-        self._enforce_staff_department_scope(actor, record, decisions=decs)
+        await self._enforce_staff_department_scope(
+            actor,
+            record,
+            decisions=decs,
+            action=ComplaintAccessAction.MANAGE,
+        )
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError(
                 "Closed complaints cannot be escalated.",

@@ -1,9 +1,11 @@
-"""Set a new password for an app account whose owner forgot it, and unlock the account.
+"""Set a new password for a citizen account whose owner forgot it, and unlock the account.
 
-Check who is asking first: phone numbers are not verified when an account is created.
+Check who is asking first: phone numbers and email addresses are not verified when an account
+is created.
 
 Run from the backend directory so that backend/.env is loaded:
     python ../scripts/reset_citizen_password.py 9876543210
+    python ../scripts/reset_citizen_password.py name@example.org
 """
 
 from __future__ import annotations
@@ -30,12 +32,14 @@ from app.schemas.community import CitizenRegisterRequest  # noqa: E402
 
 
 async def reset(account: CitizenRegisterRequest) -> bool:
-    """Save the new password. Returns False when the number has no account."""
+    """Save the new password. Returns False when no such account exists."""
     db = DatabaseManager(Settings())
     db.initialize()
     try:
         return await PostgresCommunityRepository(db).set_password(
-            phone=account.phone, password_hash=hash_password(account.password)
+            phone=account.phone,
+            email=account.email,
+            password_hash=hash_password(account.password),
         )
     finally:
         await db.dispose()
@@ -44,15 +48,18 @@ async def reset(account: CitizenRegisterRequest) -> bool:
 def main() -> int:
     """Ask for the password without showing it, then save it."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phone")
-    phone = parser.parse_args().phone
+    parser.add_argument("login", help="phone number or email address")
+    login = parser.parse_args().login
+    field = "email" if "@" in login else "phone"
     try:
-        account = CitizenRegisterRequest(phone=phone, password=getpass.getpass("New password: "))
+        account = CitizenRegisterRequest.model_validate(
+            {field: login, "password": getpass.getpass("New password: ")}
+        )
     except ValidationError as exc:
         print("; ".join(str(error["msg"]) for error in exc.errors()), file=sys.stderr)
         return 1
     if not asyncio.run(reset(account)):
-        print("No account has this phone number.", file=sys.stderr)
+        print("No account signs in with this.", file=sys.stderr)
         return 1
     print("Password changed. The account is unlocked.")
     return 0

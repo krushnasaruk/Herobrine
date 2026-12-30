@@ -52,7 +52,7 @@ export default function ExploreNearbyIssuesPage() {
       nav={
         <nav aria-label="Main" className="flex flex-wrap gap-0.5">
           <Link href="/track" className="pill">
-            My complaints
+            My dashboard
           </Link>
           <Link href="/track/community" className="pill">
             Civic community

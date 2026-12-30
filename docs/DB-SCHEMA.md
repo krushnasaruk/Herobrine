@@ -1,6 +1,6 @@
 # Database Schema
 
-PostgreSQL 16 or newer with `pgvector`, hosted on Supabase. Change the schema only through Alembic, not the Supabase dashboard. Migrations are in `backend/alembic/versions/`, `0001` to `0028`. Never edit an applied migration; add a new one. This page describes the schema after `0009`, plus the voice, citizen app and agent changes. The rest is in `ARCH.md` section 8.
+PostgreSQL 16 or newer with `pgvector`, hosted on Supabase. Change the schema only through Alembic, not the Supabase dashboard. Migrations are in `backend/alembic/versions/`, `0001` to `0030`. All tables and keys: [ER-DIAGRAM.md](ER-DIAGRAM.md). Never edit an applied migration; add a new one. This page describes the schema after `0009`, plus the voice, citizen app and agent changes. The rest is in `ARCH.md` section 8.
 
 ## 1. Relations
 
@@ -103,7 +103,7 @@ The history file has no Devanagari text, so search with Hindi or Marathi complai
 
 | Table | Purpose |
 |---|---|
-| `citizen_accounts` | Phone (unique), password hash, home area, failed sign-ins and lock |
+| `citizen_accounts` | Phone or `email` with password hash, or `google_sub` (`0029`, `0030`); home area, failed sign-ins and lock |
 | `complaint_votes` | One row for each complaint and account, value -1 or 1 |
 | `complaint_photos` | One JPEG for each complaint, with place, accuracy, time taken and received, and who hid it |
 | `complaint_photo_flags` | One flag for each complaint and account |
@@ -126,4 +126,4 @@ The history file has no Devanagari text, so search with Hindi or Marathi complai
 3. No raw personal data in audit, trace or prediction tables.
 4. Test the migration up and down on an empty database (`tests/integration/test_migrations.py`).
 
-Three lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, `0016_resolution_review` to `0023_incident_community`, and the two agent migrations above. `0024_merge_heads` and `0025_merge_agent_heads` join them and change no table. `0026_citizen_incident_proofs` adds `complaint_incident_proofs`: a citizen's photo, video or voice proof, its hash and the model's reading. `0027_proof_constraint_names` renames its checks. `0029_fix_checks` is the only head and adds `complaint_fix_checks`. `0028_community_photos_follows`: `incident_community` rows can hold a reviewed `photo`, and a follow keeps `recipient_ref` and `notified_status` while it is active. Its downgrade deletes community photos.
+Three lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, `0016_resolution_review` to `0023_incident_community`, and the two agent migrations above. `0024_merge_heads` and `0025_merge_agent_heads` join them and change no table. `0026_citizen_incident_proofs` adds `complaint_incident_proofs`: a citizen's photo, video or voice proof, its hash and the model's reading. `0027_proof_constraint_names` renames its checks. `0029_google_citizen_accounts` and `0030_email_citizen_accounts` add sign-in ways; their downgrades delete accounts that only use them. `0031_completion_public_photos` adds `complaint_completion_photos`. `0029_fix_checks` adds `complaint_fix_checks`. `0032_merge_fix_checks` (the only head) joins both lines. `0028_community_photos_follows`: `incident_community` rows can hold a reviewed `photo`, and a follow keeps `recipient_ref` and `notified_status` while it is active. Its downgrade deletes community photos.

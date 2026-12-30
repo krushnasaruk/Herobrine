@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -69,6 +70,16 @@ class HierarchyRepository(Protocol):
     async def create_user_assignment(
         self, assignment: UserAssignmentRecord
     ) -> UserAssignmentRecord: ...
+
+    async def get_user_assignment(self, assignment_id: UUID) -> UserAssignmentRecord | None: ...
+
+    async def deactivate_user_assignment(
+        self,
+        assignment_id: UUID,
+        *,
+        updated_at: datetime,
+        effective_to: datetime | None = None,
+    ) -> UserAssignmentRecord | None: ...
 
     async def list_user_assignments(
         self,

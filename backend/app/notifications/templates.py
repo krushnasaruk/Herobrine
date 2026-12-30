@@ -58,9 +58,9 @@ _EVENT_TITLES: dict[NotificationEventType, dict[Language, str]] = {
         Language.MR: "वरिष्ठ पुनरावलोकन सूचना",
     },
     NotificationEventType.RESOLUTION_PROPOSED: {
-        Language.EN: "Resolution Proposed — Confirmation Requested",
-        Language.HI: "समाधान प्रस्तावित — पुष्टि आवश्यक",
-        Language.MR: "निराकरण प्रस्तावित — पुष्टी आवश्यक",
+        Language.EN: "Your problem is solved. Please check it",
+        Language.HI: "आपकी समस्या हल हो गई। कृपया जाँच करें",
+        Language.MR: "तुमची समस्या सोडवली आहे. कृपया तपासा",
     },
     NotificationEventType.RESOLUTION_CONFIRMED: {
         Language.EN: "Resolution Confirmed",
@@ -78,6 +78,19 @@ _EVENT_TITLES: dict[NotificationEventType, dict[Language, str]] = {
         Language.MR: "तक्रार पुनर्तपासणीसाठी पुन्हा उघडली",
     },
 }
+
+
+def _solved_body(language: Language, title: str, ref_label: str, done: str | None) -> str:
+    """The message a citizen waits for: what was done, and the question if it is really fixed."""
+    done_label, question = {
+        Language.EN: ("What was done", "Please look at the place. Is it fixed?"),
+        Language.HI: ("क्या किया गया", "कृपया जगह देखें। क्या यह ठीक हो गया है?"),
+        Language.MR: ("काय केले", "कृपया ती जागा पाहा. ते दुरुस्त झाले आहे का?"),
+    }[language]
+    lines = [f"{title}.", ref_label]
+    if done and done.strip():
+        lines.append(f"{done_label}: {done.strip()[:1500]}")
+    return "\n\n".join([*lines, question])
 
 
 def render_notification_template(
@@ -142,6 +155,8 @@ def render_notification_template(
         Language.HI: f"[{ref_label}] {title} — वर्तमान स्थिति: {status_fragment}.{extra_suffix}",
         Language.MR: f"[{ref_label}] {title} — सध्याची स्थिती: {status_fragment}.{extra_suffix}",
     }[language]
+    if event_type is NotificationEventType.RESOLUTION_PROPOSED:
+        body = _solved_body(language, title, ref_label, detail_summary)
 
     wa_template = (
         "grievance_registered"

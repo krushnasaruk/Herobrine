@@ -9,15 +9,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from app.core.errors import AuthorizationError
+from app.core.errors import AuthorizationError, NotFoundError, ValidationAppError
 from app.core.security import ActorContext
+from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.master_data import MasterDataRepository
-from app.models.enums import CanonicalRole, Role
-from app.models.hierarchy import AdministrativeUnitType, OfficeType
+from app.models.audit import AuditEntry
+from app.models.enums import ActorType, CanonicalRole, Role
+from app.models.hierarchy import AdministrativeUnitType, OfficeType, UserAssignmentRecord
 
 
 class ComplaintAccessAction(StrEnum):
@@ -29,12 +31,12 @@ class ComplaintAccessAction(StrEnum):
 
 
 # Role-level sensitive sign-off capability (jurisdiction must STILL be checked separately).
+# SYSTEM_ADMIN manages platform configuration and access, never grievance decisions.
 SENSITIVE_SIGN_OFF_ROLES: frozenset[CanonicalRole] = frozenset(
     {
         CanonicalRole.LOCAL_SUPERVISOR,
         CanonicalRole.AUTHORITY_HEAD,
         CanonicalRole.COLLECTOR,
-        CanonicalRole.SYSTEM_ADMIN,
     }
 )
 
@@ -245,6 +247,14 @@ class HierarchicalAuthorizationService:
             )
         return tuple(scopes)
 
+    async def has_posting(self, actor: ActorContext) -> bool:
+        """True when an area posting is on record, even one that ended."""
+        return bool(
+            await self._hierarchy.list_user_assignments(
+                user_actor_id=actor.actor_id, active_only=False
+            )
+        )
+
     @staticmethod
     def _department_scope_matches(
         scope: ResolvedScope,
@@ -344,8 +354,9 @@ class HierarchicalAuthorizationService:
             return False
         if canonical is CanonicalRole.CITIZEN:
             return False
+        # System Admin is restricted to technical administration, never grievance decisions.
         if canonical is CanonicalRole.SYSTEM_ADMIN:
-            return True
+            return False
 
         scopes = await self.resolve_active_scopes(actor, now=now)
         if not scopes:
@@ -387,3 +398,147 @@ class HierarchicalAuthorizationService:
                 "You do not have permission to access this complaint within your assigned "
                 "jurisdiction and role."
             )
+
+    async def provision_assignment(
+        self,
+        actor: ActorContext,
+        *,
+        user_actor_id: str,
+        canonical_role: CanonicalRole,
+        office_id: UUID,
+        jurisdiction_unit_id: UUID,
+        designation: str | None = None,
+        is_primary: bool = True,
+        effective_from: datetime | None = None,
+        effective_to: datetime | None = None,
+        reason: str = "Staff assignment provisioned.",
+        audit_sink: AuditSink | None = None,
+        request_id: str | None = None,
+    ) -> UserAssignmentRecord:
+        """Provision an official role/office/jurisdiction assignment (SYSTEM_ADMIN only)."""
+        if not self.can_perform_system_admin_action(actor):
+            raise AuthorizationError(
+                "Only a System Administrator can provision or modify staff assignments."
+            )
+        target_actor = user_actor_id.strip()
+        if not target_actor:
+            raise ValidationAppError("Target actor ID is required.", code="invalid_actor_id")
+        if target_actor == actor.actor_id.strip():
+            raise AuthorizationError(
+                "Administrators cannot self-assign or elevate their own privileges."
+            )
+        if canonical_role in {CanonicalRole.SYSTEM_ADMIN, CanonicalRole.CITIZEN}:
+            raise ValidationAppError(
+                "Only operational hierarchy roles may be assigned to offices.",
+                code="invalid_assignable_role",
+            )
+        office = await self._hierarchy.get_office_by_id(office_id)
+        if office is None or not office.is_active:
+            raise ValidationAppError(
+                f"Office '{office_id}' does not exist or is inactive.",
+                code="invalid_office",
+            )
+        unit = await self._hierarchy.get_unit_by_id(jurisdiction_unit_id)
+        if unit is None or not unit.is_active:
+            raise ValidationAppError(
+                f"Jurisdiction unit '{jurisdiction_unit_id}' does not exist or is inactive.",
+                code="invalid_administrative_unit",
+            )
+        if not _is_role_office_unit_consistent(
+            role=canonical_role,
+            office_type=office.office_type,
+            unit_type=unit.unit_type,
+        ):
+            raise ValidationAppError(
+                f"Role '{canonical_role.value}' is incompatible with office type "
+                f"'{office.office_type.value}' and unit type '{unit.unit_type.value}'.",
+                code="incompatible_role_office_unit",
+            )
+        now = self._now_utc(None)
+        eff_from = _ensure_utc(effective_from) if effective_from is not None else now
+        eff_to = _ensure_utc(effective_to) if effective_to is not None else None
+        if eff_to is not None and eff_to < eff_from:
+            raise ValidationAppError(
+                "effective_to cannot precede effective_from.",
+                code="invalid_effective_window",
+            )
+        record = UserAssignmentRecord(
+            id=uuid4(),
+            user_actor_id=target_actor,
+            canonical_role=canonical_role,
+            designation=designation.strip() if designation and designation.strip() else None,
+            office_id=office_id,
+            jurisdiction_unit_id=jurisdiction_unit_id,
+            is_primary=is_primary,
+            is_active=True,
+            effective_from=eff_from,
+            effective_to=eff_to,
+            created_at=now,
+            updated_at=now,
+        )
+        created = await self._hierarchy.create_user_assignment(record)
+        if audit_sink is not None:
+            await audit_sink.record(
+                AuditEntry(
+                    actor_type=ActorType.USER,
+                    actor_id=actor.actor_id,
+                    action="staff_assignment_provisioned",
+                    timestamp=now,
+                    reason=reason.strip() or "Staff assignment provisioned.",
+                    request_id=request_id,
+                    metadata={
+                        "assignment_id": str(created.id),
+                        "target_actor_id": created.user_actor_id,
+                        "canonical_role": created.canonical_role.value,
+                        "office_id": str(created.office_id),
+                        "jurisdiction_unit_id": str(created.jurisdiction_unit_id),
+                        "is_primary": created.is_primary,
+                    },
+                )
+            )
+        return created
+
+    async def revoke_assignment(
+        self,
+        actor: ActorContext,
+        *,
+        assignment_id: UUID,
+        reason: str = "Staff assignment revoked.",
+        audit_sink: AuditSink | None = None,
+        request_id: str | None = None,
+    ) -> UserAssignmentRecord:
+        """Auditably revoke an active staff assignment (SYSTEM_ADMIN only)."""
+        if not self.can_perform_system_admin_action(actor):
+            raise AuthorizationError(
+                "Only a System Administrator can revoke staff assignments."
+            )
+        existing = await self._hierarchy.get_user_assignment(assignment_id)
+        if existing is None:
+            raise NotFoundError(f"Assignment '{assignment_id}' was not found.")
+        if existing.user_actor_id == actor.actor_id.strip():
+            raise AuthorizationError("Administrators cannot modify their own assignments.")
+        now = self._now_utc(None)
+        revoked = await self._hierarchy.deactivate_user_assignment(
+            assignment_id,
+            updated_at=now,
+            effective_to=now,
+        )
+        if revoked is None:
+            raise NotFoundError(f"Assignment '{assignment_id}' was not found.")
+        if audit_sink is not None:
+            await audit_sink.record(
+                AuditEntry(
+                    actor_type=ActorType.USER,
+                    actor_id=actor.actor_id,
+                    action="staff_assignment_revoked",
+                    timestamp=now,
+                    reason=reason.strip() or "Staff assignment revoked.",
+                    request_id=request_id,
+                    metadata={
+                        "assignment_id": str(revoked.id),
+                        "target_actor_id": revoked.user_actor_id,
+                        "canonical_role": revoked.canonical_role.value,
+                    },
+                )
+            )
+        return revoked

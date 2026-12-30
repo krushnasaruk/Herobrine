@@ -1,13 +1,17 @@
 """Staff evidence and verification before a citizen receives the proposed fix."""
 
+from __future__ import annotations
+
 import asyncio
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
-from app.ai.photo_comparison import compare_repair_photos
+from app.ai.photo_comparison import CHECKED_PHOTO_SIDE, compare_repair_photos
 from app.ai.providers.base import AIModelProvider
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
 from app.core.logging import request_id_var
+from app.core.photos import clean_photo, shrink_photo
 from app.core.security import ActorContext
 from app.database.engine import DatabaseManager
 from app.infrastructure.postgres_execution_repository import PostgreSQLExecutionRepository
@@ -20,11 +24,14 @@ from app.models.execution import (
     MAX_EVIDENCE_BYTES,
     MAX_EVIDENCE_FILES,
     DecideResolutionReview,
+    EvidenceFingerprint,
     EvidenceItem,
     EvidenceRole,
     ExecutionWorkspace,
+    LocationSource,
     PendingReviewPage,
     PhotoCapture,
+    ProofState,
     ResolutionReview,
     SubmitResolutionReview,
 )
@@ -32,7 +39,10 @@ from app.services.authorization_service import (
     ComplaintAccessAction,
     HierarchicalAuthorizationService,
 )
-from app.services.complaint_workflow_service import ComplaintWorkflowService
+from app.services.complaint_workflow_service import (
+    ComplaintWorkflowService,
+    StaffComplaintSummaryItem,
+)
 from app.services.evidence_assessment import (
     PairChecks,
     ReusedPhoto,
@@ -45,18 +55,47 @@ from app.services.evidence_assessment import (
 )
 from app.services.policy_service import PolicyService
 
+if TYPE_CHECKING:
+    from app.services.work_order_workflow import WorkOrderWorkflow
+
 _FILE_SIGNATURES = {
     "image/jpeg": b"\xff\xd8\xff",
     "image/png": b"\x89PNG\r\n\x1a\n",
     "application/pdf": b"%PDF-",
 }
-_REVIEW_ROLES = {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.SYSTEM_ADMIN}
+_REVIEW_ROLES = {CanonicalRole.LOCAL_SUPERVISOR}
 _STAFF_ROLES = _REVIEW_ROLES | {CanonicalRole.LOCAL_OFFICER}
 _OPEN_FOR_WORK = {ComplaintStatus.UNDER_REVIEW, ComplaintStatus.REOPENED}
 # The completion photo must come from the place of the citizen's photo.
 MAX_COMPLETION_DISTANCE_M = 100.0
 MAX_COMPLETION_ACCURACY_M = 50.0
 _INDIA = timezone(timedelta(hours=5, minutes=30))
+_BLOCKING_METADATA_WARNINGS = frozenset(
+    {
+        "unclear_photo",
+        "stale_device_location",
+        "inaccurate_device_location",
+        "visual_comparison_unavailable",
+        "visual_comparison_uncertain",
+    }
+)
+
+
+def _derive_location_source(
+    *,
+    has_exif: bool,
+    has_device: bool,
+    hint: LocationSource | None,
+) -> LocationSource:
+    if has_exif and has_device:
+        return "exif_and_device"
+    if has_exif:
+        return "exif_only"
+    if has_device:
+        return "device_only"
+    if hint == "manual_confirmed":
+        return "manual_confirmed"
+    return "none"
 
 
 class ComplaintExecutionService:
@@ -69,6 +108,7 @@ class ComplaintExecutionService:
         clock: Clock,
         policy_service: PolicyService,
         photo_ai: AIModelProvider | None = None,
+        work_tasks: WorkOrderWorkflow | None = None,
     ) -> None:
         self._photo_ai = photo_ai
         self._db = db
@@ -78,6 +118,7 @@ class ComplaintExecutionService:
         self._audit = audit
         self._clock = clock
         self._policy = policy_service
+        self._work_tasks = work_tasks
 
     async def authorize(
         self,
@@ -85,11 +126,16 @@ class ComplaintExecutionService:
         complaint_id: str,
         *,
         action: ComplaintAccessAction,
+        posted_only: bool = False,
     ) -> ComplaintRecord:
         if actor.canonical_role not in _STAFF_ROLES:
             raise AuthorizationError("Only authorized complaint staff can access evidence.")
         record = await self._workflow.enforce_complaint_department_scope(actor, complaint_id)
-        if record.administrative_unit_id is not None or record.assigned_office_id is not None:
+        located = record.administrative_unit_id is not None or record.assigned_office_id is not None
+        # A posting limits its holder to that area. Department staff without one are limited by the
+        # department check above, as for every other action on the same complaint. Work sent from
+        # the field needs a posting (`posted_only`).
+        if located and (posted_only or await self._authorization.has_posting(actor)):
             await self._authorization.enforce_complaint_access(
                 actor,
                 action=action,
@@ -108,6 +154,14 @@ class ComplaintExecutionService:
                 latest_review=await self._repo.get_review(record.complaint_id),
             )
 
+    async def cases(
+        self, actor: ActorContext, *, limit: int
+    ) -> list[tuple[StaffComplaintSummaryItem, ProofState]]:
+        """The caller's cases, newest first, with the state of their proof."""
+        items = await self._workflow.list_staff_complaints(actor, limit=limit)
+        states = await self._repo.proof_states([item.record.complaint_id for item in items])
+        return [(item, states.get(item.record.complaint_id, ProofState())) for item in items]
+
     async def pending_reviews(self, actor: ActorContext, after: int) -> PendingReviewPage:
         if actor.canonical_role not in _REVIEW_ROLES:
             raise AuthorizationError("Only reviewers can access the verification queue.")
@@ -115,11 +169,7 @@ class ComplaintExecutionService:
         async with self._db.read_session():
             candidates = await self._repo.pending_reviews(
                 after=after,
-                department_code=(
-                    actor.department_code
-                    if actor.canonical_role is not CanonicalRole.SYSTEM_ADMIN
-                    else None
-                ),
+                department_code=actor.department_code,
                 limit=page_size + 1,
             )
             items = []
@@ -163,6 +213,14 @@ class ComplaintExecutionService:
         content: bytes,
         role: EvidenceRole = "general",
         *,
+        device_location: str | None = None,
+        device_accuracy_m: float | None = None,
+        device_captured_at: datetime | None = None,
+        location_source_hint: LocationSource | None = None,
+        location_consent_granted: bool | None = None,
+        work_performed: str | None = None,
+        completion_at: datetime | None = None,
+        work_order_id: UUID | None = None,
         capture: PhotoCapture | None = None,
         distance_m: float | None = None,
         provenance: str | None = None,
@@ -184,7 +242,26 @@ class ComplaintExecutionService:
             "image/png",
         }:
             raise ValidationAppError("Before and after evidence must be photos.")
-        verification = fingerprint(content, media_type)
+        base_fp = fingerprint(content, media_type)
+        loc_source = _derive_location_source(
+            has_exif=bool(base_fp.claimed_location),
+            has_device=bool(device_location),
+            hint=location_source_hint,
+        )
+        effective_runtime = await self._policy.case_runtime(complaint_id)
+        verification = base_fp.model_copy(
+            update={
+                "device_location": device_location,
+                "device_location_accuracy_m": device_accuracy_m,
+                "device_captured_at": device_captured_at,
+                "location_source": loc_source,
+                "location_consent_granted": location_consent_granted,
+                "work_performed": work_performed.strip()[:1500] if work_performed else None,
+                "completion_at": completion_at,
+                "work_order_id": work_order_id,
+                "policy_version": effective_runtime.version if effective_runtime else None,
+            }
+        )
         if capture is not None:
             taken = capture.captured_at.astimezone(_INDIA)
             verification = verification.model_copy(
@@ -194,6 +271,11 @@ class ComplaintExecutionService:
                     "claimed_location": f"{capture.latitude:.5f},{capture.longitude:.5f}",
                     "claimed_capture_time": f"{taken:%Y:%m:%d %H:%M:%S}",
                     "provenance": provenance or verification.provenance,
+                    # The app's camera reads the phone's position while it takes the photo.
+                    "device_location": f"{capture.latitude:.5f},{capture.longitude:.5f}",
+                    "device_location_accuracy_m": capture.accuracy_m,
+                    "device_captured_at": capture.captured_at,
+                    "location_source": "device_only",
                 }
             )
         async with self._db.transaction():
@@ -241,32 +323,77 @@ class ComplaintExecutionService:
         before, after = newest.get("repair_before"), newest.get("repair_after")
         return (before, after) if before is not None and after is not None else None
 
+    @staticmethod
+    def _latest_after(items: list[EvidenceItem]) -> EvidenceItem | None:
+        for item in reversed(items):
+            if item.role == "repair_after" and item.verification is not None:
+                return item
+        return None
+
     async def _check_pair(
         self, actor: ActorContext, complaint_id: str
-    ) -> tuple[tuple[UUID, UUID], PairChecks] | None:
-        """Run the slow picture checks before the review's transaction opens."""
+    ) -> tuple[
+        tuple[UUID | None, UUID] | None,
+        PairChecks | None,
+        tuple[float, float] | None,
+        EvidenceFingerprint | None,
+    ]:
+        """Run slow picture, site, and citizen-baseline checks before opening the transaction."""
         async with self._db.read_session():
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
-            pair = self._latest_pair(await self._repo.list_evidence(complaint_id))
-            if pair is None:
-                return None
-            before, after = pair
-            files = [
-                await self._repo.read_evidence(complaint_id, item.evidence_id) for item in pair
-            ]
-            if files[0] is None or files[1] is None:
-                return None
-            contents = (files[0][1], files[1][1])
-            stored = await self._repo.stored_photos(complaint_id)
+            items = await self._repo.list_evidence(complaint_id)
+            site_coords = await self._repo.site_coordinates(complaint_id)
             original = await self._repo.original_photo(complaint_id)
-            # Photos of protected cases never leave for the vision model.
+            citizen_fp: EvidenceFingerprint | None = None
+            if original is not None:
+                try:
+                    citizen_fp = fingerprint(original, "image/jpeg")
+                    if site_coords is not None and citizen_fp.claimed_location is None:
+                        citizen_fp = citizen_fp.model_copy(
+                            update={
+                                "claimed_location": f"{site_coords[0]:.4f},{site_coords[1]:.4f}",
+                                "provenance": "citizen_original_photo",
+                            }
+                        )
+                except ValidationAppError:
+                    citizen_fp = None
+
+            pair = self._latest_pair(items)
+            after_only = self._latest_after(items) if pair is None else None
+            before_bytes: bytes | None = None
+            after_bytes: bytes | None = None
+            pair_keys: tuple[UUID | None, UUID] | None = None
+            compare_items: list[EvidenceItem] = []
+
+            if pair is not None:
+                before_item, after_item = pair
+                f0 = await self._repo.read_evidence(complaint_id, before_item.evidence_id)
+                f1 = await self._repo.read_evidence(complaint_id, after_item.evidence_id)
+                if f0 is None or f1 is None:
+                    return None, None, site_coords, citizen_fp
+                before_bytes, after_bytes = f0[1], f1[1]
+                pair_keys = (before_item.evidence_id, after_item.evidence_id)
+                compare_items = [before_item, after_item]
+            elif after_only is not None and original is not None and citizen_fp is not None:
+                f1 = await self._repo.read_evidence(complaint_id, after_only.evidence_id)
+                if f1 is None:
+                    return None, None, site_coords, citizen_fp
+                before_bytes, after_bytes = original, f1[1]
+                pair_keys = (None, after_only.evidence_id)
+                compare_items = [after_only]
+            else:
+                return None, None, site_coords, citizen_fp
+
+            stored = await self._repo.stored_photos(complaint_id)
             ask_ai = (
                 self._photo_ai is not None
                 and self._photo_ai.provider_name != "mock"
                 and not await self._workflow.is_protected_case(complaint_id)
             )
+
+        assert before_bytes is not None and after_bytes is not None  # noqa: S101
         reused = []
-        for item in (before, after):
+        for item in compare_items:
             mark = item.verification
             if mark is None:
                 continue
@@ -294,24 +421,68 @@ class ComplaintExecutionService:
                         complaint_id=photo.complaint_id if shown else None,
                     )
                 )
-        same_file = contents[0] == contents[1]
-        crop = not same_file and await asyncio.to_thread(is_crop_of_other, *contents)
-        near_copy = same_file or await asyncio.to_thread(is_near_copy, *contents)
+        same_file = before_bytes == after_bytes
+        crop = not same_file and await asyncio.to_thread(
+            is_crop_of_other, before_bytes, after_bytes
+        )
+        near_copy = same_file or await asyncio.to_thread(is_near_copy, before_bytes, after_bytes)
         comparison = None
         if ask_ai and self._photo_ai is not None and not same_file:
             comparison = await compare_repair_photos(
                 self._photo_ai,
-                before=contents[0],
-                after=contents[1],
+                before=before_bytes,
+                after=after_bytes,
                 original=original,
                 category_label=record.category_label,
             )
-        return (before.evidence_id, after.evidence_id), PairChecks(
-            crop_match=crop,
-            near_copy=near_copy,
-            reused=reused[:6],
-            comparison=comparison,
-            comparison_expected=ask_ai and not same_file,
+        return (
+            pair_keys,
+            PairChecks(
+                crop_match=crop,
+                near_copy=near_copy,
+                reused=reused[:6],
+                comparison=comparison,
+                comparison_expected=ask_ai and not same_file,
+            ),
+            site_coords,
+            citizen_fp,
+        )
+
+    async def _publish_safe_completion_photo(
+        self,
+        *,
+        complaint_id: str,
+        review_id: UUID,
+        safe: bool,
+        max_side: int | None = None,
+    ) -> None:
+        """Show neighbours the photo of this fix, or none.
+
+        `safe` means that someone checked it for faces, number plates and documents. A photo of an
+        earlier fix never stays. `max_side` keeps it no sharper than the copy that was checked.
+        """
+        await self._repo.withdraw_completion_photo(complaint_id)
+        if not safe or await self._workflow.is_protected_case(complaint_id):
+            return
+        items = await self._repo.list_evidence(complaint_id)
+        after = self._latest_after(items)
+        if after is None:
+            return
+        loaded = await self._repo.read_evidence(complaint_id, after.evidence_id)
+        if loaded is None:
+            return
+        _, raw_bytes, _ = loaded
+        try:
+            stripped = await asyncio.to_thread(clean_photo, raw_bytes)
+            if max_side is not None:
+                stripped = await asyncio.to_thread(shrink_photo, stripped, max_side)
+        except ValidationAppError:
+            return
+        await self._repo.publish_completion_photo(
+            complaint_id=complaint_id,
+            review_id=review_id,
+            clean_jpeg=stripped,
+            published_at=self._clock.now_utc(),
         )
 
     async def submit(
@@ -323,7 +494,13 @@ class ComplaintExecutionService:
     ) -> ResolutionReview:
         known = await self._repo.get_review(complaint_id)
         waiting = known is not None and known.decision is None
-        checked = None if waiting else await self._check_pair(actor, complaint_id)
+        pair_keys = None
+        checks = None
+        site_coords: tuple[float, float] | None = None
+        citizen_fp: EvidenceFingerprint | None = None
+        if not waiting:
+            pair_keys, checks, site_coords, citizen_fp = await self._check_pair(actor, complaint_id)
+
         async with self._db.transaction():
             await self._repo.lock_complaint(complaint_id)
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
@@ -345,15 +522,22 @@ class ComplaintExecutionService:
                 raise ConflictError("Upload at least one evidence file before requesting review.")
             effective = await self._policy.case_runtime(complaint_id)
             pair = self._latest_pair(items)
-            # A photo added in the meantime was not part of the checks above.
-            current = pair is not None and checked is not None and (
-                checked[0] == (pair[0].evidence_id, pair[1].evidence_id)
+            after_only = self._latest_after(items) if pair is None else None
+            current_keys: tuple[UUID | None, UUID] | None = None
+            if pair is not None:
+                current_keys = (pair[0].evidence_id, pair[1].evidence_id)
+            elif after_only is not None and citizen_fp is not None:
+                current_keys = (None, after_only.evidence_id)
+            current = (
+                pair_keys is not None and current_keys is not None and pair_keys == current_keys
             )
             assessment = assess(
                 items,
                 effective.evidence_mode if effective else "existing",
-                checks=checked[1] if checked is not None and current else None,
+                checks=checks if checks is not None and current else None,
                 reported_at=record.created_at,
+                site_coordinates=site_coords,
+                citizen_baseline=citizen_fp,
             )
             if assessment.missing:
                 raise ValidationAppError(
@@ -361,22 +545,100 @@ class ComplaintExecutionService:
                     code="policy_evidence_required",
                     details={"missing": assessment.missing},
                 )
+
+            tasks_complete = True
+            if self._work_tasks is not None:
+                try:
+                    await self._work_tasks.require_complete(complaint_id)
+                except ConflictError:
+                    tasks_complete = False
+
+            is_protected = await self._workflow.is_protected_case(complaint_id)
+            ai_ok = True
+            if checks is not None and checks.comparison_expected:
+                ai_ok = (
+                    checks.comparison is not None
+                    and checks.comparison.same_place == "yes"
+                    and checks.comparison.problem_still_visible == "no"
+                )
+            routine_eligible = (
+                not is_protected
+                and record.dispute_count == 0
+                and tasks_complete
+                and current
+                and assessment.baseline_source in {"repair_before", "citizen_original"}
+                and assessment.verdict == "matched"
+                and not assessment.inconsistencies
+                and not (_BLOCKING_METADATA_WARNINGS & set(assessment.metadata_warnings))
+                and "location_metadata_match" in assessment.matching_evidence
+                and ai_ok
+            )
+            now = self._clock.now_utc()
+            assessment = assessment.model_copy(
+                update={
+                    "policy_decision": (
+                        "auto_accepted" if routine_eligible else "supervisor_review_required"
+                    ),
+                    "recommended_action": (
+                        "auto_advanced_to_citizen_confirmation"
+                        if routine_eligible
+                        else assessment.recommended_action
+                    ),
+                }
+            )
             review = ResolutionReview(
                 review_id=review_id,
                 resolution_summary=payload.resolution_summary,
                 evidence_ids=[item.evidence_id for item in items],
                 submitted_by=actor.actor_id,
-                submitted_at=self._clock.now_utc(),
+                submitted_at=now,
                 complaint_updated_at=record.updated_at,
-                decision=None,
-                remarks=None,
-                reviewed_at=None,
-                reviewed_by=None,
+                decision="approved" if routine_eligible else None,
+                remarks=(
+                    "Policy-verified routine completion; sent for citizen confirmation without "
+                    "supervisor wait."
+                    if routine_eligible
+                    else None
+                ),
+                reviewed_at=now if routine_eligible else None,
+                reviewed_by="system:deterministic_policy" if routine_eligible else None,
                 policy_version=effective.version if effective else None,
                 assessment=assessment,
             )
             await self._repo.save_review(complaint_id, review)
             await self._record(actor, complaint_id, "resolution_review_requested", review_id)
+            if routine_eligible:
+                await self._audit.record(
+                    AuditEntry(
+                        complaint_id=complaint_id,
+                        actor_type=ActorType.SYSTEM,
+                        actor_id="system:deterministic_policy",
+                        action="resolution_review_policy_accepted",
+                        timestamp=now,
+                        reason=review.remarks,
+                        request_id=request_id_var.get(),
+                        metadata={
+                            "review_id": str(review_id),
+                            "baseline_source": assessment.baseline_source,
+                            "policy_version": review.policy_version,
+                        },
+                    )
+                )
+                await self._workflow.propose_resolution(
+                    actor,
+                    complaint_id=complaint_id,
+                    resolution_summary=review.resolution_summary,
+                    request_id=request_id_var.get(),
+                    approved_review_id=review_id,
+                    approved_by_id="system:deterministic_policy",
+                )
+                seen = checks.comparison if checks is not None else None
+                await self._publish_safe_completion_photo(
+                    complaint_id=complaint_id,
+                    review_id=review_id,
+                    safe=seen is not None and seen.private_details_visible == "no",
+                    max_side=CHECKED_PHOTO_SIDE,
+                )
             return review
 
     async def complete(
@@ -390,7 +652,9 @@ class ComplaintExecutionService:
     ) -> ResolutionReview:
         """Send a photo of the finished work, taken at the place of the complaint, for checking."""
         async with self._db.read_session():
-            record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
+            record = await self.authorize(
+                actor, complaint_id, action=ComplaintAccessAction.MANAGE, posted_only=True
+            )
             known = await self._repo.get_review(complaint_id, operation_id)
             reported = await self._repo.app_photo(complaint_id)
             has_before = any(
@@ -461,7 +725,7 @@ class ComplaintExecutionService:
         payload: DecideResolutionReview,
     ) -> ResolutionReview:
         if actor.canonical_role not in _REVIEW_ROLES:
-            raise AuthorizationError("Only a supervisor or system admin can decide a review.")
+            raise AuthorizationError("Only an authorized supervisor can decide a review.")
         async with self._db.transaction():
             await self._repo.lock_complaint(complaint_id)
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
@@ -505,6 +769,11 @@ class ComplaintExecutionService:
                     resolution_summary=updated.resolution_summary,
                     request_id=request_id_var.get(),
                     approved_review_id=review_id,
+                )
+                await self._publish_safe_completion_photo(
+                    complaint_id=complaint_id,
+                    review_id=review_id,
+                    safe=payload.photo_may_be_public,
                 )
             return updated
 

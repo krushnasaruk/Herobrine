@@ -9,6 +9,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.citizen_community import router as citizen_community_router
 from app.api.v1.community import router as community_router
 from app.api.v1.complaints import router as complaints_router
+from app.api.v1.district import router as district_router
 from app.api.v1.execution import router as execution_router
 from app.api.v1.health import router as health_router
 from app.api.v1.hierarchy import router as hierarchy_router
@@ -54,6 +55,7 @@ router.include_router(citizen_community_router)
 router.include_router(categories_router)
 router.include_router(departments_router)
 router.include_router(hierarchy_router)
+router.include_router(district_router)
 router.include_router(admin_master_data_router)
 router.include_router(policy_router)
 router.include_router(admin_historical_router)

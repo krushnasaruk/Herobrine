@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "takrarsetu-backend"
 version = "0.1.0"
 description = "TakrarSetu autonomous multi-agent AI grievance redressal backend"
-readme = "../README.md"
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.13.0,<2.0.0",
@@ -20,6 +19,7 @@ dependencies = [
     "Pillow>=11,<13",
     "pydantic>=2.9.0,<3.0.0",
     "pydantic-settings>=2.5.0,<3.0.0",
+    "pyjwt[crypto]>=2.10,<3",
     "python-multipart>=0.0.22,<1.0.0",
     "python-telegram-bot>=22.0,<23.0",
     "scikit-learn>=1.5.0,<1.9.0",

@@ -19,6 +19,13 @@ EvidenceRole = Literal[
 EvidenceVerdict = Literal["matched", "suspicious", "uncertain"]
 
 
+LocationSource = Literal[
+    "exif_and_device", "exif_only", "device_only", "manual_confirmed", "none"
+]
+CompletionPolicyDecision = Literal["auto_accepted", "supervisor_review_required"]
+BaselineSource = Literal["repair_before", "citizen_original", "none"]
+
+
 class PhotoCapture(BaseModel):
     """Where and when the app took a photo, as the phone reported it."""
 
@@ -37,6 +44,15 @@ class EvidenceFingerprint(BaseModel):
     height: int | None = None
     claimed_capture_time: str | None = None
     claimed_location: str | None = None
+    device_location: str | None = None
+    device_location_accuracy_m: float | None = None
+    device_captured_at: datetime | None = None
+    location_source: LocationSource | None = None
+    location_consent_granted: bool | None = None
+    work_performed: str | None = None
+    completion_at: datetime | None = None
+    work_order_id: UUID | None = None
+    policy_version: str | None = None
     # Too dark, too bright or too blurred to compare.
     unclear: bool = False
     provenance: str = "authorized_staff_upload"
@@ -60,6 +76,8 @@ class EvidenceAssessment(BaseModel):
     uncertainty: str = "Visual similarity and supplied metadata cannot certify repair."
     recommended_action: str = "independent_review"
     override_reason: str | None = None
+    policy_decision: CompletionPolicyDecision | None = None
+    baseline_source: BaselineSource | None = None
 
 
 class EvidenceItem(BaseModel):
@@ -93,6 +111,13 @@ class ExecutionWorkspace(BaseModel):
     latest_review: ResolutionReview | None = None
 
 
+class ProofState(BaseModel):
+    """How far the proof of a fix is, for the list of cases."""
+
+    evidence_count: int = 0
+    review: Literal["pending", "approved", "changes_requested"] | None = None
+
+
 class PendingReviewItem(BaseModel):
     complaint_id: str
     submitted_at: datetime
@@ -108,6 +133,9 @@ class SubmitResolutionReview(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     resolution_summary: str = Field(min_length=5, max_length=3000)
+    work_performed: str | None = Field(default=None, max_length=2000)
+    completion_at: datetime | None = None
+    work_order_id: UUID | None = None
 
 
 class DecideResolutionReview(BaseModel):
@@ -115,3 +143,5 @@ class DecideResolutionReview(BaseModel):
 
     decision: ReviewDecision
     remarks: str = Field(min_length=3, max_length=1500)
+    # The supervisor looked: no face, number plate or document. Only then do neighbours see it.
+    photo_may_be_public: bool = False

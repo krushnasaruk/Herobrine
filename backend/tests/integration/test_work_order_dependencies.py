@@ -138,15 +138,18 @@ def test_return_transfer_freezes_task_for_supervisor(execution_client: TestClien
     assert case.status_code == 201, case.text
     cid = case.json()["complaint_id"]
     orders = f"/api/v1/staff/complaints/{cid}/work-orders"
-    created = client.post(
-        orders,
-        headers=admin,
-        json={
-            "title": "Inspect leak on the path",
-            "instructions": "Inspect the water supply and the adjacent path.",
-            "target_department": "d001",
-        },
+    new_task = {
+        "title": "Inspect leak on the path",
+        "instructions": "Inspect the water supply and the adjacent path.",
+        "target_department": "d001",
+    }
+    assert client.post(orders, headers=admin, json=new_task).status_code == 403
+    assert (
+        client.post(f"/api/v1/staff/complaints/{cid}/auto-assign", headers=admin).status_code == 403
     )
+    # The case itself belongs to a third department, so a supervisor of all departments plans it.
+    planner = _headers("transfer-planner", Role.SUPERVISOR)
+    created = client.post(orders, headers=planner, json=new_task)
     assert created.status_code == 201, created.text
     task_id = UUID(created.json()["work_order_id"])
     task = f"/api/v1/staff/work-orders/{task_id}"

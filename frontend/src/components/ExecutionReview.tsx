@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Notice, SectionTitle } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 
 interface EvidenceItem {
   evidence_id: string;
   filename: string;
+  media_type: string;
   byte_count: number;
   uploaded_at?: string;
   role?: string;
@@ -26,8 +27,11 @@ export interface ExecutionWorkspace {
     resolution_summary: string;
     evidence_ids: string[];
     decision: "approved" | "changes_requested" | null;
+    reviewed_by?: string | null;
     remarks: string | null;
     policy_version?: string | null;
+    work_performed?: string | null;
+    completion_at?: string | null;
     assessment?: {
       observation: string;
       inconsistencies: string[];
@@ -39,6 +43,8 @@ export interface ExecutionWorkspace {
       details?: string[];
       verdict?: "matched" | "suspicious" | "uncertain" | null;
       override_reason?: string | null;
+      policy_decision?: "auto_accepted" | "supervisor_review_required" | null;
+      baseline_source?: "repair_before" | "citizen_original" | "none" | null;
     } | null;
   } | null;
 }
@@ -48,6 +54,28 @@ const VERDICT = {
   suspicious: "Suspicious. Check the originals before you decide.",
   uncertain: "Uncertain. Ask for more evidence if you cannot tell.",
 };
+
+/** The server sends the file as a download, so the picture is read here and shown as data. */
+function EvidencePhoto({ item, path, token }: { item: EvidenceItem; path: string; token: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const { evidence_id: id, media_type: type } = item;
+  useEffect(() => {
+    let active = true;
+    apiFetch<Blob>(`${path}/evidence/${id}`, { token, responseType: "blob" })
+      .then((blob) => {
+        const reader = new FileReader();
+        reader.onload = () => active && setUrl(reader.result as string);
+        reader.readAsDataURL(new Blob([blob], { type }));
+      })
+      .catch(() => undefined); // the name and the download button stay
+    return () => {
+      active = false;
+    };
+  }, [path, id, type, token]);
+  if (!url) return <div className="skeleton size-20 shrink-0" />;
+  // eslint-disable-next-line @next/next/no-img-element -- a private file, held as data
+  return <img src={url} alt={item.filename} className="size-20 shrink-0 rounded-control object-cover" />;
+}
 
 export default function ExecutionReview({
   workspace, path, token, actorId, canReview, canUpload, onChange, onUnauthorized,
@@ -66,6 +94,7 @@ export default function ExecutionReview({
   const uploadId = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [remarks, setRemarks] = useState("");
+  const [photoMayBePublic, setPhotoMayBePublic] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const review = workspace.latest_review;
@@ -87,16 +116,17 @@ export default function ExecutionReview({
     <section className="space-y-4">
       <SectionTitle>Evidence and verification</SectionTitle>
       <p className="text-iron">
-        Evidence files are staff-only. Once a file is added, a different supervisor or system admin
-        must verify the fix before it is sent to the citizen.
+        Evidence files are staff-only. Once a file is added, a different supervisor
+        checks the fix, unless every automatic check of a routine case passes.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
 
       {workspace.evidence.length > 0 && (
         <ul className="divide-y divide-brand-100">
           {workspace.evidence.map((item) => (
-            <li key={item.evidence_id} className="flex items-center justify-between gap-4 py-2">
-              <span className="min-w-0 break-all">
+            <li key={item.evidence_id} className="flex items-center gap-4 py-2">
+              {item.media_type.startsWith("image/") && <EvidencePhoto item={item} path={path} token={token} />}
+              <span className="min-w-0 flex-1 break-all">
                 {item.filename} ({Math.ceil(item.byte_count / 1024)} KB) {item.role?.replaceAll("_", " ")}
                 {item.verification?.provenance && (
                   <span className="ml-2 text-xs text-iron">
@@ -199,12 +229,17 @@ export default function ExecutionReview({
         <div className="space-y-3 rounded-control border border-brand-100 p-4">
           <h3 className="font-semibold">
             {review.decision === "approved"
-              ? "Verification approved"
+              ? review.assessment?.policy_decision === "auto_accepted"
+                ? "Routine completion verified automatically"
+                : "Verification approved"
               : review.decision === "changes_requested"
                 ? "Changes requested"
                 : "Waiting for supervisory review"}
           </h3>
           <p className="whitespace-pre-wrap">{review.resolution_summary}</p>
+          {review.work_performed && (
+            <p className="text-sm text-iron">Work performed: {review.work_performed}</p>
+          )}
           <p className="text-sm text-iron">
             {review.evidence_ids.length} evidence {review.evidence_ids.length === 1 ? "file" : "files"} submitted.
           </p>
@@ -212,6 +247,16 @@ export default function ExecutionReview({
             <div className="space-y-1 text-sm">
               {review.assessment.verdict && (
                 <p className="font-semibold">{VERDICT[review.assessment.verdict]}</p>
+              )}
+              {review.assessment.baseline_source && (
+                <p className="text-iron">
+                  Comparison baseline:{" "}
+                  {review.assessment.baseline_source === "citizen_original"
+                    ? "Citizen problem photo"
+                    : review.assessment.baseline_source === "repair_before"
+                      ? "Before-repair photo"
+                      : "None"}
+                </p>
               )}
               <p>{review.assessment.observation}</p>
               {(review.assessment.details ?? []).map((line) => <p key={line}>{line}</p>)}
@@ -243,9 +288,13 @@ export default function ExecutionReview({
                 if (decision !== "approved" && decision !== "changes_requested") return;
                 void run(async () => {
                   await apiFetch(`${path}/reviews/${review.review_id}/decision`, {
-                    method: "PUT", token, body: { decision, remarks }, onUnauthorized,
+                    method: "PUT",
+                    token,
+                    body: { decision, remarks, photo_may_be_public: photoMayBePublic },
+                    onUnauthorized,
                   });
                   setRemarks("");
+                  setPhotoMayBePublic(false);
                   await onChange();
                 });
               }}
@@ -260,6 +309,18 @@ export default function ExecutionReview({
                 value={remarks}
                 onChange={(event) => setRemarks(event.target.value)}
               />
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={photoMayBePublic}
+                  onChange={(event) => setPhotoMayBePublic(event.target.checked)}
+                />
+                <span>
+                  Neighbours may see the photo of the fix. It shows no faces, number plates or
+                  documents.
+                </span>
+              </label>
               <div className="flex flex-wrap gap-2">
                 <button type="submit" className="btn btn-primary" value="approved" disabled={busy}>
                   Approve and send to citizen

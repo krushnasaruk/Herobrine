@@ -36,6 +36,7 @@ class FakeServer {
     'parent_name': 'Bhokar Taluka',
   };
   int upvotes = 5, downvotes = 1, myVote = 0;
+  List<Map<String, dynamic>> mine = [];
   String status = 'under_review', caseStatus = 'under_review', staffRole = 'officer';
   String? fixedAt;
   bool hasPhoto = false, reviewPending = false;
@@ -98,7 +99,18 @@ class FakeServer {
       case '/citizen/profile':
         return _json({'phone': '+919876543210', 'area': area});
       case '/citizen/complaints':
-        return _json({'items': []});
+        return _json({'items': mine});
+      case '/citizen/complaints/HF-2026-9RT3BXNE' when mine.isNotEmpty:
+        return _json(mine.single);
+      case '/citizen/complaints/HF-2026-9RT3BXNE/community' when mine.isNotEmpty:
+        return _json({
+          'is_public': false,
+          'has_photo': false,
+          'upvotes': 0,
+          'downvotes': 0,
+          'fix_yes': 0,
+          'fix_no': 0,
+        });
       case '/community/area-feed':
         final isFixed = fixedAt != null;
         final wanted = (request.url.queryParameters['sort'] == 'fixed') == isFixed;
@@ -330,6 +342,48 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a solved problem is told once, with the question if it is fixed', (tester) async {
+    server.mine = [
+      {
+        'complaint_id': 'HF-2026-9RT3BXNE',
+        'category_code': 'c001',
+        'category_label': 'Roads: Potholes / damaged roads',
+        'status': 'under_review',
+        'dispute_count': 0,
+        'description': 'Deep potholes.',
+        'location': 'Bhokar',
+        'resolution_summary': null,
+        'created_at': '2026-12-26T05:00:00Z',
+        'updated_at': '2026-12-26T05:00:00Z',
+        'updates': <Object>[],
+      },
+    ];
+    await openApp(tester);
+    expect(find.text('Your problem is solved'), findsNothing);
+
+    server.mine.single.addAll({
+      'status': 'resolution_proposed',
+      'resolution_summary': 'Filled the potholes.',
+      'updated_at': '2026-12-27T05:00:00Z',
+    });
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Your problem is solved'), findsOneWidget);
+    await tester.tap(find.text('See what was done and answer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Is the problem fixed?'), findsOneWidget);
+    expect(find.text('Filled the potholes.'), findsOneWidget);
+
+    // Closed without an answer: the same fix is not told again.
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Your problem is solved'), findsNothing);
+  });
 
   testWidgets('a vote shows at once, changes and can be removed', (tester) async {
     await openApp(tester);
@@ -604,13 +658,23 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Potholes / damaged roads'));
       await tester.pumpAndSettle();
+      final photoSwitch = find.byType(SwitchListTile);
+      await tester.scrollUntilVisible(photoSwitch, 200, scrollable: find.byType(Scrollable).last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(photoSwitch).value, isFalse);
+      await tester.tap(photoSwitch);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Approve, ask the citizen'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Looks the same.');
       await tester.tap(find.text('Approve, ask the citizen').last);
       await tester.pumpAndSettle();
       final decided = server.requests.lastWhere((r) => r.url.path.endsWith('/decision'));
-      expect(jsonDecode(decided.body), {'decision': 'approved', 'remarks': 'Looks the same.'});
+      expect(jsonDecode(decided.body), {
+        'decision': 'approved',
+        'remarks': 'Looks the same.',
+        'photo_may_be_public': true,
+      });
     });
 
     testWidgets('nobody checks their own work', (tester) async {

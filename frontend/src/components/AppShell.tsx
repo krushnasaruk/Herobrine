@@ -6,8 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bell, CheckCheck, Menu, Search, UserRound, WifiOff, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { humanize } from "@/lib/format";
+import { useCitizenLanguage } from "@/lib/citizenLanguage";
 import { loadCachedDepartments } from "@/lib/masterLists";
+import { LanguagePills } from "@/components/LanguagePills";
+import { SolvedMessage } from "@/components/SolvedMessage";
+import { homeFor, isSenior, ROLE_LABEL } from "@/lib/roles";
+import { useSignInOptions } from "@/lib/signInOptions";
 import {
   AuthTokenResponse,
   NotificationItem,
@@ -16,13 +20,15 @@ import {
 } from "@/lib/types";
 
 const CITIZEN_NAV = [
-  { href: "/track", label: "My complaints" },
+  { href: "/track", label: "Overview" },
+  { href: "/track/complaints", label: "My complaints" },
   { href: "/track/new", label: "Report a problem" },
-  { href: "/track/explore", label: "Local issues" },
-  { href: "/track/preferences", label: "Alert settings" },
+  { href: "/track/area", label: "My area" },
+  { href: "/track/account", label: "Account" },
 ];
 const OFFICER_NAV = [
   { href: "/dashboard", label: "Overview" },
+  { href: "/dashboard/workspace", label: "Workspace" },
   { href: "/dashboard/complaints", label: "Complaints" },
   { href: "/dashboard/community", label: "Top voted" },
   { href: "/dashboard/incidents", label: "Incidents" },
@@ -32,16 +38,25 @@ const SUPERVISOR_NAV = [
   { href: "/dashboard/supervisor", label: "Departments" },
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
+const SENIOR_NAV = [{ href: "/dashboard/district", label: "District" }];
+const ADMIN_NAV = [
+  { href: "/dashboard/admin", label: "Admin" },
+  { href: "/dashboard/observatory", label: "AI steps" },
+];
 const NAV: Record<Role, Array<{ href: string; label: string }>> = {
   student: CITIZEN_NAV,
   officer: OFFICER_NAV,
   supervisor: SUPERVISOR_NAV,
-  admin: [...SUPERVISOR_NAV, { href: "/dashboard/admin", label: "Admin" }],
+  admin: ADMIN_NAV,
+  authority_head: SENIOR_NAV,
+  collector: SENIOR_NAV,
 };
 
 interface AppShellProps {
   children: React.ReactNode;
   allowedRoles: Role[];
+  /** A small line above the title. Staff pages show their department here by themselves. */
+  eyebrow?: string;
   title: string;
   subtitle?: React.ReactNode;
   back?: { href: string; label: string };
@@ -59,6 +74,7 @@ function showTab(tab: HTMLAnchorElement | null) {
 export function AppShell({
   children,
   allowedRoles,
+  eyebrow,
   title,
   subtitle,
   back,
@@ -66,6 +82,7 @@ export function AppShell({
   lead,
 }: AppShellProps) {
   const { session, ready, setSession, logout, realtimeConnected, eventSeq } = useAuth();
+  const citizen = useCitizenLanguage();
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState<"alerts" | "account" | "menu" | null>(null);
@@ -77,6 +94,8 @@ export function AppShell({
   const [switchingContext, setSwitchingContext] = useState(false);
   const [showReconnectNotice, setShowReconnectNotice] = useState(false);
   const allowedRolesKey = allowedRoles.join(",");
+  const options = useSignInOptions();
+  const developer = options !== null && options !== "failed" && options.developer;
 
   const loadNotifications = useCallback(async () => {
     if (!session?.accessToken) return;
@@ -99,38 +118,16 @@ export function AppShell({
   useEffect(() => {
     if (!ready) return;
     if (!session) {
-      const allowedSet = allowedRolesKey ? allowedRolesKey.split(",") : [];
-      const allowsStaff = allowedSet.some((r) => r !== "student");
-      if (allowsStaff) {
-        apiFetch<AuthTokenResponse>("/auth/prototype-context", {
-          method: "POST",
-          body: { role: "supervisor" },
-        })
-          .then((res) => {
-            setSession({
-              accessToken: res.access_token,
-              actorId: res.actor_id,
-              role: res.role,
-              departmentCode: res.department_code,
-              scopes: res.scopes,
-              expiresAtMs: Date.now() + res.expires_in * 1000,
-            });
-          })
-          .catch(() => {
-            router.replace("/login");
-          });
-      } else {
-        router.replace("/login");
-      }
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       return;
     }
     const allowedSet = allowedRolesKey ? allowedRolesKey.split(",") : [];
     if (!allowedSet.includes(session.role)) {
-      router.replace(session.role === "student" ? "/track" : "/dashboard");
+      router.replace(homeFor(session.role));
       return;
     }
     void loadNotifications();
-  }, [ready, session, allowedRolesKey, router, loadNotifications, eventSeq, setSession]);
+  }, [ready, session, allowedRolesKey, router, pathname, loadNotifications, eventSeq]);
 
   const token = session?.accessToken;
   const role = session?.role;
@@ -179,11 +176,9 @@ export function AppShell({
     setSwitchingContext(true);
     try {
       const body =
-        value === "__supervisor__"
-          ? { role: "supervisor", department_code: null }
-          : value === "__admin__"
-            ? { role: "admin", department_code: null }
-            : { role: "officer", department_code: value };
+        value.startsWith("role:")
+          ? { role: value.slice(5), department_code: null }
+          : { role: "officer", department_code: value };
       const res = await apiFetch<AuthTokenResponse>("/auth/prototype-context", {
         method: "POST",
         body,
@@ -196,7 +191,7 @@ export function AppShell({
         scopes: res.scopes,
         expiresAtMs: Date.now() + res.expires_in * 1000,
       });
-      router.refresh();
+      router.push(homeFor(res.role));
     } catch {
       // Ignore if prototype context is disabled
     } finally {
@@ -230,29 +225,38 @@ export function AppShell({
   }
 
   const isStaff = session.role !== "student";
+  // Only the citizen pages are translated.
+  const t = isStaff ? (text: string) => text : citizen.t;
+  const senior = isSenior(session.role);
   const nav = NAV[session.role];
+  // The page of one complaint has no menu item of its own.
+  const activePath = /^\/track\/HF-/.test(pathname) ? "/track/complaints" : pathname;
   const activeHref = nav
-    .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
+    .filter((item) => activePath === item.href || activePath.startsWith(`${item.href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   const departmentName =
     departments.find((d) => d.department_code === session.departmentCode)?.department_name ??
     session.departmentCode?.toUpperCase();
-  const scope = isStaff ? (departmentName ?? "All departments") : null;
+  const scope = !isStaff ? null : senior ? ROLE_LABEL[session.role] : (departmentName ?? "All departments");
   const toggle = (which: NonNullable<typeof open>) => setOpen((now) => (now === which ? null : which));
 
   return (
-    <div className="flex min-h-[100dvh] flex-col md:px-5 md:pb-5">
+    <div lang={isStaff ? undefined : citizen.language} className="flex min-h-[100dvh] flex-col md:px-5 md:pb-5">
       <a
         href="#main"
         className="sr-only bg-white px-4 py-3 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-30"
       >
-        Skip to content
+        {t("Skip to content")}
       </a>
-      <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
-        <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
-        Prototype persona and department context.
-      </p>
+      {developer ? (
+        <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
+          <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
+          Prototype persona and department context.
+        </p>
+      ) : (
+        <div className="hidden h-5 md:block" />
+      )}
       <div className="canvas mx-auto flex w-full max-w-[1600px] flex-1 flex-col">
         <header
           ref={headerRef}
@@ -273,13 +277,13 @@ export function AppShell({
                     aria-current={active ? "page" : undefined}
                     className="pill"
                   >
-                    {item.label}
+                    {t(item.label)}
                   </Link>
                 );
               })}
             </nav>
             <div className="flex items-center gap-0.5">
-              {isStaff && (
+              {isStaff && !senior && (
                 <>
                   <form
                     role="search"
@@ -310,7 +314,7 @@ export function AppShell({
                 onClick={() => toggle("alerts")}
                 aria-expanded={open === "alerts"}
                 aria-controls="alerts"
-                aria-label={`Alerts, ${unreadCount} unread`}
+                aria-label={`${t("Alerts")}, ${unreadCount}`}
                 className="icon-btn"
               >
                 <Bell aria-hidden className="size-[18px]" />
@@ -328,7 +332,7 @@ export function AppShell({
                 onClick={() => toggle("account")}
                 aria-expanded={open === "account"}
                 aria-controls="account"
-                aria-label="Your account"
+                aria-label={t("Your account")}
                 className="icon-btn"
               >
                 <UserRound aria-hidden className="size-[18px]" />
@@ -338,7 +342,7 @@ export function AppShell({
                 onClick={() => toggle("menu")}
                 aria-expanded={open === "menu"}
                 aria-controls="menu"
-                aria-label="Menu"
+                aria-label={t("Menu")}
                 className="icon-btn lg:hidden"
               >
                 {open === "menu" ? <X aria-hidden className="size-5" /> : <Menu aria-hidden className="size-5" />}
@@ -348,14 +352,22 @@ export function AppShell({
             {open === "account" && (
               <section
                 id="account"
-                aria-label="Your account"
+                aria-label={t("Your account")}
                 className="absolute top-full right-3 z-20 mt-2 w-[min(320px,calc(100vw-24px))] rounded-panel border border-brand-100 bg-white p-5 shadow-pop md:right-9"
               >
                 <p className="text-[15px] font-semibold">
-                  {isStaff ? humanize(session.role) : "Citizen"}
+                  {t(ROLE_LABEL[session.role])}
                 </p>
-                {scope && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
-                {isStaff && (
+                {!isStaff && (
+                  <div className="mt-3">
+                    <LanguagePills />
+                    <Link href="/track/account" onClick={() => setOpen(null)} className="btn btn-ghost mt-4 w-full">
+                      {t("Account")}
+                    </Link>
+                  </div>
+                )}
+                {scope && !senior && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
+                {isStaff && developer && (
                   <div className="mt-4">
                     <label htmlFor="prototype-dept-switch" className="mb-1.5 block text-[13px] font-medium">
                       View as (prototype)
@@ -364,13 +376,18 @@ export function AppShell({
                       id="prototype-dept-switch"
                       disabled={switchingContext}
                       value={
-                        session.departmentCode ?? (session.role === "admin" ? "__admin__" : "__supervisor__")
+                        session.departmentCode ?? `role:${session.role}`
                       }
                       onChange={(e) => void switchPrototypeContext(e.target.value)}
                       className="input"
                     >
-                      <option value="__supervisor__">Collector / Supervisor (All)</option>
-                      <option value="__admin__">System Admin (Config)</option>
+                      {session.role === "officer" && !session.departmentCode && (
+                        <option value="role:officer">Officer (all departments)</option>
+                      )}
+                      <option value="role:supervisor">Supervisor (all departments)</option>
+                      <option value="role:authority_head">Senior officer</option>
+                      <option value="role:collector">District collector</option>
+                      <option value="role:admin">System administrator</option>
                       {departments.map((d) => (
                         <option key={d.department_code} value={d.department_code}>
                           Dept: {d.department_name}
@@ -385,9 +402,9 @@ export function AppShell({
                     logout();
                     router.replace("/login");
                   }}
-                  className="btn btn-nav mt-4 w-full"
+                  className={`btn btn-nav w-full ${isStaff ? "mt-4" : "mt-3"}`}
                 >
-                  Sign out
+                  {t("Sign out")}
                 </button>
               </section>
             )}
@@ -395,20 +412,20 @@ export function AppShell({
             {open === "alerts" && (
               <section
                 id="alerts"
-                aria-label="Alerts"
+                aria-label={t("Alerts")}
                 className="absolute top-full right-3 z-20 mt-2 w-[min(440px,calc(100vw-24px))] rounded-panel border border-brand-100 bg-white p-5 shadow-pop md:right-9"
               >
-                <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Alerts</h2>
+                <h2 className="text-[17px] font-semibold tracking-[-0.015em]">{t("Alerts")}</h2>
                 {notifications.length === 0 ? (
                   <p className="mt-2 text-[14px] leading-6 text-iron">
-                    No alerts yet. You see one here when something changes on a complaint.
+                    {t("No alerts yet. You see one here when something changes on a complaint.")}
                   </p>
                 ) : (
                   <ul className="mt-1 max-h-[60dvh] divide-y divide-brand-100 overflow-y-auto">
                     {notifications.map((n) => (
                       <li key={n.notification_id} className="py-3.5 text-[14px] leading-5">
                         <p className={n.read_at ? "" : "font-semibold"}>{n.subject}</p>
-                        <p className="mt-0.5 text-iron">{n.body}</p>
+                        <p className="mt-0.5 whitespace-pre-line text-iron">{n.body}</p>
                         {n.is_sensitive_redacted && (
                           <p className="mt-0.5 text-[13px] text-iron">
                             Some details are hidden to protect the citizen.
@@ -422,7 +439,7 @@ export function AppShell({
                             className="text-link inline-flex min-h-9 cursor-pointer items-center gap-1.5"
                           >
                             <CheckCheck aria-hidden className="size-4" />
-                            {markingId === n.notification_id ? "Saving" : "Mark as read"}
+                            {t(markingId === n.notification_id ? "Saving" : "Mark as read")}
                           </button>
                         )}
                       </li>
@@ -443,7 +460,7 @@ export function AppShell({
                   aria-current={item.href === activeHref ? "page" : undefined}
                   className="pill justify-start text-[16px]"
                 >
-                  {item.label}
+                  {t(item.label)}
                 </Link>
               ))}
             </nav>
@@ -454,7 +471,7 @@ export function AppShell({
           <p role="status" className="late-notice bg-ink text-[14px] text-white">
             <span className="page-width flex items-center gap-2 py-2.5">
               <WifiOff aria-hidden className="size-4 shrink-0" />
-              Reconnecting. New changes may show late.
+              {t("Reconnecting. New changes may show late.")}
             </span>
           </p>
         )}
@@ -468,6 +485,7 @@ export function AppShell({
           <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-5">
             <div className="max-w-[860px] min-w-0">
               {scope && <p className="eyebrow mb-2.5">Nanded district / {scope}</p>}
+              {eyebrow && <p className="eyebrow mb-2.5">{eyebrow}</p>}
               <h1 className="text-[32px] leading-[1.08] font-semibold tracking-[-0.035em] text-balance break-words md:text-[44px]">
                 {title}
               </h1>
@@ -481,15 +499,14 @@ export function AppShell({
           <div className="mt-10 space-y-10">{children}</div>
         </main>
 
+        {!isStaff && <SolvedMessage />}
         {!isStaff && (
           <footer className="border-t border-brand-100 py-6 text-[14px] leading-6 text-iron">
             <p className="page-width">
-              A hackathon prototype for Nanded district. It uses synthetic data and is not an official
-              government service. In danger right now? Call{" "}
+              {t("A prototype for Nanded district with sample data. It is not a government service.")}{" "}
               <a href="tel:112" className="font-semibold text-ink underline underline-offset-4">
-                112
+                {t("In danger now? Call 112")}
               </a>
-              .
             </p>
           </footer>
         )}

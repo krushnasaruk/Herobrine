@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from app.core.errors import ConflictError, ValidationAppError
@@ -286,6 +287,29 @@ class InMemoryHierarchyRepository:
 
         self._assignments_by_id[assignment.id] = assignment
         return assignment
+
+    async def get_user_assignment(self, assignment_id: UUID) -> UserAssignmentRecord | None:
+        return self._assignments_by_id.get(assignment_id)
+
+    async def deactivate_user_assignment(
+        self,
+        assignment_id: UUID,
+        *,
+        updated_at: datetime,
+        effective_to: datetime | None = None,
+    ) -> UserAssignmentRecord | None:
+        existing = self._assignments_by_id.get(assignment_id)
+        if existing is None:
+            return None
+        updated = existing.model_copy(
+            update={
+                "is_active": False,
+                "effective_to": effective_to or updated_at,
+                "updated_at": updated_at,
+            }
+        )
+        self._assignments_by_id[assignment_id] = updated
+        return updated
 
     async def list_user_assignments(
         self,

@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
 
+from app.channels.telegram.keyboards import KeyboardMarkupSpec, solved_keyboard
 from app.channels.voice.client import SmsTransport, SmsTransportError
 from app.channels.whatsapp.client import (
     WhatsAppCloudTransport,
     WhatsAppTransportError,
 )
 from app.channels.whatsapp.templates import APPROVED_WHATSAPP_TEMPLATES, SIGN_IN_CODE_TEMPLATE
-from app.models.enums import Language, NotificationChannel
+from app.models.enums import Language, NotificationChannel, NotificationEventType
 from app.models.phase8 import NotificationRecord
 
 
@@ -53,6 +54,7 @@ class InAppNotificationSender:
 
 
 TelegramDispatchCallable = Callable[[str, str], Awaitable[str | None]]
+TelegramButtonsCallable = Callable[[str, str, KeyboardMarkupSpec], Awaitable[str | None]]
 
 
 class TelegramNotificationSender:
@@ -60,8 +62,14 @@ class TelegramNotificationSender:
 
     channel = NotificationChannel.TELEGRAM
 
-    def __init__(self, dispatcher: TelegramDispatchCallable | None = None) -> None:
+    def __init__(
+        self,
+        dispatcher: TelegramDispatchCallable | None = None,
+        *,
+        buttons_dispatcher: TelegramButtonsCallable | None = None,
+    ) -> None:
         self._dispatcher = dispatcher
+        self._buttons_dispatcher = buttons_dispatcher
 
     async def send(self, record: NotificationRecord) -> ChannelDeliveryOutcome:
         """Dispatch Telegram message cleanly via injected transport, or report unavailable."""
@@ -74,7 +82,19 @@ class TelegramNotificationSender:
                 retryable=False,
             )
         try:
-            msg_id = await self._dispatcher(record.recipient_user_ref, record.body)
+            if (
+                self._buttons_dispatcher is not None
+                and record.event_type is NotificationEventType.RESOLUTION_PROPOSED
+                and record.complaint_id
+            ):
+                # The citizen answers right here instead of looking for the website.
+                msg_id = await self._buttons_dispatcher(
+                    record.recipient_user_ref,
+                    record.body,
+                    solved_keyboard(record.language, record.complaint_id),
+                )
+            else:
+                msg_id = await self._dispatcher(record.recipient_user_ref, record.body)
             return ChannelDeliveryOutcome(
                 accepted=True,
                 provider_message_id=msg_id or f"tg.{uuid4().hex[:12]}",

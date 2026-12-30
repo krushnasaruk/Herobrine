@@ -11,10 +11,14 @@ For a fresh coding session, start at [implementation/START_HERE.md](implementati
 | [DESIGN.md](DESIGN.md) | How triage, policy, states, duplicates and live updates behave |
 | [UI-UX.md](UI-UX.md) | Screens, citizen and officer flows, accessibility |
 | [DESIGN-TOKENS.md](DESIGN-TOKENS.md) | Web colours, type, spacing, charts, shared parts |
-| [DB-SCHEMA.md](DB-SCHEMA.md) | Tables and database rules |
+| [DB-SCHEMA.md](DB-SCHEMA.md), [ER-DIAGRAM.md](ER-DIAGRAM.md) | Tables, rules, diagram |
 | [SECURITY.md](SECURITY.md) | Access, privacy, responsible AI, known gaps |
 | [COMMUNITY.md](COMMUNITY.md) | Citizen app, area feed, votes, photos and their limits |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Settings, data loading, chat channels, hosting |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Settings, data loading, chat channels, hosting, CI |
+| [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md), [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) | Accounts the owner must make |
+| [APP_MARKETING.md](APP_MARKETING.md) | App texts, test APK |
+| [FEATURE_GUIDE.md](FEATURE_GUIDE.md) | Newest features: use, API, rules, limits |
+| [Baseline](PS_EXTENSIONS_AUDIT_BASELINE.md), [compliance](PS_EXTENSIONS_FINAL_COMPLIANCE.md) | Audit before and after |
 | [DOCUMENTATION-CHECKLIST.md](DOCUMENTATION-CHECKLIST.md) | Checks before a release |
 
 In the project root:

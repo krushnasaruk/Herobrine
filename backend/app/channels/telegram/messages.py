@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 from collections.abc import Sequence
+from typing import Literal
 
 from app.models.complaint import ComplaintRecord
 from app.models.enums import ComplaintStatus, Language, UrgencyLevel
@@ -533,6 +534,37 @@ def ai_fallback_manual_notice(language: Language) -> str:
         ),
     }
     return prompts[language]
+
+
+def fix_answer_message(
+    lang: Language,
+    answer: Literal["confirmed", "reopened", "why", "answered"],
+    complaint_id: str,
+) -> str:
+    """Reply to a tap on the buttons under the message that a problem is solved."""
+    texts = {
+        "confirmed": {
+            Language.EN: "Thank you for checking {id}. Your answer is saved.",
+            Language.HI: "{id} की जाँच के लिए धन्यवाद। आपका उत्तर सहेज लिया गया है।",
+            Language.MR: "{id} तपासल्याबद्दल धन्यवाद. तुमचे उत्तर नोंदवले आहे.",
+        },
+        "why": {
+            Language.EN: "Sorry about that. What is wrong with {id}?",
+            Language.HI: "क्षमा करें। {id} में क्या कमी है?",
+            Language.MR: "क्षमस्व. {id} मध्ये काय चुकले आहे?",
+        },
+        "reopened": {
+            Language.EN: "{id} is open again. The department gets your answer.",
+            Language.HI: "{id} फिर से खोल दी गई है। आपका उत्तर विभाग को मिलेगा।",
+            Language.MR: "{id} पुन्हा उघडली आहे. तुमचे उत्तर विभागाला मिळेल.",
+        },
+        "answered": {
+            Language.EN: "There is nothing to answer for {id} now. Send /status to see it.",
+            Language.HI: "{id} के लिए अभी कोई उत्तर नहीं चाहिए। देखने के लिए /status भेजें।",
+            Language.MR: "{id} साठी आता उत्तराची गरज नाही. पाहण्यासाठी /status पाठवा.",
+        },
+    }
+    return texts[answer][lang].format(id=complaint_id)
 
 
 def idle_prompt(language: Language) -> str:

@@ -4,29 +4,29 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { LanguagePills } from "@/components/LanguagePills";
+import { StaffSignIn } from "@/components/StaffSignIn";
 import { Field, Notice, PillGroup } from "@/components/ui";
 import { ApiError, apiFetch, tokenResponseToSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useCitizenLanguage } from "@/lib/citizenLanguage";
 import { CHANNEL_LABEL, plural } from "@/lib/format";
+import { afterSignIn } from "@/lib/roles";
+import { useSignInOptions } from "@/lib/signInOptions";
 import { AuthTokenResponse, Channel, CitizenChallengeResponse, Role } from "@/lib/types";
 
-const DEV_ROLES: Array<[Role, string]> = [
-  ["student", "Citizen"],
-  ["officer", "Officer"],
-  ["supervisor", "Supervisor"],
-  ["admin", "Admin"],
-];
-
-type ModeTab = "staff" | "citizen" | "token";
+type ModeTab = "account" | "track" | "staff" | "token";
 
 const WHO = [
-  ["citizen", "I reported a problem"],
-  ["staff", "I am staff"],
+  ["account", "Citizen"],
+  ["track", "Track a complaint"],
+  ["staff", "Staff"],
 ] as const;
 
-const CONTACT: Record<Channel, { label: string; hint: string }> = {
+// Reports made on the website belong to an account, so they are not listed here.
+type TrackChannel = Exclude<Channel, "web">;
+const CONTACT: Record<TrackChannel, { label: string; hint: string }> = {
   whatsapp: { label: "WhatsApp number", hint: "With the country code, for example 919812345678" },
-  web: { label: "Website account ID", hint: "The ID you signed in with when you reported it" },
   voice: { label: "Phone number you called from", hint: "With the country code, for example 919812345678" },
   telegram: { label: "Telegram ID", hint: "The number of your Telegram account" },
 };
@@ -63,13 +63,18 @@ function decodeJwtMetadata(token: string): {
 export default function LoginPage() {
   const { setSession } = useAuth();
   const router = useRouter();
-  const [tab, setTab] = useState<ModeTab>("citizen");
+  const [tab, setTab] = useState<ModeTab>("account");
 
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const options = useSignInOptions();
+  const known = options !== null && options !== "failed" ? options : null;
+  const { t } = useCitizenLanguage();
+  // App accounts have a phone number, website accounts an email address. One field takes both.
+  const [login, setLogin] = useState("");
+  const [citizenPassword, setCitizenPassword] = useState("");
+  const [registering, setRegistering] = useState(false);
 
   const [complaintId, setComplaintId] = useState("");
-  const [channel, setChannel] = useState<Channel>("whatsapp");
+  const [channel, setChannel] = useState<TrackChannel>("whatsapp");
   const [channelRef, setChannelRef] = useState("");
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [challengeNotice, setChallengeNotice] = useState<string | null>(null);
@@ -79,17 +84,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleStaffLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const signIn = async (path: string, body: Record<string, string>) => {
     setError(null);
     setLoading(true);
     try {
-      const res = await apiFetch<AuthTokenResponse>("/auth/login", {
-        method: "POST",
-        body: { username, password },
-      });
+      const res = await apiFetch<AuthTokenResponse>(path, { method: "POST", body });
       setSession(tokenResponseToSession(res));
-      router.push("/dashboard");
+      router.push(afterSignIn(res.role, window.location.search));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "We could not reach the sign-in service. Please try again.");
     } finally {
@@ -159,7 +160,7 @@ export default function LoginPage() {
         scopes: ctx.scopes,
         expiresAtMs: tokenMeta.expiresAtMs,
       });
-      router.push(ctx.role === "student" ? "/track" : "/dashboard");
+      router.push(afterSignIn(ctx.role, window.location.search));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "This access token was not accepted.");
     } finally {
@@ -167,22 +168,6 @@ export default function LoginPage() {
     }
   };
 
-  const handleDevLogin = async (role: Role) => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await apiFetch<AuthTokenResponse>("/auth/dev-login", {
-        method: "POST",
-        body: { role },
-      });
-      setSession(tokenResponseToSession(res));
-      router.push(role === "student" ? "/track" : "/dashboard");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "We could not reach the sign-in service. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const switchTab = (next: ModeTab) => {
     setTab(next);
@@ -190,7 +175,7 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="grid min-h-[100dvh] bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <main className="grid min-h-[100dvh] grid-cols-[minmax(0,1fr)] bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <div className="relative isolate flex min-h-[230px] flex-col justify-between bg-ink px-4 py-7 text-white md:px-12 lg:min-h-0 lg:py-10">
         <Image
           src="/portal/dusk-pole.jpg"
@@ -222,14 +207,110 @@ export default function LoginPage() {
             <PillGroup
               label="Who is signing in"
               options={WHO}
-              value={tab === "citizen" ? "citizen" : "staff"}
+              value={tab === "token" ? "staff" : tab}
               onChange={switchTab}
             />
           </div>
           <div className="mt-8 space-y-6 text-[16px]">
-            {error && <Notice tone="error">{error}</Notice>}
+            {error && <Notice tone="error">{tab === "account" ? t(error) : error}</Notice>}
 
-            {tab === "citizen" && (
+            {options === "failed" && (
+              <Notice tone="error">
+                We could not reach the service. Check your connection and reload this page.
+              </Notice>
+            )}
+
+            {tab === "account" && known && (
+              <div className="space-y-6">
+                <LanguagePills />
+                <div>
+                  <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
+                    {t(registering ? "Create your account" : "Welcome back")}
+                  </h2>
+                  <p className="mt-1 text-[15px] leading-6 text-iron">
+                    {t("File complaints, follow them and vote on problems in your area.")}
+                  </p>
+                </div>
+                {known.citizen_password ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void signIn(registering ? "/auth/citizen/register" : "/auth/citizen/login", {
+                        [login.includes("@") ? "email" : "phone"]: login,
+                        password: citizenPassword,
+                      });
+                    }}
+                    className="space-y-6"
+                  >
+                    <Field
+                      id="login"
+                      label={t("Email address")}
+                      hint={t("Or the 10-digit mobile number of your app account")}
+                    >
+                      <input
+                        id="login"
+                        type="text"
+                        inputMode="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        required
+                        maxLength={254}
+                        pattern="\s*(\S+@\S+\.\S+|[+0-9][0-9 \-]{9,})\s*"
+                        title={t("An email address, or a 10-digit mobile number")}
+                        autoComplete="username"
+                        value={login}
+                        onChange={(e) => setLogin(e.target.value)}
+                        className="input"
+                      />
+                    </Field>
+                    <Field
+                      id="citizenPassword"
+                      label={t("Password")}
+                      hint={registering ? t("At least 8 characters. We cannot send you a new one yet.") : undefined}
+                    >
+                      <input
+                        id="citizenPassword"
+                        type="password"
+                        required
+                        minLength={registering ? 8 : 1}
+                        maxLength={128}
+                        autoComplete={registering ? "new-password" : "current-password"}
+                        value={citizenPassword}
+                        onChange={(e) => setCitizenPassword(e.target.value)}
+                        className="input"
+                      />
+                    </Field>
+                    {registering && (
+                      <p className="text-[14px] leading-6 text-iron">
+                        {t("Neighbours never see this.")}{" "}
+                        <Link href="/policies" className="text-link">
+                          {t("Privacy and rules")}
+                        </Link>
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-7 gap-y-4">
+                      <button type="submit" disabled={loading} className="btn btn-primary">
+                        {t(loading ? "Please wait" : registering ? "Create account" : "Sign in")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegistering((now) => !now);
+                          setError(null);
+                        }}
+                        className="text-link min-h-11 cursor-pointer font-medium"
+                      >
+                        {t(registering ? "I already have an account" : "Create an account")}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="text-iron">{t("Citizen accounts are not available on this server.")}</p>
+                )}
+              </div>
+            )}
+
+            {tab === "track" && (
               <form onSubmit={handleCitizenLogin} className="space-y-6">
                 {challengeNotice && <Notice tone="success">{challengeNotice}</Notice>}
                 <Field id="cid" label="Complaint number" hint="It starts with HF, for example HF-2026-1A2B3C4D">
@@ -249,12 +330,11 @@ export default function LoginPage() {
                     id="ch"
                     disabled={Boolean(challengeId)}
                     value={channel}
-                    onChange={(e) => setChannel(e.target.value as Channel)}
+                    onChange={(e) => setChannel(e.target.value as TrackChannel)}
                     className="input"
                   >
                     <option value="whatsapp">WhatsApp</option>
                     <option value="voice">Phone call</option>
-                    <option value="web">This website</option>
                     <option value="telegram">Telegram (older reports)</option>
                   </select>
                 </Field>
@@ -305,48 +385,13 @@ export default function LoginPage() {
                   )}
                 </div>
                 <p className="border-t border-brand-100 pt-6 text-iron">
-                  No complaint yet? Signing in for the first time on this website is not ready.
+                  Reported it on this website or in the app? Use your citizen account instead.
                 </p>
               </form>
             )}
 
-            {tab === "staff" && (
-              <form onSubmit={handleStaffLogin} className="space-y-6">
-                <Field id="username" label="Username">
-                  <input
-                    id="username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="input"
-                  />
-                </Field>
-                <Field id="password" label="Password">
-                  <input
-                    id="password"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="input"
-                  />
-                </Field>
-                <div className="flex flex-wrap items-center gap-x-7 gap-y-4">
-                  <button type="submit" disabled={loading} className="btn btn-primary">
-                    {loading ? "Please wait" : "Sign in"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchTab("token")}
-                    className="text-link min-h-11 cursor-pointer font-medium"
-                  >
-                    Use an access token
-                  </button>
-                </div>
-              </form>
+            {tab === "staff" && known && (
+              <StaffSignIn options={known} loading={loading} signIn={signIn} onToken={() => switchTab("token")} />
             )}
 
             {tab === "token" && (
@@ -371,32 +416,12 @@ export default function LoginPage() {
                     onClick={() => switchTab("staff")}
                     className="text-link min-h-11 cursor-pointer font-medium"
                   >
-                    Use a username
+                    Other ways to sign in
                   </button>
                 </div>
               </form>
             )}
           </div>
-
-          <section className="mt-8 rounded-panel border border-brand-100 bg-surface p-5">
-            <h2 className="text-[16px] font-semibold">Developer sign-in (no password)</h2>
-            <p className="mt-1 text-[14px] text-iron">
-              Local development shortcut. Backend refuses this outside development mode.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {DEV_ROLES.map(([role, label]) => (
-                <button
-                  key={role}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => void handleDevLogin(role)}
-                  className="btn btn-ghost px-4"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
         </div>
       </div>
     </main>

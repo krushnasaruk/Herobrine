@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from textwrap import shorten
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -31,11 +31,13 @@ from app.channels.telegram.conversation import (
     assert_valid_transition,
 )
 from app.channels.telegram.keyboards import (
+    NOT_FIXED_REASONS,
     KeyboardMarkupSpec,
     category_keyboard,
     confirmation_keyboard,
     edit_menu_keyboard,
     language_keyboard,
+    not_fixed_keyboard,
     urgency_keyboard,
 )
 from app.channels.telegram.messages import (
@@ -48,6 +50,7 @@ from app.channels.telegram.messages import (
     description_prompt,
     edit_field_prompt,
     expired_session_prompt,
+    fix_answer_message,
     format_single_status,
     format_status_list,
     help_message,
@@ -84,13 +87,16 @@ from app.core.errors import (
     ValidationAppError,
 )
 from app.core.logging import APP_LOGGER_NAME
-from app.core.security import mask_identifier
+from app.core.security import ActorContext, mask_identifier
 from app.interfaces.clock import Clock
-from app.models.enums import Channel, Language, UrgencyLevel
+from app.models.enums import Channel, Language, Role, UrgencyLevel
 from app.models.ids import is_valid_complaint_id
 from app.models.incident_proofs import MAX_INCIDENT_PROOFS_PER_COMPLAINT, ProofMediaKind
 from app.services.complaint_service import ComplaintService
 from app.services.incident_proof_service import IncidentProofService, build_draft_proof_key
+
+if TYPE_CHECKING:
+    from app.services.complaint_workflow_service import ComplaintWorkflowService
 
 _COMPLAINT_ID_IN_TEXT_RE = re.compile(r"\b(HF-\d{4}-[A-Z0-9]{8})\b", re.IGNORECASE)
 
@@ -205,8 +211,10 @@ class TelegramUpdateHandler:
         ai_triage_service: AITriageService | None = None,
         intake_service: UnifiedChannelIntakeService | None = None,
         proof_service: IncidentProofService | None = None,
+        workflow_service: ComplaintWorkflowService | None = None,
         channel: Channel = Channel.TELEGRAM,
     ) -> None:
+        self._workflow_service = workflow_service
         self._channel = channel
         self._ttl_seconds = (
             settings.whatsapp_conversation_ttl_seconds
@@ -382,6 +390,10 @@ class TelegramUpdateHandler:
         session = await self._store.get(event.user_key)
         lang = session.language if session and session.language else Language.EN
         command = event.command.lower() if event.command else None
+
+        if event.callback_data is not None and event.callback_data.startswith("fix:"):
+            # Belongs to a finished repair, so it works in any state and leaves a draft alone.
+            return (await self._handle_fix_answer(event, request_id=request_id),)
 
         if (
             session is not None
@@ -649,6 +661,62 @@ class TelegramUpdateHandler:
                 text=help_message(lang),
             ),
         )
+
+    async def _handle_fix_answer(
+        self, event: IncomingTelegramEvent, *, request_id: str | None
+    ) -> OutgoingTelegramAction:
+        """Record the citizen's yes or no to a solved complaint."""
+        parts = (event.callback_data or "").split(":")
+        answer, code, complaint_id = parts[1:] if len(parts) == 4 else ("", "", "")
+        lang = Language(code) if code in set(Language) else Language.EN
+
+        def reply(
+            kind: Literal["confirmed", "reopened", "why", "answered"],
+            keyboard: KeyboardMarkupSpec | None = None,
+        ) -> OutgoingTelegramAction:
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=fix_answer_message(lang, kind, complaint_id),
+                keyboard=keyboard,
+            )
+
+        reasons = NOT_FIXED_REASONS[lang]
+        if (
+            self._workflow_service is None
+            or not is_valid_complaint_id(complaint_id)
+            or answer not in {"yes", "no", *reasons}
+        ):
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id, text=status_denied_or_not_found_message(lang)
+            )
+        if answer == "no":
+            return reply("why", not_fixed_keyboard(lang, complaint_id))
+        # The workflow checks that this Telegram user sent the complaint.
+        citizen = ActorContext(
+            actor_id=event.user_key,
+            role=Role.STUDENT,
+            channel=Channel.TELEGRAM.value,
+            channel_user_ref=event.user_key,
+        )
+        try:
+            if answer == "yes":
+                await self._workflow_service.citizen_confirm_resolution(
+                    citizen, complaint_id=complaint_id, request_id=request_id
+                )
+                return reply("confirmed")
+            await self._workflow_service.citizen_dispute_resolution(
+                citizen,
+                complaint_id=complaint_id,
+                reason=reasons[answer],
+                request_id=request_id,
+            )
+            return reply("reopened")
+        except ConflictError:
+            return reply("answered")
+        except (NotFoundError, AuthorizationError):
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id, text=status_denied_or_not_found_message(lang)
+            )
 
     async def _handle_language_command(
         self,

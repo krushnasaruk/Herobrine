@@ -10,7 +10,7 @@ from app.api.dependencies import get_container, require_roles
 from app.core.errors import AuthorizationError
 from app.core.security import ActorContext
 from app.models.enums import Role
-from app.schemas.phase8 import OperationalStatusResponse
+from app.schemas.phase8 import OperationalStatusResponse, SetupStep, WhatsAppSetupResponse
 
 router = APIRouter(prefix="/ops", tags=["operations"])
 
@@ -79,4 +79,46 @@ async def get_operational_status(
         telemetry=telemetry,
         readiness_warnings=list(settings.evaluate_production_readiness()),
         checked_at=container.clock.now_utc(),
+    )
+
+
+@router.get("/whatsapp-setup", response_model=WhatsAppSetupResponse)
+async def get_whatsapp_setup(
+    request: Request,
+    _actor: Annotated[ActorContext, Depends(require_roles(Role.ADMIN))],
+) -> WhatsAppSetupResponse:
+    """List what is still missing for WhatsApp, by setting name only."""
+    settings = get_container(request).settings
+    api_setup = "Meta app, WhatsApp, API setup"
+    steps = [
+        SetupStep(
+            setting="WHATSAPP_PROVIDER=cloud_api",
+            done=settings.whatsapp_enabled and settings.whatsapp_provider == "cloud_api",
+            where="backend/.env, after the other values are set",
+        ),
+        SetupStep(
+            setting="WHATSAPP_ACCESS_TOKEN",
+            done=settings.whatsapp_access_token is not None,
+            where=api_setup,
+        ),
+        SetupStep(
+            setting="WHATSAPP_PHONE_NUMBER_ID",
+            done=bool(settings.whatsapp_phone_number_id),
+            where=api_setup,
+        ),
+        SetupStep(
+            setting="WHATSAPP_APP_SECRET",
+            done=settings.whatsapp_app_secret is not None,
+            where="Meta app, App settings, Basic",
+        ),
+        SetupStep(
+            setting="WHATSAPP_VERIFY_TOKEN",
+            done=settings.whatsapp_verify_token is not None,
+            where="Any long random text; type the same one in Meta, WhatsApp, Configuration",
+        ),
+    ]
+    return WhatsAppSetupResponse(
+        ready=all(step.done for step in steps),
+        webhook_path=f"{settings.api_v1_prefix}/channels/whatsapp/webhook",
+        steps=steps,
     )

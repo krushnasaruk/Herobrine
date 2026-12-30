@@ -112,7 +112,7 @@ class ActorContext(BaseModel):
 
 def ensure_actor_authorized(
     actor: ActorContext | None,
-    allowed_roles: Collection[Role],
+    allowed_roles: Collection[Role | CanonicalRole],
 ) -> ActorContext:
     """Enforce fail-closed authentication and role-based authorization."""
     if actor is None:

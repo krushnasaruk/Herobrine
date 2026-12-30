@@ -14,12 +14,16 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | Route | User | Purpose | State |
 |---|---|---|---|
 | `/` | Everyone | Landing page | Built for Nanded district. States that this is a prototype on synthetic data |
-| `/login` | Everyone | Staff login, citizen code check. Developer buttons in development only | Built |
-| `/track/new` | Citizen | File a complaint | Built as a form. Chat and voice planned |
-| `/track` | Citizen | List of own complaints | Built |
+| `/login` | Everyone | Citizen account, code for one complaint, staff by role and department | Built |
+| `/features`, `/app`, `/policies` | Everyone | Capabilities and seven extensions; app; privacy and rules | Built |
+| `/dashboard/district` | Collector, senior officer, admin | Late and escalated cases by area, instructions | Built |
+| `/track/new` | Citizen | File a complaint: form, chat, voice note | Built |
+| `/track` | Citizen | Dashboard: figures, own and area complaints | Built |
+| `/track/complaints`, `/track/area`, `/track/account` | Citizen | Own list, area feed and votes, account | Built |
 | `/track/[complaintId]` | Citizen | Progress, clarification, confirm or dispute | Built |
 | `/track/preferences` | Citizen | Notification choices | Built |
 | `/dashboard` | Officer | Summary and work queue | Built |
+| `/dashboard/workspace` | Officer, supervisor | Start, prove, check or move a case | Built |
 | `/dashboard/complaints` | Officer | Search and filter | Built |
 | `/dashboard/complaints/[complaintId]` | Officer | One case with AI help and actions | Built, sentiment missing |
 | `/dashboard/community` | Officer | Open complaints ranked by neighbours' votes | Built |
@@ -60,7 +64,7 @@ Rules:
 
 - Progress in plain words: Received, With department, Your answer needed, Fix proposed, Resolved, Reopened.
 - After the citizen says yes to a protected case: "Fix confirmed". A supervisor closes it.
-- "Fix proposed" shows what was done, with two equal buttons: "Yes, it is fixed" and "No, it is not fixed". The second asks for a reason.
+- "Fix proposed" shows what was done, with two equal buttons: "Yes, it is fixed" and "No, it is not fixed". The second asks for a reason. It appears once on any citizen page.
 - An AI-proposed fix is labelled "Suggested by AI. Nothing closes until you confirm."
 
 ## 5. Officer case view
@@ -93,7 +97,7 @@ Masked identities show "Hidden for this category", not an empty field.
 
 ## 7. Language and text
 
-- English, Hindi and Marathi on every citizen screen. Today only category names, chat replies and AI questions are translated. Form labels are still English.
+- English, Hindi and Marathi on every citizen screen. Built, except the case trace, escalation details and policy questions.
 - Short sentences and common words. No internal codes on citizen screens.
 - Marathi and Hindi text can be about a third longer. Buttons must not cut it.
 - Say "WhatsApp", not "Telegram", in new screens.

@@ -87,7 +87,9 @@ def test_concurrent_activation_reconciles_case_once(execution_client: TestClient
         "instructions": "Inspect and repair the damaged road surface.",
         "idempotency_key": "synthetic-policy-task",
     }
-    task = client.post(task_path, headers=admin, json=request)
+    assert client.post(task_path, headers=admin, json=request).status_code == 403
+    supervisor = _headers("policy-test-supervisor", Role.SUPERVISOR, "d001")
+    task = client.post(task_path, headers=supervisor, json=request)
     assert task.status_code == 201, task.text
     work_order_id = task.json()["work_order_id"]
     v3 = synthetic_bundle("V3")
@@ -129,7 +131,7 @@ def test_concurrent_activation_reconciles_case_once(execution_client: TestClient
     )
     assert changed.status_code == 409
     assert client.get(f"{_BUNDLES}/active", headers=admin).json() == active
-    retried_task = client.post(task_path, headers=admin, json=request)
+    retried_task = client.post(task_path, headers=supervisor, json=request)
     assert retried_task.is_success, retried_task.text
     assert retried_task.json()["work_order_id"] == work_order_id
     assert [row["work_order_id"] for row in client.get(task_path, headers=admin).json()] == [
@@ -170,7 +172,7 @@ def test_policy_change_moves_open_work_to_the_new_department(
     def order(key: str) -> str:
         response = client.post(
             path,
-            headers=admin,
+            headers=_headers("policy-test-supervisor", Role.SUPERVISOR, "d001"),
             json={
                 "title": f"Task {key}",
                 "instructions": "Inspect and repair the damaged road surface.",
@@ -241,6 +243,7 @@ def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(
     client = execution_client
     admin = _headers("pol03-admin", Role.ADMIN)
     officer_a = _headers("pol03-officer-a", Role.OFFICER, "d001")
+    supervisor = _headers("pol03-supervisor", Role.SUPERVISOR, "d001")
     owner = _headers("pol03-citizen", Role.STUDENT)
 
     v2 = synthetic_bundle("V2")
@@ -271,7 +274,7 @@ def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(
 
     open_task = client.post(
         tasks_url,
-        headers=admin,
+        headers=supervisor,
         json={
             "title": "Open reroutable task",
             "instructions": "Repair damaged road section.",
@@ -281,7 +284,7 @@ def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(
     )
     frozen_task = client.post(
         tasks_url,
-        headers=admin,
+        headers=supervisor,
         json={
             "title": "Frozen task",
             "instructions": "Awaiting senior intervention.",
@@ -291,7 +294,7 @@ def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(
     )
     done_task = client.post(
         tasks_url,
-        headers=admin,
+        headers=supervisor,
         json={
             "title": "Completed task",
             "instructions": "Already completed work.",

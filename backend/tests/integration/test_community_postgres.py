@@ -270,6 +270,61 @@ async def test_accounts_register_sign_in_and_lock(pg_uri: str) -> None:
         assert profile.status_code == 403
 
 
+async def test_email_accounts_sign_in_and_report(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+
+        async def call(action: str, **body: str) -> httpx.Response:
+            return await api.http.post(f"/api/v1/auth/citizen/{action}", json=body)
+
+        made = await call("register", email=" Asha.Patil@Example.org ", password=PASSWORD)
+        assert made.status_code == 201, made.text
+        taken = await call("register", email="asha.patil@example.org", password=PASSWORD)
+        assert (taken.status_code, taken.json()["code"]) == (409, "email_taken")
+        bad: tuple[dict[str, str], ...] = (
+            {},
+            {"email": "asha"},
+            {"email": "asha@localhost"},
+            {"email": "a@b.org", "phone": "9876512345"},
+        )
+        for body in bad:
+            assert (await call("register", password=PASSWORD, **body)).status_code == 422
+            assert (await call("login", password=PASSWORD, **body)).status_code == 422
+
+        signed_in = await call("login", email="ASHA.patil@example.org", password=PASSWORD)
+        assert signed_in.status_code == 200
+        assert signed_in.json()["actor_id"] == made.json()["actor_id"]
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+        profile = (await api.http.get("/api/v1/citizen/profile", headers=headers)).json()
+        assert (profile["signs_in_with"], profile["email"], profile["phone"]) == (
+            "email",
+            "asha.patil@example.org",
+            None,
+        )
+        saved = await api.http.put(
+            "/api/v1/citizen/profile/area",
+            headers=headers,
+            json={"unit_id": await api.unit("tal-kandhar")},
+        )
+        assert saved.status_code == 200, saved.text
+        # The address never becomes part of a complaint.
+        number = await api.reported(headers, policy_answers='{"landmark": "Old well"}')
+        stored = await api.sql(
+            "SELECT c::text FROM complaints c WHERE complaint_id = :id", id=number
+        )
+        assert "asha" not in stored[0][0]
+        unread = await api.report(headers, policy_answers="[1]")
+        assert (unread.status_code, unread.json()["code"]) == (422, "invalid_policy_answers")
+
+        wrong = [
+            await call("login", email="asha.patil@example.org", password="wrong password")
+            for _ in range(5)
+        ]
+        locked = await call("login", email="asha.patil@example.org", password=PASSWORD)
+        unknown = await call("login", email="nobody@example.org", password=PASSWORD)
+        assert {r.status_code for r in (*wrong, locked, unknown)} == {401}
+        assert len({r.json()["message"] for r in (*wrong, locked, unknown)}) == 1
+
+
 async def test_area_must_be_a_taluka_or_village(pg_uri: str) -> None:
     async with running(pg_uri) as api:
         citizen = await api.citizen()
@@ -311,9 +366,9 @@ async def test_feed_shows_neighbours_only_what_was_shared(pg_uri: str) -> None:
         assert post["category_label"] == "Roads and Infrastructure: Potholes / damaged roads"
         assert (post["area_name"], post["department_name"]) == ("Takli", "Public Works Department")
         assert (post["is_own"], post["has_photo"], post["score"]) == (False, True, 0)
-        reporter = await api.sql("SELECT phone, id FROM citizen_accounts ORDER BY created_at")
+        reporter = await api.sql("SELECT phone, email, id FROM citizen_accounts")
         body = str(items)
-        for secret in (shared, "19.219", "77.67", *(str(v) for row in reporter for v in row)):
+        for secret in (shared, "19.219", "77.67", *(str(v) for row in reporter for v in row if v)):
             assert secret not in body
         assert (await api.feed(asha))[0]["is_own"] is True
 
@@ -579,12 +634,14 @@ async def _start(api: Api, headers: dict[str, str], complaint_id: str) -> None:
     assert started.status_code == 200, started.text
 
 
-async def _approve(api: Api, complaint_id: str, review_id: str) -> None:
+async def _approve(
+    api: Api, complaint_id: str, review_id: str, **decision: Any
+) -> None:
     supervisor = api.staff("d001", Role.SUPERVISOR, "SUP-ROADS-01")
     decided = await api.http.put(
         f"/api/v1/staff/complaints/{complaint_id}/execution/reviews/{review_id}/decision",
         headers=supervisor,
-        json={"decision": "approved", "remarks": "Checked both photos."},
+        json={"decision": "approved", "remarks": "Checked both photos."} | decision,
     )
     assert decided.status_code == 200, decided.text
 
@@ -757,6 +814,39 @@ async def test_completion_photo_must_come_from_the_reported_place(pg_uri: str) -
         await _approve(api, cid, sent.json()["review_id"])
         status = await api.sql("SELECT status FROM complaints WHERE complaint_id = :i", i=cid)
         assert status[0][0] == "resolution_proposed"
+
+
+async def test_neighbours_see_only_a_checked_photo_of_the_latest_fix(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        place = "loc-degloor-hanegaon"
+        asha, ravi = [await api.citizen(place) for _ in range(2)]
+        cid = await api.reported(asha)
+        officer = api.staff("d001", actor="OFF-ROADS-01")
+
+        async def fix(**decision: Any) -> None:
+            await _start(api, officer, cid)
+            sent = await _complete(api, officer, cid)
+            assert sent.status_code == 201, sent.text
+            await _approve(api, cid, sent.json()["review_id"], **decision)
+
+        async def seen() -> tuple[bool, int]:
+            post = next(p for p in await api.feed(ravi) if p["description"].startswith("Deep"))
+            photo = await api.http.get(
+                f"/api/v1/community/posts/{post['post_id']}/completion-photo", headers=ravi
+            )
+            return post["has_completion_photo"], photo.status_code
+
+        await fix(photo_may_be_public=True)
+        assert await seen() == (True, 200)
+        disputed = await api.http.post(
+            f"/api/v1/citizen/complaints/{cid}/resolution/dispute",
+            headers=asha,
+            json={"reason": "The hole is open again."},
+        )
+        assert disputed.status_code == 200, disputed.text
+        # The supervisor did not say that this photo is safe, and the first one is outdated.
+        await fix()
+        assert await seen() == (False, 404)
 
 
 async def test_neighbours_check_the_latest_fix_only(pg_uri: str) -> None:

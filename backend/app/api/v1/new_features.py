@@ -16,6 +16,7 @@ from app.api.dependencies import (
     get_complaint_repository,
     get_complaint_workflow_service,
     get_container,
+    require_canonical_roles,
     require_roles,
 )
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
@@ -33,7 +34,8 @@ from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
 from app.models.audit import AuditEntry
-from app.models.enums import ActorType, ComplaintStatus, Role
+from app.models.enums import ActorType, CanonicalRole, ComplaintStatus, Role
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 
 router = APIRouter(tags=["hierarchy_assignment_feedback_public"])
@@ -147,7 +149,7 @@ async def deterministic_auto_assign(
     request: Request,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(Role.SUPERVISOR)),
     ],
     workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
@@ -157,7 +159,9 @@ async def deterministic_auto_assign(
     container = get_container(request)
     db = container.database_manager
     async with container.transaction_manager.transaction():
-        record = await workflow.enforce_complaint_department_scope(actor, complaint_id, lock=True)
+        record = await workflow.enforce_complaint_department_scope(
+            actor, complaint_id, lock=True, action=ComplaintAccessAction.MANAGE
+        )
         cid = record.complaint_id
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError("Closed complaints cannot be reassigned without reopening.")
@@ -219,6 +223,22 @@ async def deterministic_auto_assign(
             f"{chosen.active_workload}/{chosen.max_active_workload}, "
             f"ratio {chosen.utilization_ratio:.2f})."
         )
+        result = DeterministicAssignResponse(
+            complaint_id=cid,
+            assigned=True,
+            department_code=dept_code,
+            assigned_officer_id=chosen.officer_id,
+            routing_status="assigned",
+            explanation=explanation,
+            eligible_count=len(eligible),
+            candidates=candidates,
+        )
+        if (
+            record.assigned_officer_id == chosen.officer_id
+            and record.routing_status == "assigned"
+            and record.status != ComplaintStatus.AWAITING_REVIEW
+        ):
+            return result
         await workflow.assign_complaint(
             actor,
             complaint_id=cid,
@@ -250,16 +270,7 @@ async def deterministic_auto_assign(
                         created_at=now,
                     )
                 )
-    return DeterministicAssignResponse(
-        complaint_id=cid,
-        assigned=True,
-        department_code=dept_code,
-        assigned_officer_id=chosen.officer_id,
-        routing_status="assigned",
-        explanation=explanation,
-        eligible_count=len(eligible),
-        candidates=candidates,
-    )
+    return result
 
 
 # --- Phase 6: Fair Workload & Service-Performance Analytics ---
@@ -491,15 +502,18 @@ async def get_citizen_feedback(
     request: Request,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_canonical_roles(
+            CanonicalRole.CITIZEN, CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR
+        )),
     ],
     workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> FeedbackResponse | None:
     """Retrieve citizen feedback for an authorized caller."""
-    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    if actor.canonical_role is CanonicalRole.CITIZEN:
+        record, _ = await workflow.get_citizen_complaint_detail(actor, complaint_id)
+    else:
+        record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
     cid = record.complaint_id
-    if actor.role == Role.STUDENT and record.channel_user_ref != actor.actor_id:
-        raise AuthorizationError("Cannot access another citizen's feedback.", code="forbidden")
 
     db = get_container(request).database_manager
     if db is not None:

@@ -350,12 +350,18 @@ def test_collector_oversight_no_mutation_and_system_admin_permissions() -> None:
         )
         assert not w.auth.can_perform_system_admin_action(collector)
 
-        # System Admin retains system-wide permissions.
+        # System Admin retains technical administration only, never grievance decisions.
         admin = ActorContext(actor_id="ADM-001", role=CanonicalRole.SYSTEM_ADMIN)
         legacy_admin = ActorContext(actor_id="ADM-001", role=Role.ADMIN)
         assert w.auth.can_perform_system_admin_action(admin)
         assert w.auth.can_perform_system_admin_action(legacy_admin)
-        assert await w.auth.can_access_complaint(
+        assert not await w.auth.can_access_complaint(
+            admin,
+            action=ComplaintAccessAction.READ,
+            complaint_unit_id=w.units["ward-1"].id,
+            now=_NOW,
+        )
+        assert not await w.auth.can_access_complaint(
             admin,
             action=ComplaintAccessAction.MANAGE,
             complaint_unit_id=w.units["ward-1"].id,
@@ -552,17 +558,17 @@ def test_sensitive_sign_off_capability_and_identity_hiding_policy() -> None:
         CanonicalRole.LOCAL_SUPERVISOR,
         CanonicalRole.AUTHORITY_HEAD,
         CanonicalRole.COLLECTOR,
-        CanonicalRole.SYSTEM_ADMIN,
         Role.SUPERVISOR,
-        Role.ADMIN,
     ):
         assert auth.can_sign_off_sensitive_complaint(
             ActorContext(actor_id="u", role=allowed_role)
         )
     for denied_role in (
         CanonicalRole.LOCAL_OFFICER,
+        CanonicalRole.SYSTEM_ADMIN,
         CanonicalRole.CITIZEN,
         Role.OFFICER,
+        Role.ADMIN,
         Role.STUDENT,
         Role.AI_SYSTEM,
     ):

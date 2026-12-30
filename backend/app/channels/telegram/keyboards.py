@@ -94,6 +94,50 @@ def urgency_keyboard(language: Language) -> KeyboardMarkupSpec:
     )
 
 
+def solved_keyboard(language: Language, complaint_id: str) -> KeyboardMarkupSpec:
+    """The two answers under the message that a problem is solved.
+
+    The buttons carry the language of the message, so the reply comes in the same one.
+    """
+    labels = {
+        Language.EN: ("✅ Yes, it is fixed", "❌ No, not fixed"),
+        Language.HI: ("✅ हाँ, ठीक हो गया", "❌ नहीं, ठीक नहीं हुआ"),
+        Language.MR: ("✅ हो, दुरुस्त झाले", "❌ नाही, दुरुस्त झाले नाही"),
+    }[language]
+    return (
+        (KeyboardButtonSpec(text=labels[0], callback_data=f"fix:yes:{language}:{complaint_id}"),),
+        (KeyboardButtonSpec(text=labels[1], callback_data=f"fix:no:{language}:{complaint_id}"),),
+    )
+
+
+# What the officer reads when a citizen says no on Telegram.
+NOT_FIXED_REASONS: dict[Language, dict[str, str]] = {
+    Language.EN: {
+        "none": "Nothing was done",
+        "part": "Only part of it is fixed",
+        "back": "The problem came back",
+    },
+    Language.HI: {
+        "none": "कोई काम नहीं हुआ",
+        "part": "केवल कुछ हिस्सा ठीक हुआ",
+        "back": "समस्या फिर से आ गई",
+    },
+    Language.MR: {
+        "none": "काहीच काम झाले नाही",
+        "part": "फक्त काही भाग दुरुस्त झाला",
+        "back": "समस्या पुन्हा आली",
+    },
+}
+
+
+def not_fixed_keyboard(language: Language, complaint_id: str) -> KeyboardMarkupSpec:
+    """Ask why with one tap, so nobody has to type."""
+    return tuple(
+        (KeyboardButtonSpec(text=label, callback_data=f"fix:{key}:{language}:{complaint_id}"),)
+        for key, label in NOT_FIXED_REASONS[language].items()
+    )
+
+
 def confirmation_keyboard(language: Language) -> KeyboardMarkupSpec:
     """Inline keyboard for Confirm submission, Edit details, and Cancel submission."""
     labels = {

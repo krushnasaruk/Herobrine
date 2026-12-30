@@ -1,6 +1,6 @@
 # Progress
 
-Updated: 2026-12-30
+Updated: 2026-12-31
 
 Details: [HANDOFF.md](docs/implementation/HANDOFF.md), [STATUS.md](docs/implementation/STATUS.md), [TASKS.md](docs/implementation/TASKS.md).
 
@@ -18,16 +18,16 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
 - **Audit fixes**: status locking, department scope, sends, worker.
 - **Database**: faster reads; 13 of 15 Supabase connections.
-- **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden.
-- **Telegram**: AI chat, proof, voice; grounded summaries.
-- **WhatsApp**: same conversation as Telegram; sign-in codes. Tested without Meta.
-- **Owner's database**: at `0027_proof_constraint_names`, with demo staff; 18 test complaints deleted after a backup; needs `alembic upgrade head`. Policy V2 is not loaded.
+- **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden; incident example tab.
+- **Web**: citizen dashboard; officer workspace with proof, transfers, solved messages.
+- **Hierarchy** ([plan](docs/implementation/HIERARCHY_PLAN.md)): postings, officer assignment, photo location checks. Admin cannot act on cases.
+- **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
+- **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
+- **Owner's database**: at `0030`, code needs `0032`; no collector post. Policy V2 to V4 not loaded.
 
 ## Verified
 
-- Backend: 475 unit, 125 integration tests, `ruff` pass; one unit test needs `av`, one skipped. `mypy`: 9 errors, optional packages missing.
-- Frontend: types, lint, 14 tests, production build pass.
-- App: `flutter analyze`, 29 tests, debug APK; pages rendered against a local server.
+- PR #11 merged with `main`: 647 backend tests, website checks and build, 30 app tests and both demos pass.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
 ## Limits
@@ -38,7 +38,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names are not removed; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
-- First-time web citizens have no production sign-in. The SLA backlog feature is always 0.
+- No real Google account tested. The SLA backlog feature is always 0.
 - A repair counts for hotspots only after every linked citizen confirms it. Differently worded places are not joined.
 - Not run: Twilio calls, live WhatsApp, app on phone. Demo: `https://takrarsetu-web.pranavms09.workers.dev`, API on temporary AWS server `https://16-112-79-200.sslip.io`.
 - Hosting the API on Cloudflare needs the Workers Paid plan.
@@ -46,6 +46,6 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 ## Next
 
 1. Try the app on a real phone (camera, position, sharing).
-2. Finish the [automatic deployment](docs/DEPLOYMENT.md) setup (section 6); never run yet.
+2. Let AWS trust the renamed repository; [deployment](docs/DEPLOYMENT.md) (section 6) fails until then.
 3. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 4. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.

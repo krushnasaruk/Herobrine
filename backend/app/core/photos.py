@@ -135,3 +135,13 @@ def _draw_strip(photo: Image.Image, lines: Sequence[str], kind: str) -> None:
     draw.text(
         (photo.width - pad - kind_width, top + pad // 2), kind, font=bold, fill=(143, 208, 236)
     )
+
+
+def shrink_photo(content: bytes, side: int) -> bytes:
+    """A smaller JPEG copy that fits into a square of `side` pixels."""
+    with Image.open(BytesIO(content)) as image:
+        copy = image.convert("RGB")
+    copy.thumbnail((side, side))
+    out = BytesIO()
+    copy.save(out, format="JPEG", quality=85)
+    return out.getvalue()

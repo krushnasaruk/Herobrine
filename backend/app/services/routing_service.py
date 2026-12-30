@@ -8,14 +8,27 @@ individual officers.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
+from sqlalchemy import func, select
+
 from app.core.errors import ValidationAppError
+from app.core.security import ActorContext
+from app.database.tables import complaints_table, department_officers_table
+from app.interfaces.clock import Clock
 from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.master_data import MasterDataRepository
+from app.models.enums import CanonicalRole
 from app.models.hierarchy import AdministrativeUnitRecord, AdministrativeUnitType, OfficeType
 from app.services.area_inference import infer_area
+from app.services.authorization_service import (
+    ComplaintAccessAction,
+    HierarchicalAuthorizationService,
+)
+
+if TYPE_CHECKING:
+    from app.database.engine import DatabaseManager
 
 ResolutionStatus = Literal["exact", "parent_fallback", "unresolved"]
 
@@ -71,6 +84,15 @@ class OfficeResolutionResult:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class OfficerResolutionResult:
+    """Immutable outcome of jurisdiction- and workload-aware local officer assignment."""
+
+    officer_id: str | None
+    routing_status: Literal["assigned", "awaiting_officer"]
+    reason: str
+
+
 def _normalize_taluka_name(raw_name: str) -> str:
     cleaned = raw_name.strip()
     if cleaned.lower().endswith(" taluka"):
@@ -96,9 +118,15 @@ class JurisdictionRoutingService:
         *,
         hierarchy_repo: HierarchyRepository,
         master_data_repo: MasterDataRepository | None = None,
+        authorization_service: HierarchicalAuthorizationService | None = None,
+        db_manager: DatabaseManager | None = None,
+        clock: Clock | None = None,
     ) -> None:
         self._hierarchy = hierarchy_repo
         self._master_data = master_data_repo
+        self._auth = authorization_service
+        self._db = db_manager
+        self._clock = clock
 
     async def validate_active_unit(self, administrative_unit_id: UUID) -> AdministrativeUnitRecord:
         """Return the active administrative unit or raise ValidationAppError."""
@@ -271,4 +299,137 @@ class JurisdictionRoutingService:
                 f"No eligible active office found for unit '{start_unit.unit_code}' "
                 "within its administrative boundary."
             ),
+        )
+
+    async def resolve_officer(
+        self,
+        *,
+        administrative_unit_id: UUID | None,
+        assigned_office_id: UUID | None,
+        department_code: str | None,
+        sensitive: bool = False,
+    ) -> OfficerResolutionResult:
+        """Select the lowest-workload active Local Officer within the verified jurisdiction."""
+        if sensitive:
+            return OfficerResolutionResult(
+                officer_id=None,
+                routing_status="awaiting_officer",
+                reason=(
+                    "Sensitive grievance retained in human-review queue prior to individual "
+                    "officer assignment."
+                ),
+            )
+        if administrative_unit_id is None and assigned_office_id is None:
+            return OfficerResolutionResult(
+                officer_id=None,
+                routing_status="awaiting_officer",
+                reason="No confirmed jurisdiction unit or office is attached to this complaint.",
+            )
+        auth = self._auth or HierarchicalAuthorizationService(
+            hierarchy_repo=self._hierarchy,
+            master_data_repo=self._master_data,
+            clock=self._clock,
+        )
+        assignments = await self._hierarchy.list_user_assignments(active_only=True)
+        candidate_ids = sorted(
+            {
+                a.user_actor_id
+                for a in assignments
+                if a.canonical_role is CanonicalRole.LOCAL_OFFICER
+            }
+        )
+        eligible_ids: list[str] = []
+        now = self._clock.now_utc() if self._clock is not None else None
+        for actor_id in candidate_ids:
+            allowed = await auth.can_access_complaint(
+                ActorContext(actor_id=actor_id, role=CanonicalRole.LOCAL_OFFICER),
+                action=ComplaintAccessAction.MANAGE,
+                complaint_unit_id=administrative_unit_id,
+                complaint_office_id=assigned_office_id,
+                complaint_department_code=department_code,
+                now=now,
+            )
+            if allowed:
+                eligible_ids.append(actor_id)
+
+        if not eligible_ids:
+            return OfficerResolutionResult(
+                officer_id=None,
+                routing_status="awaiting_officer",
+                reason=(
+                    "No active local officer holding matching office and jurisdiction "
+                    "assignment was found."
+                ),
+            )
+
+        chosen_id: str | None = None
+        if self._db is not None:
+            open_statuses = (
+                "awaiting_review",
+                "under_review",
+                "clarification_requested",
+                "resolution_proposed",
+                "reopened",
+            )
+            async with self._db.session_scope() as (session, _):
+                officer_rows = (
+                    (
+                        await session.execute(
+                            select(
+                                department_officers_table.c.officer_id,
+                                department_officers_table.c.is_active,
+                                department_officers_table.c.is_available,
+                                department_officers_table.c.max_active_workload,
+                            ).where(department_officers_table.c.officer_id.in_(eligible_ids))
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                profile_by_id = {str(r["officer_id"]): r for r in officer_rows}
+                counts = dict(
+                    (
+                        await session.execute(
+                            select(
+                                complaints_table.c.assigned_officer_id,
+                                func.count(),
+                            )
+                            .where(
+                                complaints_table.c.assigned_officer_id.in_(eligible_ids),
+                                complaints_table.c.status.in_(open_statuses),
+                            )
+                            .group_by(complaints_table.c.assigned_officer_id)
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
+            ranked: list[tuple[int, str]] = []
+            for oid in eligible_ids:
+                prof = profile_by_id.get(oid)
+                if prof is not None and (not prof["is_active"] or not prof["is_available"]):
+                    continue
+                cap = int(prof["max_active_workload"]) if prof is not None else 25
+                open_load = int(counts.get(oid, 0))
+                if open_load >= cap:
+                    continue
+                ranked.append((open_load, oid))
+            ranked.sort(key=lambda pair: (pair[0], pair[1]))
+            chosen_id = ranked[0][1] if ranked else None
+            if chosen_id is None:
+                return OfficerResolutionResult(
+                    officer_id=None,
+                    routing_status="awaiting_officer",
+                    reason=(
+                        "All eligible local officers in this jurisdiction are currently "
+                        "unavailable or at active capacity."
+                    ),
+                )
+        else:
+            chosen_id = eligible_ids[0]
+
+        return OfficerResolutionResult(
+            officer_id=chosen_id,
+            routing_status="assigned",
+            reason=f"Assigned to lowest-workload eligible Local Officer '{chosen_id}'.",
         )

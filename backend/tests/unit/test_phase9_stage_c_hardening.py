@@ -19,7 +19,7 @@ from app.channels.base import NormalizedChannelMessage, NormalizedMessageKind
 from app.channels.telegram.handlers import IncomingTelegramEvent, IncomingTelegramEventType
 from app.channels.telegram.keyboards import category_keyboard
 from app.core.config import Settings
-from app.core.errors import ConflictError
+from app.core.errors import AuthorizationError, ConflictError
 from app.core.rate_limit import RateLimitMiddleware
 from app.core.security import ActorContext, has_csv_formula_prefix
 from app.embeddings.models import compute_content_hash
@@ -576,6 +576,11 @@ async def test_c4_closed_complaint_rejects_notes_escalation_and_invalid_transiti
     container = make_test_container(settings, clock=clock)
     wf = container.complaint_workflow_service
     admin = ActorContext(actor_id="ADM-1", role=Role.ADMIN)
+    supervisor = ActorContext(
+        actor_id="SUP-1",
+        role=Role.SUPERVISOR,
+        scopes=("staff:read", "staff:write"),
+    )
 
     c = await container.complaint_service.create_complaint(
         ComplaintCreateRequest(
@@ -593,28 +598,36 @@ async def test_c4_closed_complaint_rejects_notes_escalation_and_invalid_transiti
     # Disallow invalid transition (AWAITING_REVIEW -> REOPENED) and RESOLVED -> UNDER_REVIEW
     with pytest.raises(ConflictError):
         await wf.change_status(
-            admin,
+            supervisor,
             complaint_id=c.complaint_id,
             new_status=ComplaintStatus.REOPENED,
             reason="Cannot reopen unclosed complaint",
         )
 
     await wf.change_status(
-        admin,
+        supervisor,
         complaint_id=c.complaint_id,
         new_status=ComplaintStatus.UNDER_REVIEW,
         reason="Investigating",
     )
+    # SYSTEM_ADMIN cannot decide grievances
+    with pytest.raises(AuthorizationError):
+        await wf.change_status(
+            admin,
+            complaint_id=c.complaint_id,
+            new_status=ComplaintStatus.CLOSED,
+            reason="Admin separation of duties",
+        )
     # Direct RESOLVED/CLOSED without citizen confirmation must be rejected
     with pytest.raises(ConflictError):
         await wf.change_status(
-            admin,
+            supervisor,
             complaint_id=c.complaint_id,
             new_status=ComplaintStatus.RESOLVED,
             reason="Direct bypass attempt",
         )
     await wf.propose_resolution(
-        admin,
+        supervisor,
         complaint_id=c.complaint_id,
         resolution_summary="Dining hall fan replaced.",
     )
@@ -626,20 +639,20 @@ async def test_c4_closed_complaint_rejects_notes_escalation_and_invalid_transiti
     )
     await wf.citizen_confirm_resolution(citizen, complaint_id=c.complaint_id)
     await wf.change_status(
-        admin,
+        supervisor,
         complaint_id=c.complaint_id,
         new_status=ComplaintStatus.RESOLVED,
-        reason="Supervisor/Admin sign-off after citizen confirmation",
+        reason="Supervisor sign-off after citizen confirmation",
     )
     with pytest.raises(ConflictError):
         await wf.change_status(
-            admin,
+            supervisor,
             complaint_id=c.complaint_id,
             new_status=ComplaintStatus.UNDER_REVIEW,
             reason="Resolved complaint must be reopened first",
         )
     await wf.change_status(
-        admin,
+        supervisor,
         complaint_id=c.complaint_id,
         new_status=ComplaintStatus.CLOSED,
         reason="Confirmed closed",
@@ -647,17 +660,21 @@ async def test_c4_closed_complaint_rejects_notes_escalation_and_invalid_transiti
 
     with pytest.raises(ConflictError):
         await wf.change_status(
-            admin,
+            supervisor,
             complaint_id=c.complaint_id,
             new_status=ComplaintStatus.UNDER_REVIEW,
             reason="Cannot jump directly without reopen",
         )
 
     with pytest.raises(ConflictError):
-        await wf.add_internal_note(admin, complaint_id=c.complaint_id, body="Late internal note")
+        await wf.add_internal_note(
+            supervisor, complaint_id=c.complaint_id, body="Late internal note"
+        )
 
     with pytest.raises(ConflictError):
-        await wf.escalate_complaint(admin, complaint_id=c.complaint_id, reason="Late escalation")
+        await wf.escalate_complaint(
+            supervisor, complaint_id=c.complaint_id, reason="Late escalation"
+        )
 
 
 # --- C7: WhatsApp stale webhook replay rejection ---

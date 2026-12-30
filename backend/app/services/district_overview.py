@@ -1,0 +1,589 @@
+"""What a collector, a senior officer or an administrator sees of the whole district.
+
+Everything is read from the live tables. Scope comes from the caller's active assignments, so a
+senior officer of the Zilla Parishad sees rural areas and one of a town council sees that town.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    and_,
+    case,
+    cast,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+)
+
+from app.core.errors import AuthorizationError, NotFoundError
+from app.core.security import ActorContext
+from app.database.engine import DatabaseManager
+from app.database.tables import (
+    complaint_communications_table,
+    complaint_escalations_table,
+    complaint_resolution_reviews_table,
+    complaint_runtime_policies_table,
+    complaints_table,
+    departments_table,
+    offices_table,
+    policy_decisions_table,
+    user_assignments_table,
+)
+from app.infrastructure.postgres_repositories import routed_department_expression
+from app.interfaces.clock import Clock
+from app.interfaces.hierarchy import HierarchyRepository
+from app.models.enums import CanonicalRole
+from app.models.hierarchy import AdministrativeUnitRecord, AdministrativeUnitType, OfficeType
+from app.services.area_inference import infer_area
+from app.services.authorization_service import (
+    _RURAL_UNIT_TYPES,
+    _URBAN_UNIT_TYPES,
+    HierarchicalAuthorizationService,
+    ResolvedScope,
+)
+
+_c = complaints_table
+_events = complaint_escalations_table
+_reviews = complaint_resolution_reviews_table
+_AREA_TYPES = {AdministrativeUnitType.TALUKA, AdministrativeUnitType.URBAN_LOCAL_BODY}
+_CLOSED = ("resolved", "closed")
+_ATTENTION_LIMIT = 50
+AREA_UNKNOWN = "Area not named"
+_SENSITIVE_OVERSIGHT_REDACTED = (
+    "[Sensitive grievance narrative redacted in oversight view — inspect via authorized "
+    "supervisor or officer workspace.]"
+)
+
+# The order a case travels in, from the village office to the collector.
+_CHAIN: tuple[tuple[str, CanonicalRole, tuple[OfficeType, ...]], ...] = (
+    (
+        "Field officer",
+        CanonicalRole.LOCAL_OFFICER,
+        (OfficeType.GRAM_PANCHAYAT_OFFICE, OfficeType.MUNICIPAL_DEPT_OFFICE),
+    ),
+    (
+        "Supervisor",
+        CanonicalRole.LOCAL_SUPERVISOR,
+        (OfficeType.BDO_OFFICE, OfficeType.MUNICIPAL_ZONE_OFFICE),
+    ),
+    (
+        "Senior officer",
+        CanonicalRole.AUTHORITY_HEAD,
+        (OfficeType.ZILLA_PARISHAD, OfficeType.ULB_HQ),
+    ),
+    ("District collector", CanonicalRole.COLLECTOR, (OfficeType.COLLECTORATE,)),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Reach:
+    """The complaints one caller may see."""
+
+    condition: ColumnElement[bool]
+    title: str
+
+
+def _latest(column: ColumnElement[Any]) -> ColumnElement[Any]:
+    return (
+        select(column)
+        .where(_events.c.complaint_id == _c.c.complaint_id)
+        .order_by(_events.c.sequence.desc())
+        .limit(1)
+        .correlate(_c)
+        .scalar_subquery()
+    )
+
+
+def _due() -> ColumnElement[Any]:
+    """The current deadline: of the escalation step, else of the rules, else of the category."""
+    policies, decisions = complaint_runtime_policies_table, policy_decisions_table
+    rules_due = (
+        select(cast(policies.c.effective["due_at"].astext, DateTime(timezone=True)))
+        .where(policies.c.complaint_id == _c.c.complaint_id)
+        .order_by(policies.c.applied_at.desc(), policies.c.policy_version.desc())
+        .limit(1)
+        .correlate(_c)
+        .scalar_subquery()
+    )
+    target_days = (
+        select(decisions.c.sla_days)
+        .where(decisions.c.complaint_id == _c.c.complaint_id, decisions.c.sla_days.is_not(None))
+        .order_by(decisions.c.created_at.desc())
+        .limit(1)
+        .correlate(_c)
+        .scalar_subquery()
+    )
+    return func.coalesce(
+        _latest(_events.c.due_at),
+        rules_due,
+        _c.c.created_at + func.make_interval(0, 0, 0, target_days),
+    )
+
+
+def _sensitive() -> ColumnElement[bool]:
+    decisions = policy_decisions_table
+    return (
+        select(decisions.c.decision_id)
+        .where(
+            decisions.c.complaint_id == _c.c.complaint_id,
+            or_(decisions.c.sensitive, decisions.c.identity_hiding_required),
+        )
+        .correlate(_c)
+        .exists()
+    )
+
+
+def _pending_supervisor_review() -> ColumnElement[bool]:
+    return (
+        select(_reviews.c.complaint_id)
+        .where(_reviews.c.complaint_id == _c.c.complaint_id, _reviews.c.decision.is_(None))
+        .correlate(_c)
+        .exists()
+    )
+
+
+class DistrictOverview:
+    """Scoped counts, the chain of command and single cases for the senior roles."""
+
+    def __init__(
+        self,
+        db: DatabaseManager,
+        hierarchy: HierarchyRepository,
+        auth: HierarchicalAuthorizationService,
+        clock: Clock,
+    ) -> None:
+        self._db = db
+        self._hierarchy = hierarchy
+        self._auth = auth
+        self._clock = clock
+
+    async def _reach(
+        self, actor: ActorContext, units: Sequence[AdministrativeUnitRecord]
+    ) -> _Reach:
+        if actor.canonical_role not in {CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD}:
+            raise AuthorizationError()
+        scopes = [
+            scope
+            for scope in await self._auth.resolve_active_scopes(actor)
+            if scope.assignment_role is actor.canonical_role
+        ]
+        if not scopes:
+            raise AuthorizationError(
+                "This account has no active post in the district. An administrator has to add it.",
+                code="no_active_assignment",
+            )
+        if actor.canonical_role is CanonicalRole.COLLECTOR:
+            return _Reach(true(), "Whole district")
+        if actor.canonical_role is not CanonicalRole.AUTHORITY_HEAD:
+            raise AuthorizationError()
+        allowed = {unit_id for scope in scopes for unit_id in _units_of(scope, units)}
+        offices = offices_table
+        in_office = (
+            select(offices.c.id)
+            .where(
+                offices.c.id == _c.c.assigned_office_id,
+                offices.c.administrative_unit_id.in_(allowed),
+            )
+            .correlate(_c)
+            .exists()
+        )
+        names = {
+            "Rural areas" if scope.office_type is OfficeType.ZILLA_PARISHAD else "Town areas"
+            for scope in scopes
+        }
+        return _Reach(
+            or_(
+                _c.c.administrative_unit_id.in_(allowed),
+                and_(_c.c.administrative_unit_id.is_(None), in_office),
+                # An escalated case must be readable by the person it was handed to.
+                _c.c.assigned_officer_id == actor.actor_id,
+            ),
+            " and ".join(sorted(names)),
+        )
+
+    async def overview(self, actor: ActorContext) -> dict[str, Any]:
+        """Counts by area and department, late cases and who is responsible at each level."""
+        now = self._clock.now_utc()
+        async with self._db.read_session():
+            units = await self._hierarchy.list_units(active_only=False)
+            reach = await self._reach(actor, units)
+            level = func.coalesce(_latest(_events.c.level), 0)
+            is_open = _c.c.status.notin_(_CLOSED)
+            pending_review = _pending_supervisor_review()
+            is_sensitive = _sensitive()
+            row_set = (
+                select(
+                    _c.c.administrative_unit_id.label("unit_id"),
+                    case((_c.c.administrative_unit_id.is_(None), _c.c.location)).label("place"),
+                    routed_department_expression().label("department"),
+                    level.label("level"),
+                    is_open.label("open"),
+                    and_(is_open, _due() <= now).label("late"),
+                    and_(is_open, pending_review).label("pending_review"),
+                    and_(is_open, is_sensitive).label("pending_sensitive"),
+                    (_c.c.dispute_count >= 2).label("repeatedly_reopened"),
+                )
+                .where(reach.condition)
+                .subquery()
+            )
+            async with self._db.session_scope() as (session, _):
+                groups = (
+                    (
+                        await session.execute(
+                            select(row_set, func.count().label("cases")).group_by(*row_set.c)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                names = {
+                    str(code).lower(): str(name)
+                    for code, name in (
+                        await session.execute(
+                            select(
+                                departments_table.c.department_code,
+                                departments_table.c.department_name,
+                            )
+                        )
+                    ).all()
+                }
+                attention = (
+                    (
+                        await session.execute(
+                            self._case_columns(now)
+                            .where(reach.condition, is_open, or_(level > 0, _due() <= now))
+                            .order_by(level.desc(), _due(), _c.c.complaint_id)
+                            .limit(_ATTENTION_LIMIT)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                reopened_rows = (
+                    (
+                        await session.execute(
+                            self._case_columns(now)
+                            .where(
+                                reach.condition,
+                                is_open,
+                                or_(_c.c.dispute_count >= 2, level >= 2, pending_review),
+                            )
+                            .order_by(
+                                _c.c.dispute_count.desc(),
+                                level.desc(),
+                                _c.c.complaint_id,
+                            )
+                            .limit(_ATTENTION_LIMIT)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+            chain = await self._chain(now)
+        area_of = _AreaNames(units)
+        areas: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        departments: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        totals: Counter[str] = Counter()
+        levels: Counter[int] = Counter()
+        pending_supervisor_reviews = 0
+        pending_sensitive_reviews = 0
+        repeatedly_reopened_count = 0
+        for group in groups:
+            cases = int(group["cases"])
+            if group["pending_review"]:
+                pending_supervisor_reviews += cases
+            if group["pending_sensitive"]:
+                pending_sensitive_reviews += cases
+            if group["repeatedly_reopened"]:
+                repeatedly_reopened_count += cases
+            tally = Counter(
+                {
+                    "total": cases,
+                    "open": cases if group["open"] else 0,
+                    "late": cases if group["late"] else 0,
+                    "escalated": cases if group["open"] and group["level"] > 0 else 0,
+                    "reopened": cases if group["repeatedly_reopened"] else 0,
+                }
+            )
+            totals.update(tally)
+            areas[area_of(group["unit_id"], group["place"])].update(tally)
+            departments[names.get(group["department"] or "", "Not assigned")].update(tally)
+            if group["open"]:
+                levels[int(group["level"])] += cases
+        recurring_areas = [
+            {"name": name, **_counts(tally), "reopened": tally["reopened"]}
+            for name, tally in sorted(
+                (
+                    (name, tally)
+                    for name, tally in areas.items()
+                    if tally["reopened"] > 0
+                    or tally["escalated"] > 0
+                    or tally["late"] > 0
+                    or tally["total"] >= 2
+                ),
+                key=lambda item: (
+                    -item[1]["reopened"],
+                    -item[1]["escalated"],
+                    -item[1]["late"],
+                    -item[1]["open"],
+                    item[0],
+                ),
+            )[:10]
+        ]
+        return {
+            "scope": reach.title,
+            "generated_at": now,
+            "totals": _counts(totals),
+            "levels": [{"level": step, "cases": levels[step]} for step in range(4)],
+            "areas": _ranked(areas),
+            "departments": _ranked(departments),
+            "attention": [self._case(row, names, area_of) for row in attention],
+            "chain": chain,
+            "pending_supervisor_reviews": pending_supervisor_reviews,
+            "pending_sensitive_reviews": pending_sensitive_reviews,
+            "repeatedly_reopened_count": repeatedly_reopened_count,
+            "recurring_areas": recurring_areas,
+            "reopened_cases": [self._case(row, names, area_of) for row in reopened_rows],
+        }
+
+    async def case(self, actor: ActorContext, complaint_id: str) -> dict[str, Any]:
+        """One case with its escalation steps and the instructions given so far."""
+        now = self._clock.now_utc()
+        async with self._db.read_session():
+            units = await self._hierarchy.list_units(active_only=False)
+            reach = await self._reach(actor, units)
+            async with self._db.session_scope() as (session, _):
+                row = (
+                    (
+                        await session.execute(
+                            self._case_columns(now)
+                            .add_columns(
+                                _c.c.description, _c.c.created_at, _c.c.urgency, _c.c.channel
+                            )
+                            .where(_c.c.complaint_id == complaint_id, reach.condition)
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if row is None:
+                    # The same answer for "not yours" and "does not exist".
+                    raise NotFoundError("Complaint not found in your area.")
+                if actor.canonical_role is CanonicalRole.COLLECTOR:
+                    has_oversight_trigger = (
+                        int(row["level"] or 0) > 0
+                        or bool(row["late"])
+                        or int(row["dispute_count"] or 0) >= 2
+                        or (bool(row["sensitive"]) and str(row["status"]) not in _CLOSED)
+                    )
+                    if not has_oversight_trigger:
+                        raise AuthorizationError(
+                            "District collector individual case access is limited to escalated, "
+                            "overdue, repeatedly reopened, or pending sensitive cases.",
+                            code="collector_oversight_scope_only",
+                        )
+                steps = (
+                    (
+                        await session.execute(
+                            select(
+                                _events.c.level,
+                                _events.c.trigger_reason,
+                                _events.c.previous_owner,
+                                _events.c.owner_id,
+                                _events.c.due_at,
+                                _events.c.created_at,
+                            )
+                            .where(_events.c.complaint_id == complaint_id)
+                            .order_by(_events.c.sequence)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                notes = complaint_communications_table
+                instructions = (
+                    (
+                        await session.execute(
+                            select(notes.c.author_actor_id, notes.c.body, notes.c.created_at)
+                            .where(
+                                notes.c.complaint_id == complaint_id,
+                                notes.c.metadata["kind"].astext == "senior_instruction",
+                            )
+                            .order_by(notes.c.created_at)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                names = {
+                    str(code).lower(): str(name)
+                    for code, name in (
+                        await session.execute(
+                            select(
+                                departments_table.c.department_code,
+                                departments_table.c.department_name,
+                            )
+                        )
+                    ).all()
+                }
+        return {
+            **self._case(row, names, _AreaNames(units)),
+            "description": (
+                _SENSITIVE_OVERSIGHT_REDACTED
+                if bool(row["sensitive"])
+                else row["description"]
+            ),
+            "created_at": row["created_at"],
+            "urgency": row["urgency"],
+            "channel": row["channel"],
+            "steps": [dict(step) for step in steps],
+            "instructions": [dict(note) for note in instructions],
+        }
+
+    @staticmethod
+    def _case_columns(now: datetime) -> Any:
+        due = _due()
+        return select(
+            _c.c.complaint_id,
+            _c.c.category_label,
+            _c.c.status,
+            _c.c.location,
+            _c.c.administrative_unit_id,
+            _c.c.assigned_officer_id,
+            routed_department_expression().label("department"),
+            func.coalesce(_latest(_events.c.level), 0).label("level"),
+            due.label("due_at"),
+            func.coalesce(and_(_c.c.status.notin_(_CLOSED), due <= literal(now)), false()).label(
+                "late"
+            ),
+            _sensitive().label("sensitive"),
+            _c.c.dispute_count,
+            _pending_supervisor_review().label("pending_supervisor_review"),
+        )
+
+    @staticmethod
+    def _case(
+        row: Mapping[Any, Any], names: Mapping[str, str], area_of: _AreaNames
+    ) -> dict[str, Any]:
+        return {
+            "complaint_id": row["complaint_id"],
+            "category_label": row["category_label"],
+            "status": row["status"],
+            "area": area_of(row["administrative_unit_id"], row["location"]),
+            "department_name": names.get(row["department"] or "", "Not assigned"),
+            "owner_id": row["assigned_officer_id"],
+            "level": row["level"],
+            "due_at": row["due_at"],
+            "late": row["late"],
+            "sensitive": row["sensitive"],
+            "dispute_count": int(row["dispute_count"] or 0),
+            "pending_supervisor_review": bool(row["pending_supervisor_review"]),
+        }
+
+    async def _chain(self, now: datetime) -> list[dict[str, Any]]:
+        offices, posts = offices_table, user_assignments_table
+        async with self._db.session_scope() as (session, _):
+            office_counts = dict(
+                (
+                    await session.execute(
+                        select(offices.c.office_type, func.count())
+                        .where(offices.c.is_active)
+                        .group_by(offices.c.office_type)
+                    )
+                )
+                .tuples()
+                .all()
+            )
+            people = dict(
+                (
+                    await session.execute(
+                        select(
+                            posts.c.canonical_role, func.count(func.distinct(posts.c.user_actor_id))
+                        )
+                        .where(
+                            posts.c.is_active,
+                            posts.c.effective_from <= now,
+                            or_(posts.c.effective_to.is_(None), posts.c.effective_to >= now),
+                        )
+                        .group_by(posts.c.canonical_role)
+                    )
+                )
+                .tuples()
+                .all()
+            )
+        return [
+            {
+                "title": title,
+                "role": role.value,
+                "offices": sum(office_counts.get(kind.value, 0) for kind in kinds),
+                "people": people.get(role.value, 0),
+            }
+            for title, role, kinds in _CHAIN
+        ]
+
+
+def _units_of(scope: ResolvedScope, units: Sequence[AdministrativeUnitRecord]) -> set[UUID]:
+    """Units below the scope that belong to its side, rural or urban."""
+    children: defaultdict[UUID | None, list[AdministrativeUnitRecord]] = defaultdict(list)
+    for unit in units:
+        children[unit.parent_id].append(unit)
+    kinds = (
+        _RURAL_UNIT_TYPES if scope.office_type is OfficeType.ZILLA_PARISHAD else _URBAN_UNIT_TYPES
+    )
+    found = {unit.id for unit in units if unit.id == scope.jurisdiction_unit_id}
+    waiting = list(found)
+    while waiting:
+        for child in children[waiting.pop()]:
+            if child.id not in found:
+                found.add(child.id)
+                waiting.append(child.id)
+    return {unit.id for unit in units if unit.id in found and unit.unit_type in kinds}
+
+
+class _AreaNames:
+    """Names the taluka or town of a unit, or of the place a citizen typed."""
+
+    def __init__(self, units: Sequence[AdministrativeUnitRecord]) -> None:
+        self._units = units
+        self._by_id = {unit.id: unit for unit in units}
+        self._typed: dict[str, UUID | None] = {}
+
+    def __call__(self, unit_id: UUID | None, place: str | None) -> str:
+        if unit_id is None and place:
+            if place not in self._typed:
+                area = infer_area(place, self._units)
+                self._typed[place] = area.unit.id if area is not None else None
+            unit_id = self._typed[place]
+        seen: set[UUID] = set()
+        while unit_id is not None and unit_id not in seen:
+            seen.add(unit_id)
+            unit = self._by_id.get(unit_id)
+            if unit is None:
+                break
+            if unit.unit_type in _AREA_TYPES:
+                return unit.name
+            unit_id = unit.parent_id
+        return AREA_UNKNOWN
+
+
+def _counts(tally: Counter[str]) -> dict[str, int]:
+    return {key: tally[key] for key in ("total", "open", "late", "escalated")}
+
+
+def _ranked(groups: Mapping[str, Counter[str]]) -> list[dict[str, Any]]:
+    return sorted(
+        ({"name": name, **_counts(tally)} for name, tally in groups.items()),
+        key=lambda row: (-row["late"], -row["open"], row["name"]),
+    )

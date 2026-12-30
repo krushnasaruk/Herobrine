@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import ComplaintStatus
 
@@ -23,21 +23,40 @@ def _normalize_phone(raw: str) -> str:
 IndianMobile = Annotated[str, Field(max_length=24), AfterValidator(_normalize_phone)]
 
 
-class CitizenRegisterRequest(BaseModel):
-    """New app account."""
+def _normalize_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if re.fullmatch(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+", email) is None:
+        raise ValueError("Enter a full email address, for example name@example.org.")
+    return email
+
+
+EmailAddress = Annotated[str, Field(max_length=254), AfterValidator(_normalize_email)]
+
+
+class CitizenLoginName(BaseModel):
+    """What a password account signs in with: a phone number or an email address."""
 
     model_config = ConfigDict(extra="forbid")
 
-    phone: IndianMobile
+    phone: IndianMobile | None = None
+    email: EmailAddress | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        if (self.phone is None) == (self.email is None):
+            raise ValueError("Give a phone number or an email address.")
+        return self
+
+
+class CitizenRegisterRequest(CitizenLoginName):
+    """New citizen account."""
+
     password: str = Field(min_length=8, max_length=128)
 
 
-class CitizenLoginRequest(BaseModel):
-    """App sign-in."""
+class CitizenLoginRequest(CitizenLoginName):
+    """Citizen sign-in."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    phone: IndianMobile
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -53,7 +72,9 @@ class CitizenArea(BaseModel):
 class CitizenProfileResponse(BaseModel):
     """The caller's own account."""
 
-    phone: str
+    signs_in_with: Literal["phone", "email", "google"]
+    phone: str | None
+    email: str | None
     area: CitizenArea | None
 
 
@@ -110,6 +131,7 @@ class CommunityPost(BaseModel):
     my_vote: Literal[-1, 0, 1]
     is_own: bool
     has_photo: bool
+    has_completion_photo: bool = False
     # When the reporter confirmed the fix.
     fixed_at: datetime | None
     fix_yes: int

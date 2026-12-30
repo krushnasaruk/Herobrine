@@ -138,7 +138,7 @@ const SAFEGUARDS = [
 const QUESTIONS = [
   {
     q: "Can I file a complaint today?",
-    a: "This is a hackathon prototype running on synthetic data, not a live government service. You can try the full journey with a demo account. Reporting on WhatsApp is planned.",
+    a: "This is a hackathon prototype running on synthetic data, not a live government service. You can make an account and try the full journey.",
   },
   {
     q: "Who can see my complaint?",
@@ -431,7 +431,9 @@ export default function HomePage() {
           <nav aria-label="Footer" className="flex flex-wrap gap-x-7 gap-y-3 underline underline-offset-4">
             <Link href="/track/new">Start your report now</Link>
             <Link href="/track">Track a complaint</Link>
-            <Link href="/track/preferences">Alert settings</Link>
+            <Link href="/features">Features</Link>
+            <Link href="/app">Android app</Link>
+            <Link href="/policies">Privacy and rules</Link>
             <Link href="/login">Sign in</Link>
           </nav>
         </div>

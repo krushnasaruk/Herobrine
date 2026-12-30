@@ -1696,8 +1696,10 @@ citizen_accounts_table = Table(
     "citizen_accounts",
     metadata,
     Column("id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
-    Column("phone", String(16), nullable=False),
-    Column("password_hash", String(255), nullable=False),
+    Column("phone", String(16), nullable=True),
+    Column("email", String(254), nullable=True),
+    Column("password_hash", String(255), nullable=True),
+    Column("google_sub", String(255), nullable=True),
     Column(
         "home_unit_id",
         PGUUID(as_uuid=True),
@@ -1714,6 +1716,17 @@ citizen_accounts_table = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("phone", name="uq_citizen_accounts_phone"),
+    UniqueConstraint("email", name="uq_citizen_accounts_email"),
+    UniqueConstraint("google_sub", name="uq_citizen_accounts_google_sub"),
+    CheckConstraint("email = lower(email)", name="lowercase_email"),
+    CheckConstraint(
+        "(phone IS NOT NULL OR email IS NOT NULL) = (password_hash IS NOT NULL)",
+        name="login_with_password",
+    ),
+    CheckConstraint(
+        "phone IS NOT NULL OR email IS NOT NULL OR google_sub IS NOT NULL",
+        name="has_sign_in_method",
+    ),
     CheckConstraint("phone ~ '^\\+91[6-9][0-9]{9}$'", name="valid_phone"),
 )
 
@@ -1761,6 +1774,27 @@ complaint_photos_table = Table(
     CheckConstraint("latitude BETWEEN -90 AND 90", name="valid_latitude"),
     CheckConstraint("longitude BETWEEN -180 AND 180", name="valid_longitude"),
     CheckConstraint("accuracy_m >= 0", name="valid_accuracy"),
+)
+
+complaint_completion_photos_table = Table(
+    "complaint_completion_photos",
+    metadata,
+    Column(
+        "complaint_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "complaints.id",
+            name="fk_complaint_completion_photos_complaint_id",
+            ondelete="CASCADE",
+        ),
+        primary_key=True,
+    ),
+    Column("image", LargeBinary, nullable=False),
+    Column("review_id", PGUUID(as_uuid=True), nullable=True),
+    Column("published_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("hidden_at", DateTime(timezone=True), nullable=True),
+    Column("hidden_by", String(128), nullable=True),
+    CheckConstraint("octet_length(image) BETWEEN 1 AND 5242880", name="image_size"),
 )
 
 complaint_photo_flags_table = Table(

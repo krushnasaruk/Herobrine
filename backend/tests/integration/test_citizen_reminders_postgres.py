@@ -68,6 +68,7 @@ def test_reminders_follow_cadence_and_stop_on_verified_response(
     portal = client.portal
     assert portal is not None
     admin = _headers("synthetic-reminder-admin", Role.ADMIN)
+    officer = _headers("synthetic-reminder-officer", Role.OFFICER, "d001")
     policy = client.post("/api/v1/policy/bundles", headers=admin, json=synthetic_bundle("V2"))
     assert policy.is_success, policy.text
     now = container.clock.now_utc()
@@ -77,7 +78,7 @@ def test_reminders_follow_cadence_and_stop_on_verified_response(
     case_path = f"/api/v1/complaints/{waiting}"
     proposed = client.post(
         f"{case_path}/propose-resolution",
-        headers=admin,
+        headers=officer,
         json={
             "resolution_summary": "The crew has submitted a synthetic repair report.",
         },
@@ -124,15 +125,16 @@ def test_reminders_follow_cadence_and_stop_on_verified_response(
     ] in {"awaiting_review", "under_review"}
     still_open = client.get(waiting_path, headers=citizen_headers(waiting_owner, current))
     assert still_open.json()["status"] == "resolution_proposed"
-    renewed_admin = create_signed_token(
-        actor_id="synthetic-reminder-admin",
-        role=Role.ADMIN,
+    renewed_supervisor = create_signed_token(
+        actor_id="synthetic-reminder-supervisor",
+        role=Role.SUPERVISOR,
+        department_code="d001",
         signing_secret=_TEST_SIGNING_SECRET,
         now=current,
     )
     refused = client.post(
         f"{case_path}/status",
-        headers={"Authorization": f"Bearer {renewed_admin}"},
+        headers={"Authorization": f"Bearer {renewed_supervisor}"},
         json={
             "status": "closed",
             "reason": "A deadline is not a citizen response.",
@@ -208,10 +210,11 @@ def test_urgent_silence_routes_once_and_does_not_close(
         urgency="urgent",
     )
     normal = submit(client, owner="normal-citizen", now=now, answers={})
+    officer = _headers("urgent-policy-officer", Role.OFFICER, "d001")
     for cid in [silent, answered]:
         proposed = client.post(
             f"/api/v1/complaints/{cid}/propose-resolution",
-            headers=admin,
+            headers=officer,
             json={
                 "resolution_summary": "Synthetic field repair needs citizen verification.",
             },

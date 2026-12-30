@@ -542,14 +542,36 @@ class ComplaintService:
                         department_code=policy_dept,
                     )
                 resolved_office_id = office_result.office_id if office_result is not None else None
+                officer_result = None
+                if self._routing_service is not None:
+                    officer_result = await self._routing_service.resolve_officer(
+                        administrative_unit_id=admin_unit_id,
+                        assigned_office_id=resolved_office_id,
+                        department_code=policy_dept,
+                        sensitive=policy_sensitive,
+                    )
                 if self._routing_service is not None and (
-                    policy_dept is not None or resolved_office_id is not None
+                    policy_dept is not None
+                    or resolved_office_id is not None
+                    or (officer_result is not None and officer_result.officer_id is not None)
                 ):
+                    chosen_officer = officer_result.officer_id if officer_result else None
                     persisted = await self._repository.set_initial_routing(
                         complaint_id=persisted.complaint_id,
                         department_code=policy_dept,
                         assigned_office_id=resolved_office_id,
                         updated_at=now,
+                        officer_id=chosen_officer,
+                        assigned_at=now if chosen_officer else None,
+                        routing_status=officer_result.routing_status
+                        if officer_result
+                        else ("awaiting_officer" if policy_dept else "pending_routing"),
+                        routing_failure_reason=(
+                            None
+                            if chosen_officer or officer_result is None
+                            else officer_result.reason
+                        ),
+                        policy_decision_id=decision.decision_id if decision else None,
                     )
                 if before_commit is not None:
                     await before_commit(persisted, decision)

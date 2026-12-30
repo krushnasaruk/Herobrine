@@ -7,10 +7,38 @@ from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.models.enums import Environment
+
+
+class GoogleStaffAccount(BaseModel):
+    """What one staff member may do after signing in with Google.
+
+    The role "all" lets one person pick any staff role at each sign-in. The session then acts as
+    that role's post, and `actor_id` names the person in the audit log.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    actor_id: str = Field(min_length=2, max_length=128)
+    role: Literal["officer", "supervisor", "authority_head", "collector", "admin", "all"]
+    department_code: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _officer_needs_department(self) -> GoogleStaffAccount:
+        if self.role == "officer" and not self.department_code:
+            raise ValueError("An officer in GOOGLE_STAFF_ACCOUNTS needs a department_code.")
+        return self
 
 
 class Settings(BaseSettings):
@@ -164,6 +192,15 @@ class Settings(BaseSettings):
     auth_demo_password: SecretStr | None = None
     # Sign-in without a password, for developers on their own machine.
     auth_dev_login_enabled: bool = False
+    # Public OAuth client ID of the website. Google sign-in is off while it is empty.
+    google_client_id: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$"
+    )
+    # JSON: {"a@example.org": {"actor_id": "OFF-1", "role": "officer", "department_code": "d001"}}
+    google_staff_accounts: dict[str, GoogleStaffAccount] = Field(default_factory=dict)
+    # Lets officers and supervisors who never had a posting work by department alone.
+    # Unset means: no in production, yes elsewhere.
+    legacy_department_access: bool | None = None
 
     whatsapp_enabled: bool = True
     whatsapp_provider: Literal["mock", "disabled", "cloud_api"] = "mock"
@@ -277,6 +314,7 @@ class Settings(BaseSettings):
         "embedding_api_key",
         "auth_signing_secret",
         "auth_demo_password",
+        "google_client_id",
         "whatsapp_access_token",
         "whatsapp_verify_token",
         "whatsapp_app_secret",
@@ -362,6 +400,13 @@ class Settings(BaseSettings):
         if not stripped:
             raise ValueError("Model identifier must be non-empty.")
         return stripped
+
+    @field_validator("google_staff_accounts")
+    @classmethod
+    def _normalize_staff_emails(
+        cls, value: dict[str, GoogleStaffAccount]
+    ) -> dict[str, GoogleStaffAccount]:
+        return {email.strip().lower(): account for email, account in value.items()}
 
     @field_validator("cors_allowed_origins")
     @classmethod
@@ -659,6 +704,13 @@ class Settings(BaseSettings):
     def is_testing(self) -> bool:
         """Return True when running in isolated test mode."""
         return self.environment == Environment.TEST
+
+    @property
+    def allows_legacy_department_access(self) -> bool:
+        """Whether staff without a posting may work by department alone."""
+        if self.legacy_department_access is not None:
+            return self.legacy_department_access
+        return not self.is_production
 
     @property
     def is_production(self) -> bool:

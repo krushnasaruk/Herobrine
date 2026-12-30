@@ -7,10 +7,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.dependencies import get_complaint_workflow_service, get_container, require_roles
+from app.api.dependencies import (
+    get_complaint_workflow_service,
+    get_container,
+    require_canonical_roles,
+    require_roles,
+)
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
-from app.models.enums import Channel, ComplaintStatus, Role
+from app.models.enums import CanonicalRole, Channel, ComplaintStatus, Role
 from app.policy.runtime import RuntimeDecision
 from app.schemas.phase8 import (
     AssignComplaintRequest,
@@ -30,6 +35,7 @@ from app.schemas.phase8 import (
     StaffComplaintDetailResponse,
     StaffComplaintListItemResponse,
     StaffComplaintListResponse,
+    TransferRightResponse,
 )
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 
@@ -37,12 +43,24 @@ staff_router = APIRouter(tags=["officer-dashboard"])
 citizen_router = APIRouter(prefix="/citizen", tags=["citizen-tracking"])
 
 
+_STAFF_READ_ROLES = require_canonical_roles(
+    CanonicalRole.LOCAL_OFFICER,
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+    CanonicalRole.SYSTEM_ADMIN,
+)
+_STAFF_DECISION_ROLES = require_canonical_roles(
+    CanonicalRole.LOCAL_OFFICER,
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+)
+
+
 @staff_router.get("/staff/dashboard/summary", response_model=OfficerDashboardSummaryResponse)
 async def get_officer_dashboard_summary(
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> OfficerDashboardSummaryResponse:
     """Return live operational KPI summary counts scoped to caller privileges."""
@@ -52,10 +70,7 @@ async def get_officer_dashboard_summary(
 
 @staff_router.get("/staff/complaints", response_model=StaffComplaintListResponse)
 async def list_staff_complaints(
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     search: Annotated[str | None, Query(max_length=120)] = None,
     category_code: Annotated[str | None, Query(max_length=64)] = None,
@@ -98,10 +113,7 @@ async def list_staff_complaints(
 @staff_router.get("/staff/complaints/{complaint_id}", response_model=StaffComplaintDetailResponse)
 async def get_staff_complaint_detail(
     complaint_id: str,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     include_rag: Annotated[bool, Query()] = True,
 ) -> StaffComplaintDetailResponse:
@@ -114,6 +126,20 @@ async def get_staff_complaint_detail(
     return StaffComplaintDetailResponse.from_detail(detail)
 
 
+@staff_router.get(
+    "/staff/complaints/{complaint_id}/transfer", response_model=TransferRightResponse
+)
+async def get_transfer_right(
+    complaint_id: str,
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
+    workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
+) -> TransferRightResponse:
+    """Say whether the caller may move this complaint to another department."""
+    return TransferRightResponse.model_validate(
+        await workflow_service.transfer_right(actor, complaint_id)
+    )
+
+
 @staff_router.post(
     "/complaints/{complaint_id}/assign",
     response_model=CitizenComplaintSummaryItem,
@@ -122,10 +148,7 @@ async def assign_complaint(
     complaint_id: str,
     payload: AssignComplaintRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> CitizenComplaintSummaryItem:
     """Assign complaint to a department and/or officer cleanly with audit and notification."""
@@ -149,10 +172,7 @@ async def change_complaint_status(
     complaint_id: str,
     payload: ChangeComplaintStatusRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_DECISION_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> CitizenComplaintSummaryItem:
     """Update complaint lifecycle status respecting sensitive human sign-off rules."""
@@ -176,10 +196,7 @@ async def add_complaint_internal_note(
     complaint_id: str,
     payload: InternalNoteRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_DECISION_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> ComplaintCommunicationResponse:
     """Record a confidential staff-only internal note."""
@@ -202,10 +219,7 @@ async def request_complaint_clarification(
     complaint_id: str,
     payload: RequestClarificationRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_DECISION_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> ComplaintCommunicationResponse:
     """Send a citizen-visible clarification request and update complaint status."""
@@ -227,10 +241,7 @@ async def propose_complaint_resolution(
     complaint_id: str,
     payload: ProposeResolutionRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_DECISION_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> CitizenComplaintSummaryItem:
     """Propose a resolution awaiting citizen confirmation or dispute."""
@@ -253,10 +264,7 @@ async def escalate_complaint_to_supervisor(
     complaint_id: str,
     payload: EscalateComplaintRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_DECISION_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> ComplaintCommunicationResponse:
     """Escalate grievance for supervisor attention with audit and alert."""
@@ -427,10 +435,7 @@ async def dispute_complaint_resolution(
 async def list_staff_complaint_escalations(
     complaint_id: str,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_STAFF_READ_ROLES)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> dict[str, object]:
     """Return full escalation history and effective deadline for authorized staff."""

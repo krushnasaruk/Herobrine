@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from app.api.dependencies import get_container, require_roles
 from app.core.errors import AuthenticationError, AuthorizationError, ServiceUnavailableError
 from app.core.security import ActorContext
-from app.models.enums import Role
+from app.models.enums import SIGNED_IN_ROLES
 from app.models.phase8 import RealtimeEvent
 from app.schemas.phase8 import RealtimeTicketResponse
 
@@ -51,7 +51,7 @@ async def _authenticate_stream_actor(
         actor = await container.realtime_broker.consume_stream_ticket(ticket)
     if actor is None:
         raise AuthenticationError()
-    if actor.role not in {Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN}:
+    if actor.role not in SIGNED_IN_ROLES:
         raise AuthorizationError()
     return actor
 
@@ -61,7 +61,7 @@ async def issue_realtime_ticket(
     request: Request,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
 ) -> RealtimeTicketResponse:
     """Issue a short-lived single-use stream ticket so long-lived JWTs never appear in URLs."""

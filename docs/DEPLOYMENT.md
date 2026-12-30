@@ -144,7 +144,7 @@ WhatsApp will replace Telegram. Both hold the same conversation: AI chat, voice 
 - `secret_token`: the value of `TELEGRAM_WEBHOOK_SECRET`
 - `allowed_updates`: `["message","callback_query"]`
 
-**WhatsApp (Meta Cloud API):**
+**WhatsApp (Meta Cloud API):** [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) has the short version for a test number.
 
 1. On [developers.facebook.com](https://developers.facebook.com), create an app for WhatsApp inside a business portfolio. The API Setup page then shows a test number, its phone number ID and the WhatsApp Business Account ID. The test number can write only to the few phones you add there.
 2. In Business settings, create a system user, assign the app and the WhatsApp account to it, and generate a token with `whatsapp_business_messaging` and `whatsapp_business_management`. The token on the API Setup page expires after a day.
@@ -264,7 +264,7 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 
    The API address is fixed at build time. Deploy the website again if it changes.
 
-**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff sign in with a username (`officer`, `officer_water`, `supervisor`, `admin`) and one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then cannot sign in until real staff accounts or SSO are built.
+**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff choose a role and department and use one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then sign in with Google: [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md).
 
 **Good to know**
 - A deployment or a changed secret restarts both containers. Open calls and live updates are interrupted.

@@ -1,7 +1,8 @@
 """Authenticated staff API for resolution evidence and supervisory review."""
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
+from math import isfinite
 from typing import Annotated
 from urllib.parse import quote, unquote
 from uuid import UUID
@@ -21,7 +22,7 @@ from fastapi import (
 
 from app.api.container import ServiceContainer
 from app.api.dependencies import get_container, get_photo_view, require_canonical_roles
-from app.core.errors import AppError, ServiceUnavailableError
+from app.core.errors import AppError, ServiceUnavailableError, ValidationAppError
 from app.core.photos import (
     MAX_PHOTO_BYTES,
     PhotoView,
@@ -40,11 +41,14 @@ from app.models.execution import (
     EvidenceItem,
     EvidenceRole,
     ExecutionWorkspace,
+    LocationSource,
     PendingReviewPage,
     PhotoCapture,
+    ProofState,
     ResolutionReview,
     SubmitResolutionReview,
 )
+from app.schemas.phase8 import StaffComplaintListItemResponse
 from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_execution_service import ComplaintExecutionService
 
@@ -57,13 +61,12 @@ StaffActor = Annotated[
         require_canonical_roles(
             CanonicalRole.LOCAL_OFFICER,
             CanonicalRole.LOCAL_SUPERVISOR,
-            CanonicalRole.SYSTEM_ADMIN,
         )
     ),
 ]
 ReviewActor = Annotated[
     ActorContext,
-    Depends(require_canonical_roles(CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.SYSTEM_ADMIN)),
+    Depends(require_canonical_roles(CanonicalRole.LOCAL_SUPERVISOR)),
 ]
 Container = Annotated[ServiceContainer, Depends(get_container)]
 
@@ -80,10 +83,30 @@ def get_execution_service(container: Container) -> ComplaintExecutionService:
         container.clock,
         container.policy_service,
         photo_ai=container.ai_provider if container.settings.is_ai_triage_active else None,
+        work_tasks=container.work_order_workflow,
     )
 
 
 ExecutionService = Annotated[ComplaintExecutionService, Depends(get_execution_service)]
+
+
+class WorkspaceCase(StaffComplaintListItemResponse, ProofState):
+    """One case in an officer's workspace."""
+
+
+@router.get("/staff/workspace")
+async def list_workspace_cases(
+    actor: StaffActor,
+    service: ExecutionService,
+    limit: Annotated[int, Query(ge=1, le=200)] = 200,
+) -> list[WorkspaceCase]:
+    """List the caller's cases with the state of their proof."""
+    return [
+        WorkspaceCase(
+            **StaffComplaintListItemResponse.from_item(item).model_dump(), **state.model_dump()
+        )
+        for item, state in await service.cases(actor, limit=limit)
+    ]
 
 
 @router.get("/staff/resolution-reviews")
@@ -108,6 +131,52 @@ async def get_workspace(
     return await get_execution_service(container).workspace(actor, complaint_id)
 
 
+def _parse_device_reading(
+    *,
+    latitude: float | None,
+    longitude: float | None,
+    accuracy_m: float | None,
+    captured_at_raw: str | None,
+    completion_at_raw: str | None,
+) -> tuple[str | None, datetime | None, datetime | None]:
+    device_loc: str | None = None
+    if (latitude is None) != (longitude is None):
+        raise ValidationAppError(
+            "Both device latitude and longitude must be supplied together.",
+            code="incomplete_device_location",
+        )
+    if latitude is not None and longitude is not None:
+        if not (isfinite(latitude) and -90.0 <= latitude <= 90.0):
+            raise ValidationAppError("Invalid device latitude.", code="invalid_device_location")
+        if not (isfinite(longitude) and -180.0 <= longitude <= 180.0):
+            raise ValidationAppError("Invalid device longitude.", code="invalid_device_location")
+        device_loc = f"{latitude:.5f},{longitude:.5f}"
+    if accuracy_m is not None and (not isfinite(accuracy_m) or accuracy_m < 0):
+        raise ValidationAppError(
+            "Invalid device location accuracy.",
+            code="invalid_device_location",
+        )
+
+    def _parse_ts(raw: str | None, field: str) -> datetime | None:
+        if raw is None or not raw.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValidationAppError(
+                f"Invalid timestamp format for {field}.", code="invalid_timestamp"
+            ) from exc
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+
+    return (
+        device_loc,
+        _parse_ts(captured_at_raw, "X-Device-Captured-At"),
+        _parse_ts(completion_at_raw, "X-Completion-At"),
+    )
+
+
 @router.put(_COMPLAINT_EXECUTION + "/evidence/{evidence_id}")
 async def upload_evidence(
     complaint_id: str,
@@ -117,9 +186,25 @@ async def upload_evidence(
     actor: StaffActor,
     service: ExecutionService,
     role: Annotated[EvidenceRole, Query()] = "general",
+    work_order_id: Annotated[UUID | None, Query()] = None,
+    device_latitude: Annotated[float | None, Header(alias="X-Device-Latitude")] = None,
+    device_longitude: Annotated[float | None, Header(alias="X-Device-Longitude")] = None,
+    device_accuracy_m: Annotated[float | None, Header(alias="X-Device-Accuracy-M")] = None,
+    device_captured_at: Annotated[str | None, Header(alias="X-Device-Captured-At")] = None,
+    location_source: Annotated[LocationSource | None, Header(alias="X-Location-Source")] = None,
+    location_consent: Annotated[bool | None, Header(alias="X-Location-Consent")] = None,
+    work_performed: Annotated[str | None, Header(alias="X-Work-Performed", max_length=1500)] = None,
+    completion_at: Annotated[str | None, Header(alias="X-Completion-At")] = None,
 ) -> EvidenceItem:
     cid = complaint_id.strip().upper()
     await service.authorize(actor, cid, action=ComplaintAccessAction.MANAGE)
+    device_loc, dev_ts, comp_ts = _parse_device_reading(
+        latitude=device_latitude,
+        longitude=device_longitude,
+        accuracy_m=device_accuracy_m,
+        captured_at_raw=device_captured_at,
+        completion_at_raw=completion_at,
+    )
     content = bytearray()
     async for chunk in request.stream():
         if len(content) + len(chunk) > MAX_EVIDENCE_BYTES:
@@ -135,6 +220,14 @@ async def upload_evidence(
         request.headers.get("content-type", "").split(";")[0].strip().lower(),
         bytes(content),
         role,
+        device_location=device_loc,
+        device_accuracy_m=device_accuracy_m,
+        device_captured_at=dev_ts,
+        location_source_hint=location_source,
+        location_consent_granted=location_consent,
+        work_performed=unquote(work_performed).strip() if work_performed else None,
+        completion_at=comp_ts,
+        work_order_id=work_order_id,
     )
 
 

@@ -29,6 +29,7 @@ from app.database.tables import (
     administrative_units_table,
     categories_table,
     citizen_accounts_table,
+    complaint_completion_photos_table,
     complaint_fix_checks_table,
     complaint_photo_flags_table,
     complaint_photos_table,
@@ -147,6 +148,10 @@ def _ranked_columns() -> Select[Any]:
     )
 
 
+def _login_name(phone: str | None, email: str | None) -> ColumnElement[bool]:
+    return _accounts.c.phone == phone if phone is not None else _accounts.c.email == email
+
+
 def _masked(row: RowMapping) -> dict[str, Any]:
     return {**row, "description": mask_public_text(row["description"])}
 
@@ -159,18 +164,39 @@ class PostgresCommunityRepository:
 
     # Accounts
 
-    async def create_account(self, *, phone: str, password_hash: str) -> UUID | None:
-        """Return the new account ID, or None when the number is taken."""
+    async def create_account(
+        self, *, phone: str | None = None, email: str | None = None, password_hash: str
+    ) -> UUID | None:
+        """Return the new account ID, or None when the number or address is taken."""
         stmt = (
             pg_insert(_accounts)
-            .values(id=uuid4(), phone=phone, password_hash=password_hash)
-            .on_conflict_do_nothing(index_elements=[_accounts.c.phone])
+            .values(id=uuid4(), phone=phone, email=email, password_hash=password_hash)
+            .on_conflict_do_nothing()
             .returning(_accounts.c.id)
         )
         async with self._db.session_scope() as (session, _):
             return (await session.execute(stmt)).scalar_one_or_none()
 
-    async def begin_login(self, *, phone: str, now: datetime) -> tuple[UUID, str] | None:
+    async def google_account(self, google_sub: str) -> UUID | None:
+        """Return the account of a Google user, made on the first visit. None when disabled."""
+        stmt = (
+            pg_insert(_accounts)
+            .values(id=uuid4(), google_sub=google_sub)
+            .on_conflict_do_nothing(index_elements=[_accounts.c.google_sub])
+        )
+        async with self._db.session_scope() as (session, _):
+            await session.execute(stmt)
+            return (
+                await session.execute(
+                    select(_accounts.c.id).where(
+                        _accounts.c.google_sub == google_sub, _accounts.c.is_active
+                    )
+                )
+            ).scalar_one_or_none()
+
+    async def begin_login(
+        self, *, phone: str | None = None, email: str | None = None, now: datetime
+    ) -> tuple[UUID, str] | None:
         """Count the attempt before the password is checked, so parallel guesses also count.
 
         Returns None for an unknown, disabled or locked account.
@@ -179,7 +205,7 @@ class PostgresCommunityRepository:
         stmt = (
             update(_accounts)
             .where(
-                _accounts.c.phone == phone,
+                _login_name(phone, email),
                 _accounts.c.is_active,
                 or_(_accounts.c.locked_until.is_(None), _accounts.c.locked_until <= now),
             )
@@ -203,11 +229,13 @@ class PostgresCommunityRepository:
                 .values(failed_logins=0, locked_until=None)
             )
 
-    async def set_password(self, *, phone: str, password_hash: str) -> bool:
+    async def set_password(
+        self, *, phone: str | None = None, email: str | None = None, password_hash: str
+    ) -> bool:
         """Replace a password and unlock the account."""
         stmt = (
             update(_accounts)
-            .where(_accounts.c.phone == phone)
+            .where(_login_name(phone, email))
             .values(
                 password_hash=password_hash,
                 failed_logins=0,
@@ -226,6 +254,7 @@ class PostgresCommunityRepository:
             select(
                 _accounts.c.id,
                 _accounts.c.phone,
+                _accounts.c.email,
                 _units.c.id.label("unit_id"),
                 _units.c.name,
                 _units.c.unit_type,
@@ -267,12 +296,21 @@ class PostgresCommunityRepository:
             .where(_photos.c.complaint_id == _complaints.c.id, _photos.c.hidden_at.is_(None))
             .exists()
         )
+        visible_completion = (
+            select(complaint_completion_photos_table.c.complaint_id)
+            .where(
+                complaint_completion_photos_table.c.complaint_id == _complaints.c.id,
+                complaint_completion_photos_table.c.hidden_at.is_(None),
+            )
+            .exists()
+        )
         return (
             _ranked_columns()
             .add_columns(
                 func.coalesce(my_vote, 0).label("my_vote"),
                 (_complaints.c.channel_user_key == str(account_id)).label("is_own"),
                 visible_photo.label("has_photo"),
+                visible_completion.label("has_completion_photo"),
                 _FIXED_AT.label("fixed_at"),
                 _check_count(True).label("fix_yes"),
                 _check_count(False).label("fix_no"),
@@ -482,6 +520,44 @@ class PostgresCommunityRepository:
         async with self._db.session_scope() as (session, _):
             rows = (await session.execute(stmt)).mappings()
             return {row["complaint_id"]: row for row in rows}
+
+    async def completion_photo_bytes(
+        self, *, post_id: UUID | None = None, complaint_id: str | None = None
+    ) -> bytes | None:
+        """Read a stored public completion JPEG when not hidden."""
+        match = (
+            _complaints.c.id == post_id
+            if post_id is not None
+            else _complaints.c.complaint_id == complaint_id
+        )
+        stmt = (
+            select(complaint_completion_photos_table.c.image)
+            .join(
+                _complaints,
+                _complaints.c.id == complaint_completion_photos_table.c.complaint_id,
+            )
+            .where(match, complaint_completion_photos_table.c.hidden_at.is_(None))
+        )
+        async with self._db.session_scope() as (session, _):
+            return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def set_completion_photo_hidden(
+        self, *, complaint_id: str, hidden: bool, actor_id: str, now: datetime
+    ) -> bool:
+        """Hide a completion photo from neighbours or restore it."""
+        stmt = (
+            update(complaint_completion_photos_table)
+            .where(
+                complaint_completion_photos_table.c.complaint_id
+                == select(_complaints.c.id)
+                .where(_complaints.c.complaint_id == complaint_id)
+                .scalar_subquery()
+            )
+            .values(hidden_at=now if hidden else None, hidden_by=actor_id if hidden else None)
+            .returning(complaint_completion_photos_table.c.complaint_id)
+        )
+        async with self._db.session_scope() as (session, _):
+            return (await session.execute(stmt)).scalar_one_or_none() is not None
 
     async def complaint_details(self, complaint_id: str) -> RowMapping | None:
         """Sharing, votes and photo details of one complaint. The caller checks access."""

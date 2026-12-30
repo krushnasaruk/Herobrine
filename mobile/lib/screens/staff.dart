@@ -685,7 +685,7 @@ class ReviewScreen extends StatefulWidget {
 class _ReviewScreenState extends State<ReviewScreen> {
   Map<String, dynamic>? _work;
   ApiException? _error;
-  bool _busy = false;
+  bool _busy = false, _photoMayBePublic = false;
 
   String get _path => '/staff/complaints/${widget.c.id}/execution';
 
@@ -721,7 +721,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
     try {
       await AppScope.of(context).api.put(
         '$_path/reviews/${_work!['latest_review']['review_id']}/decision',
-        {'decision': decision, 'remarks': remarks},
+        {
+          'decision': decision,
+          'remarks': remarks,
+          'photo_may_be_public': approve && _photoMayBePublic,
+        },
       );
       if (!mounted) return;
       showMessage(context, approve ? 'The citizen is asked now.' : 'Sent back to the officer.');
@@ -806,6 +810,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
             Fact(context.t('Officer note'), review['resolution_summary'], last: true),
           ],
         ),
+        if (after != null && !own)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _photoMayBePublic,
+            onChanged: (on) => setState(() => _photoMayBePublic = on),
+            title: Text(context.t('Neighbours may see the completed photo'), style: t16b),
+            subtitle: Text(
+              context.t('It shows no faces, number plates or documents.'),
+              style: t14,
+            ),
+          ),
         if (assessment != null)
           Panel(
             child: Column(

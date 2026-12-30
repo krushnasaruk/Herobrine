@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.dependencies import (
+    get_audit_sink,
     get_authorization_service,
+    get_container,
     get_hierarchy_repository,
     require_canonical_roles,
 )
+from app.core.errors import AuthorizationError
+from app.core.logging import request_id_var
 from app.core.security import ActorContext
+from app.interfaces.audit import AuditSink
 from app.interfaces.hierarchy import HierarchyRepository
 from app.models.enums import CanonicalRole
 from app.models.hierarchy import (
@@ -21,6 +27,7 @@ from app.models.hierarchy import (
     AdministrativeUnitType,
     OfficeRecord,
     OfficeType,
+    UserAssignmentRecord,
 )
 from app.services.authorization_service import (
     _RURAL_UNIT_TYPES,
@@ -213,3 +220,199 @@ async def list_offices(
                 break
 
     return OfficeListResponse(items=[OfficeItemResponse.from_record(o) for o in visible_offices])
+
+
+class AssignmentItemResponse(BaseModel):
+    """Sanitized staff assignment record."""
+
+    id: UUID
+    user_actor_id: str
+    canonical_role: CanonicalRole
+    designation: str | None = None
+    office_id: UUID
+    jurisdiction_unit_id: UUID
+    is_primary: bool
+    is_active: bool
+    effective_from: datetime
+    effective_to: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_record(cls, record: UserAssignmentRecord) -> AssignmentItemResponse:
+        return cls(
+            id=record.id,
+            user_actor_id=record.user_actor_id,
+            canonical_role=record.canonical_role,
+            designation=record.designation,
+            office_id=record.office_id,
+            jurisdiction_unit_id=record.jurisdiction_unit_id,
+            is_primary=record.is_primary,
+            is_active=record.is_active,
+            effective_from=record.effective_from,
+            effective_to=record.effective_to,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+
+
+class AssignmentCreateRequest(BaseModel):
+    """Admin request to provision a verified staff hierarchy assignment."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    user_actor_id: str = Field(min_length=2, max_length=128)
+    canonical_role: CanonicalRole
+    office_id: UUID
+    jurisdiction_unit_id: UUID
+    designation: str | None = Field(default=None, max_length=120)
+    is_primary: bool = True
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+    reason: str = Field(default="Staff assignment provisioned.", min_length=3, max_length=500)
+
+
+class AssignmentRevokeRequest(BaseModel):
+    """Admin request to revoke an active staff assignment."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(default="Staff assignment revoked.", min_length=3, max_length=500)
+
+
+class ResolvedScopeItem(BaseModel):
+    """Authoritative active posting resolved for the caller on the server."""
+
+    assignment_id: UUID
+    assignment_role: CanonicalRole
+    office_id: UUID
+    office_type: OfficeType
+    office_administrative_unit_id: UUID
+    office_department_code: str | None = None
+    jurisdiction_unit_id: UUID
+    jurisdiction_unit_type: AdministrativeUnitType
+
+
+@router.get("/my-scopes", response_model=list[ResolvedScopeItem])
+async def get_my_active_scopes(
+    actor: Annotated[
+        ActorContext,
+        Depends(
+            require_canonical_roles(
+                CanonicalRole.LOCAL_OFFICER,
+                CanonicalRole.LOCAL_SUPERVISOR,
+                CanonicalRole.AUTHORITY_HEAD,
+                CanonicalRole.COLLECTOR,
+                CanonicalRole.SYSTEM_ADMIN,
+            )
+        ),
+    ],
+    auth_service: Annotated[
+        HierarchicalAuthorizationService, Depends(get_authorization_service)
+    ],
+) -> list[ResolvedScopeItem]:
+    """Return server-verified active hierarchy scopes for the authenticated staff caller."""
+    scopes = await auth_service.resolve_active_scopes(actor)
+    return [
+        ResolvedScopeItem(
+            assignment_id=s.assignment_id,
+            assignment_role=s.assignment_role,
+            office_id=s.office_id,
+            office_type=s.office_type,
+            office_administrative_unit_id=s.office_administrative_unit_id,
+            office_department_code=s.office_department_code,
+            jurisdiction_unit_id=s.jurisdiction_unit_id,
+            jurisdiction_unit_type=s.jurisdiction_unit_type,
+        )
+        for s in scopes
+    ]
+
+
+@router.get("/assignments", response_model=list[AssignmentItemResponse])
+async def list_staff_assignments(
+    actor: Annotated[
+        ActorContext,
+        Depends(require_canonical_roles(CanonicalRole.SYSTEM_ADMIN)),
+    ],
+    hierarchy_repo: Annotated[HierarchyRepository, Depends(get_hierarchy_repository)],
+    auth_service: Annotated[
+        HierarchicalAuthorizationService, Depends(get_authorization_service)
+    ],
+    user_actor_id: Annotated[str | None, Query(max_length=128)] = None,
+    office_id: Annotated[UUID | None, Query()] = None,
+    active_only: Annotated[bool, Query()] = True,
+) -> list[AssignmentItemResponse]:
+    """List official hierarchy staff assignments (System Admin only)."""
+    if not auth_service.can_perform_system_admin_action(actor):
+        raise AuthorizationError()
+    rows = await hierarchy_repo.list_user_assignments(
+        user_actor_id=user_actor_id,
+        office_id=office_id,
+        active_only=active_only,
+    )
+    return [AssignmentItemResponse.from_record(row) for row in rows]
+
+
+@router.post(
+    "/assignments",
+    response_model=AssignmentItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def provision_staff_assignment(
+    payload: AssignmentCreateRequest,
+    request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_canonical_roles(CanonicalRole.SYSTEM_ADMIN)),
+    ],
+    auth_service: Annotated[
+        HierarchicalAuthorizationService, Depends(get_authorization_service)
+    ],
+    audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+) -> AssignmentItemResponse:
+    """Provision an official role, office, and jurisdiction assignment (System Admin only)."""
+    container = get_container(request)
+    async with container.transaction_manager.transaction():
+        created = await auth_service.provision_assignment(
+            actor,
+            user_actor_id=payload.user_actor_id,
+            canonical_role=payload.canonical_role,
+            office_id=payload.office_id,
+            jurisdiction_unit_id=payload.jurisdiction_unit_id,
+            designation=payload.designation,
+            is_primary=payload.is_primary,
+            effective_from=payload.effective_from,
+            effective_to=payload.effective_to,
+            reason=payload.reason,
+            audit_sink=audit_sink,
+            request_id=request_id_var.get(),
+        )
+    return AssignmentItemResponse.from_record(created)
+
+
+@router.post("/assignments/{assignment_id}/revoke", response_model=AssignmentItemResponse)
+async def revoke_staff_assignment(
+    assignment_id: UUID,
+    request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_canonical_roles(CanonicalRole.SYSTEM_ADMIN)),
+    ],
+    auth_service: Annotated[
+        HierarchicalAuthorizationService, Depends(get_authorization_service)
+    ],
+    audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+    payload: AssignmentRevokeRequest | None = None,
+) -> AssignmentItemResponse:
+    """Revoke an active staff assignment with full audit history (System Admin only)."""
+    container = get_container(request)
+    reason = payload.reason if payload is not None else "Staff assignment revoked."
+    async with container.transaction_manager.transaction():
+        revoked = await auth_service.revoke_assignment(
+            actor,
+            assignment_id=assignment_id,
+            reason=reason,
+            audit_sink=audit_sink,
+            request_id=request_id_var.get(),
+        )
+    return AssignmentItemResponse.from_record(revoked)

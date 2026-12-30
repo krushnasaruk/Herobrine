@@ -2,31 +2,37 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.errors import NotFoundError
 from app.database.engine import DatabaseManager
 from app.database.tables import (
-    complaint_execution_evidence_table as evidence,
-)
-from app.database.tables import complaint_incident_proofs_table as proofs
-from app.database.tables import (
+    administrative_units_table,
+    complaint_completion_photos_table,
     complaint_photos_table,
     complaints_table,
     incident_complaints_table,
 )
 from app.database.tables import (
+    complaint_execution_evidence_table as evidence,
+)
+from app.database.tables import complaint_incident_proofs_table as proofs
+from app.database.tables import (
     complaint_resolution_reviews_table as reviews,
 )
+from app.database.tables import incident_community_interactions_table as interactions
 from app.models.execution import (
     DecideResolutionReview,
     EvidenceItem,
     PendingReviewItem,
     PhotoCapture,
+    ProofState,
     ResolutionReview,
 )
+from app.services.community_follows import public_incidents
 
 _evidence_metadata = (
     evidence.c.evidence_id,
@@ -77,6 +83,31 @@ class PostgreSQLExecutionRepository:
         async with self._db.session_scope() as (session, _):
             rows = (await session.execute(query)).mappings()
             return [EvidenceItem.model_validate(row) for row in rows]
+
+    async def proof_states(self, complaint_ids: list[str]) -> dict[str, ProofState]:
+        """Count the files and read the newest review of each complaint."""
+        counts = (
+            select(evidence.c.complaint_id, func.count())
+            .where(evidence.c.complaint_id.in_(complaint_ids))
+            .group_by(evidence.c.complaint_id)
+        )
+        newest = (
+            select(reviews.c.complaint_id, reviews.c.decision)
+            .where(reviews.c.complaint_id.in_(complaint_ids))
+            .distinct(reviews.c.complaint_id)
+            .order_by(reviews.c.complaint_id, reviews.c.sequence.desc())
+        )
+        async with self._db.session_scope() as (session, _):
+            files = {str(row[0]): int(row[1]) for row in await session.execute(counts)}
+            decisions = {
+                str(row[0]): row[1] or "pending" for row in await session.execute(newest)
+            }
+        return {
+            case: ProofState.model_validate(
+                {"evidence_count": files.get(case, 0), "review": decisions.get(case)}
+            )
+            for case in files.keys() | decisions.keys()
+        }
 
     async def has_evidence(self, complaint_id: str) -> bool:
         exists = select(evidence.c.evidence_id).where(evidence.c.complaint_id == complaint_id)
@@ -164,7 +195,7 @@ class PostgreSQLExecutionRepository:
         return bytes(row["image"]), PhotoCapture.model_validate(dict(row))
 
     async def original_photo(self, complaint_id: str) -> bytes | None:
-        """The citizen's first photo of the problem, as its small preview."""
+        """The citizen's first photo of the problem, from incident proofs or app community photo."""
         query = (
             select(proofs.c.preview_jpeg)
             .where(
@@ -175,9 +206,148 @@ class PostgreSQLExecutionRepository:
             .order_by(proofs.c.uploaded_at)
             .limit(1)
         )
+        app_photo_query = (
+            select(complaint_photos_table.c.image)
+            .join(complaints_table, complaints_table.c.id == complaint_photos_table.c.complaint_id)
+            .where(complaints_table.c.complaint_id == complaint_id)
+            .limit(1)
+        )
         async with self._db.session_scope() as (session, _):
             preview = await session.scalar(query)
-        return bytes(preview) if preview is not None else None
+            if preview is not None:
+                return bytes(preview)
+            app_img = await session.scalar(app_photo_query)
+            return bytes(app_img) if app_img is not None else None
+
+    async def site_coordinates(self, complaint_id: str) -> tuple[float, float] | None:
+        """Private work-site coordinates from complaint photo or confirmed admin unit metadata."""
+        photo_q = (
+            select(complaint_photos_table.c.latitude, complaint_photos_table.c.longitude)
+            .join(complaints_table, complaints_table.c.id == complaint_photos_table.c.complaint_id)
+            .where(complaints_table.c.complaint_id == complaint_id)
+            .limit(1)
+        )
+        unit_q = (
+            select(administrative_units_table.c.metadata)
+            .join(
+                complaints_table,
+                complaints_table.c.administrative_unit_id == administrative_units_table.c.id,
+            )
+            .where(complaints_table.c.complaint_id == complaint_id)
+            .limit(1)
+        )
+        async with self._db.session_scope() as (session, _):
+            row = (await session.execute(photo_q)).one_or_none()
+            if row is not None and row[0] is not None and row[1] is not None:
+                return float(row[0]), float(row[1])
+            meta = await session.scalar(unit_q)
+            if isinstance(meta, dict):
+                lat = meta.get("centroid_lat") or meta.get("latitude")
+                lon = meta.get("centroid_lon") or meta.get("longitude")
+                if isinstance(lat, int | float) and isinstance(lon, int | float):
+                    return float(lat), float(lon)
+        return None
+
+    async def publish_completion_photo(
+        self,
+        *,
+        complaint_id: str,
+        review_id: UUID | None,
+        clean_jpeg: bytes,
+        published_at: datetime,
+    ) -> dict[str, int]:
+        """Idempotently publish sanitized completion JPEG to eligible public posts/incidents."""
+        published_post = 0
+        published_incidents = 0
+        async with self._db.session_scope() as (session, _):
+            comp_row = (
+                (
+                    await session.execute(
+                        select(complaints_table.c.id, complaints_table.c.is_public).where(
+                            complaints_table.c.complaint_id == complaint_id
+                        )
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if comp_row is not None and comp_row["is_public"]:
+                await session.execute(
+                    pg_insert(complaint_completion_photos_table)
+                    .values(
+                        complaint_id=comp_row["id"],
+                        image=clean_jpeg,
+                        review_id=review_id,
+                        published_at=published_at,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[complaint_completion_photos_table.c.complaint_id]
+                    )
+                )
+                published_post = 1
+
+            vis = public_incidents().subquery()
+            incident_ids = (
+                (
+                    await session.execute(
+                        select(incident_complaints_table.c.incident_id)
+                        .join(vis, vis.c.incident_id == incident_complaints_table.c.incident_id)
+                        .where(incident_complaints_table.c.complaint_id == complaint_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for inc_id in incident_ids:
+                wrote = await session.scalar(
+                    pg_insert(interactions)
+                    .values(
+                        id=uuid4(),
+                        incident_id=inc_id,
+                        participant=f"completion:{complaint_id}",
+                        kind="photo",
+                        operation_key=f"completion:{complaint_id}",
+                        content="completion_proof",
+                        state="active",
+                        photo=clean_jpeg,
+                        created_at=published_at,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[
+                            interactions.c.incident_id,
+                            interactions.c.participant,
+                            interactions.c.kind,
+                            interactions.c.operation_key,
+                        ]
+                    )
+                    .returning(interactions.c.id)
+                )
+                if wrote is not None:
+                    published_incidents += 1
+        return {"post": published_post, "incidents": published_incidents}
+
+    async def withdraw_completion_photo(self, complaint_id: str) -> None:
+        """Remove the public copy of an earlier fix. The evidence itself stays."""
+        async with self._db.session_scope() as (session, _):
+            await session.execute(
+                delete(complaint_completion_photos_table).where(
+                    complaint_completion_photos_table.c.complaint_id.in_(
+                        select(complaints_table.c.id).where(
+                            complaints_table.c.complaint_id == complaint_id
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(interactions).where(
+                    interactions.c.participant == f"completion:{complaint_id}",
+                    interactions.c.kind == "photo",
+                )
+            )
+
+    async def original_photo_fingerprint(self, complaint_id: str) -> bytes | None:
+        """Return citizen photo bytes with best provenance for baseline comparison."""
+        return await self.original_photo(complaint_id)
 
     async def save_evidence(
         self,
@@ -258,7 +428,12 @@ class PostgreSQLExecutionRepository:
         query = (
             update(reviews)
             .where(reviews.c.complaint_id == complaint_id, reviews.c.review_id == review_id)
-            .values(**payload.model_dump(), reviewed_by=actor_id, reviewed_at=reviewed_at)
+            .values(
+                decision=payload.decision,
+                remarks=payload.remarks,
+                reviewed_by=actor_id,
+                reviewed_at=reviewed_at,
+            )
             .returning(*reviews.c)
         )
         async with self._db.session_scope() as (session, _):

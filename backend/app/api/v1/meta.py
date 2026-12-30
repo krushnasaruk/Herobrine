@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.core.security import ActorContext, mask_identifier
 from app.interfaces.clock import Clock
 from app.interfaces.observability import ObservabilityTracer
-from app.models.enums import Language, Role
+from app.models.enums import SIGNED_IN_ROLES, Language
 from app.models.ids import COMPLAINT_ID_FORMAT_SPEC
 from app.schemas.system import ActorContextResponse, ServiceMetaResponse
 
@@ -46,14 +46,14 @@ async def get_service_metadata(
 async def get_authenticated_context(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
 ) -> ActorContextResponse:
     """Return current authenticated caller context, enforcing fail-closed RBAC."""
     exposed_id = mask_identifier(actor.actor_id) if actor.is_confidential_masked else actor.actor_id
     return ActorContextResponse(
         actor_id=exposed_id,
-        role=Role(actor.role),
+        role=actor.role,
         is_confidential_masked=actor.is_confidential_masked,
         scopes=list(actor.scopes),
     )

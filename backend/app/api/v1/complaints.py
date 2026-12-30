@@ -11,13 +11,13 @@ from app.api.dependencies import (
     get_complaint_workflow_service,
     get_duplicate_detection_service,
     get_sla_prediction_service,
-    require_roles,
+    require_canonical_roles,
 )
 from app.core.errors import AuthorizationError
 from app.core.logging import request_id_var
 from app.core.security import COMMUNITY_SCOPE, ActorContext
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
-from app.models.enums import Channel, Role
+from app.models.enums import CanonicalRole, Channel
 from app.prediction.services.sla_prediction_service import SLAPredictionService
 from app.schemas.complaint import (
     ComplaintCreateRequest,
@@ -33,18 +33,32 @@ from app.services.complaint_workflow_service import ComplaintWorkflowService
 router = APIRouter(prefix="/complaints", tags=["complaints"])
 
 
+_COMPLAINT_ANY_ACTOR = require_canonical_roles(
+    CanonicalRole.CITIZEN,
+    CanonicalRole.LOCAL_OFFICER,
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+    CanonicalRole.SYSTEM_ADMIN,
+)
+_COMPLAINT_STAFF_ACTOR = require_canonical_roles(
+    CanonicalRole.LOCAL_OFFICER,
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+    CanonicalRole.SYSTEM_ADMIN,
+)
+
+
 @router.post("", response_model=ComplaintResponse, status_code=status.HTTP_201_CREATED)
 async def create_complaint(
     payload: ComplaintCreateRequest,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_ANY_ACTOR)],
     complaint_service: Annotated[ComplaintService, Depends(get_complaint_service)],
 ) -> ComplaintResponse:
     """Create a confirmed grievance through the shared backend complaint service."""
-    if actor.role == Role.STUDENT:
+    if actor.canonical_role is CanonicalRole.CITIZEN:
         expected_ref = (actor.channel_user_ref or actor.actor_id).strip()
         if payload.channel_user_ref.strip() != expected_ref:
             raise AuthorizationError("Students cannot submit complaints for another identity.")
@@ -62,17 +76,14 @@ async def create_complaint(
 
 @router.get("", response_model=ComplaintListResponse)
 async def list_my_complaints(
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_ANY_ACTOR)],
     complaint_service: Annotated[ComplaintService, Depends(get_complaint_service)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     originating_channel: Annotated[Channel, Query()] = Channel.WEB,
     channel_user_ref: Annotated[str | None, Query()] = None,
 ) -> ComplaintListResponse:
     """List grievance status summaries scoped to caller identity and department privilege."""
-    if actor.role == Role.STUDENT:
+    if actor.canonical_role is CanonicalRole.CITIZEN:
         if actor.channel and originating_channel.value != actor.channel.strip().lower():
             raise AuthorizationError("Students cannot list complaints across channels.")
         expected_ref = (actor.channel_user_ref or actor.actor_id).strip()
@@ -90,9 +101,9 @@ async def list_my_complaints(
         originating_channel=originating_channel,
         channel_user_ref=target_ref,
     )
-    if actor.role == Role.STUDENT and actor.scoped_complaint_id:
+    if actor.canonical_role is CanonicalRole.CITIZEN and actor.scoped_complaint_id:
         records = [r for r in records if r.complaint_id == actor.scoped_complaint_id]
-    elif actor.role in {Role.OFFICER, Role.SUPERVISOR} and actor.department_code:
+    elif actor.canonical_role is not CanonicalRole.CITIZEN:
         scoped_items = []
         for rec in records:
             try:
@@ -109,17 +120,14 @@ async def list_my_complaints(
 @router.get("/{complaint_id}", response_model=ComplaintStatusSummary)
 async def get_complaint_status(
     complaint_id: str,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_ANY_ACTOR)],
     complaint_service: Annotated[ComplaintService, Depends(get_complaint_service)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     originating_channel: Annotated[Channel, Query()] = Channel.WEB,
     channel_user_ref: Annotated[str | None, Query()] = None,
 ) -> ComplaintStatusSummary:
     """Fetch complaint status enforcing strict ownership and department scope."""
-    if actor.role == Role.STUDENT:
+    if actor.canonical_role is CanonicalRole.CITIZEN:
         if actor.channel and originating_channel.value != actor.channel.strip().lower():
             raise AuthorizationError("Students cannot inspect complaints across channels.")
         expected_ref = (actor.channel_user_ref or actor.actor_id).strip()
@@ -148,10 +156,7 @@ async def get_complaint_status(
 async def check_complaint_duplicates(
     complaint_id: str,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_STAFF_ACTOR)],
     duplicate_service: Annotated[
         DuplicateDetectionService, Depends(get_duplicate_detection_service)
     ],
@@ -175,10 +180,7 @@ async def check_complaint_duplicates(
 @router.get("/{complaint_id}/related", response_model=DuplicateCheckResponse)
 async def get_related_complaints(
     complaint_id: str,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_STAFF_ACTOR)],
     duplicate_service: Annotated[
         DuplicateDetectionService, Depends(get_duplicate_detection_service)
     ],
@@ -193,10 +195,7 @@ async def get_related_complaints(
 async def get_complaint_sla_prediction(
     complaint_id: str,
     request: Request,
-    actor: Annotated[
-        ActorContext,
-        Depends(require_roles(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
-    ],
+    actor: Annotated[ActorContext, Depends(_COMPLAINT_STAFF_ACTOR)],
     sla_service: Annotated[SLAPredictionService, Depends(get_sla_prediction_service)],
     workflow_service: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     department_code: Annotated[str | None, Query(max_length=64)] = None,

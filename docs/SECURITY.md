@@ -17,30 +17,31 @@ Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident step
 | Role | Can see | Can do |
 |---|---|---|
 | Citizen (`student` in code) | Own complaints; in the app also shared, masked ones nearby | File, answer, confirm, dispute, vote |
-| Officer | Own department | Investigate, ask, propose a fix, escalate |
+| Officer | Own department | Investigate, ask, prove a fix, transfer, escalate |
 | Supervisor | Own department, or all when no department is set | Assign, approve, sign off sensitive cases |
-| Admin | All | Load data, view policy and AI traces |
+| Senior officer, collector | Area of their post, or the district; reporter hidden | Instruct staff |
+| Admin | All, but acts on no case | Load data, view policy and AI traces |
 
-- Tokens are signed (HS256), expire, and carry role and department.
+- Tokens are signed (HS256), expire, carry role and department. Production requires a posting (`LEGACY_DEPARTMENT_ACCESS`).
 - A one-time code gives a token for one complaint only. App accounts use a password (PBKDF2, 600,000 rounds), lock after 5 wrong tries, and get a 7-day token.
-- One-time codes are stored as a keyed hash, expire, and lock after too many tries.
-- Live updates use a one-time ticket, not the token in the URL.
-- The API refuses to start in production with demo accounts.
-- Developer sign-in needs no password. Off by default, refused in staging and production, hidden there.
+- Google sign-in: signature, audience, issuer and age are checked. Staff roles: only `GOOGLE_STAFF_ACCOUNTS`; `all` allows any. Only Google's account number is stored.
+- One-time codes are stored as a keyed hash, expire, and lock after repeated tries.
+- Live updates use a one-time ticket, not the URL token.
+- Production refuses demo accounts. Developer sign-in is off by default, and refused in staging.
 
 ## 3. Sensitive cases
 
-Five official categories are marked sensitive and identity-hiding: exposed wire (C010), women safety (C017), child protection (C018), public threat (C026), confidential medical access (C030).
+Five categories are sensitive and identity-hiding: exposed wire (C010), women safety (C017), child protection (C018), public threat (C026), confidential medical access (C030).
 
-For these cases:
+Here:
 
 1. A person must review. Automatic resolution and closure are blocked in the policy engine and by database rules.
 2. Identity is masked in staff views, summaries, logs and notifications.
-3. A supervisor or admin signs off, after the citizen confirms.
+3. A supervisor signs off, after the citizen confirms.
 4. Past sensitive cases appear in search without their text.
 5. The marking cannot be removed by a later decision.
 
-Authorised people can trace a case through the audit, so we do not promise full anonymity.
+The audit can trace a case, so anonymity is not absolute.
 
 ## 4. Responsible AI
 
@@ -58,23 +59,22 @@ Citizen text and past cases are data, not instructions. Model output with script
 
 ## 5. Privacy
 
-- Collect only what the department needs.
 - Incident photos are public only after an admin approves them, without metadata. Rejecting deletes them. A follower's contact is stored only while they follow.
+- A repair photo becomes public only after a check for faces, plates and documents.
 - App photos, votes, work: [COMMUNITY.md](COMMUNITY.md). Neighbours never see exact place, reporter, ID or sensitive cases.
 - Raw complaint text, names and contacts stay out of audits, traces or prediction features.
 - The public trace lists approved actions only, never reasons or actor IDs.
-- A real AI provider receives complaint text and photos, but no repair photos of protected cases. Before real use: one that does not train on data, a privacy notice, removed names (**not built yet**).
+- A real AI provider receives complaint text and photos, but no repair photos of protected cases. Before real use: one that does not train on data, a privacy notice, removed names (section 9).
 - Uploaded audio is deleted after transcription. We record no calls, but Twilio processes the audio.
 - SMS holds only a title and complaint ID, or a code.
-- Use synthetic data only in tests and demos.
+- Tests and demos use synthetic data.
 
 ## 6. Application controls
 
-- Strict input checks. Unknown fields are refused.
+- Unknown input fields are refused.
 - CSV import refuses spreadsheet formulas and oversized files.
 - SQL uses bound parameters.
-- Security headers, content policy, exact CORS list.
-- Rate limits. Proxy headers are trusted only from listed addresses.
+- Security headers, content policy, exact CORS list, rate limits. Proxy headers are trusted only from listed addresses.
 - Incoming webhooks are verified: a secret header for Telegram, an HMAC signature for WhatsApp and Twilio. Repeats are ignored.
 - Model files are checked with SHA-256.
 
@@ -82,28 +82,28 @@ Citizen text and past cases are data, not instructions. Model output with script
 
 - Only in `backend/.env` or the host's secret store. `.env.example` has names only.
 - Never in Git, logs, tickets or the frontend. Values that start with `NEXT_PUBLIC_` are public.
-- Change a shared key at once.
+- Replace leaked keys.
 
 ## 8. Audit
 
-`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production, also remove those rights from the application's database user (see checklist).
+`audit_logs` and `policy_decisions` have triggers that refuse update, delete and truncate. In production, also remove those rights from the application's database user.
 
 ## 9. Known gaps
 
 | Gap | Action |
 |---|---|
-| Complaint text is not encrypted by the application | Use disk encryption; consider field encryption |
+| Complaint text is not encrypted | Use disk encryption; consider field encryption |
 | Personal data is not removed before AI calls | Build before using a real provider |
 | No retention or deletion job | Define periods, add a job |
 | The access token is in the browser's session storage | Move to a secure, HTTP-only cookie |
 | `/docs` is open on every environment | Turn it off in production |
-| Web citizens have no sign-in, and app phone numbers are not proven | Add an SMS code |
+| Phone numbers of accounts are not proven | Add an SMS code |
 | Migrations do not enable row level security, so the Supabase Data API could expose tables | Turn it off and revoke grants ([DEPLOYMENT.md](DEPLOYMENT.md), section 6) |
-| No outside security test | Needed before launch |
+| No outside security test | Do before launch |
 
 ## 10. Rules for contributors
 
 1. Never weaken policy, masking or a failing security test.
-2. New endpoints need a role check and a department check, each with a test.
-3. New outgoing data (AI, webhooks, traces) needs a review of what it contains.
-4. Do not contact the email addresses or webhook IDs in the official files. They are placeholders.
+2. New endpoints need a tested role and department check.
+3. Review what new outgoing data (AI, webhooks, traces) contains.
+4. Never contact placeholder addresses or webhook IDs in official files.

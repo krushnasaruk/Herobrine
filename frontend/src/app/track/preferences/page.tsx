@@ -5,16 +5,12 @@ import { AppShell } from "@/components/AppShell";
 import { ListSkeleton, Notice } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { Language, NotificationPreferences } from "@/lib/types";
-
-const LANGUAGES: Array<[Language, string]> = [
-  ["en", "English"],
-  ["hi", "हिन्दी"],
-  ["mr", "मराठी"],
-];
+import { CITIZEN_LANGUAGES, useCitizenLanguage } from "@/lib/citizenLanguage";
+import { NotificationPreferences } from "@/lib/types";
 
 export default function CitizenPreferencesPage() {
   const { session, logout } = useAuth();
+  const { t } = useCitizenLanguage();
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -70,24 +66,25 @@ export default function CitizenPreferencesPage() {
   return (
     <AppShell
       allowedRoles={["student"]}
-      title="Alert settings"
-      subtitle="Choose your language and where we tell you about changes."
+      back={{ href: "/track/account", label: t("Account") }}
+      title={t("Alert settings")}
+      subtitle={t("Choose your language and where we tell you about changes.")}
     >
       {error && (
         <Notice tone="error" onRetry={prefs ? undefined : () => void loadPrefs()}>
-          {error}
+          {t(error)}
         </Notice>
       )}
-      {savedNotice && <Notice tone="success">{savedNotice}</Notice>}
+      {savedNotice && <Notice tone="success">{t(savedNotice)}</Notice>}
 
       {!prefs ? (
-        !error && <ListSkeleton rows={3} label="Loading your settings" />
+        !error && <ListSkeleton rows={3} label={t("Loading")} />
       ) : (
         <form onSubmit={handleSave} className="max-w-[680px] space-y-10 text-[16px]">
           <fieldset>
-            <legend className="mb-3 text-[22px] font-semibold tracking-[-0.025em]">Language of alerts</legend>
+            <legend className="mb-3 text-[22px] font-semibold tracking-[-0.025em]">{t("Language of alerts")}</legend>
             <div className="flex flex-wrap gap-3">
-              {LANGUAGES.map(([code, label]) => (
+              {CITIZEN_LANGUAGES.map(([code, label]) => (
                 <label key={code} className="choice" lang={code}>
                   <input
                     type="radio"
@@ -103,7 +100,7 @@ export default function CitizenPreferencesPage() {
           </fieldset>
 
           <fieldset>
-            <legend className="mb-1 text-[22px] font-semibold tracking-[-0.025em]">Where to tell you</legend>
+            <legend className="mb-1 text-[22px] font-semibold tracking-[-0.025em]">{t("Where to tell you")}</legend>
             {(
               [
                 ["in_app_enabled", "On this website", "Under Alerts, when you are signed in"],
@@ -119,15 +116,15 @@ export default function CitizenPreferencesPage() {
                   onChange={(e) => setPrefs({ ...prefs, [key]: e.target.checked })}
                 />
                 <span>
-                  <span className="font-semibold">{label}</span>
-                  <span className="block text-[16px] text-iron">{hint}</span>
+                  <span className="font-semibold">{t(label)}</span>
+                  <span className="block text-[16px] text-iron">{t(hint)}</span>
                 </span>
               </label>
             ))}
           </fieldset>
 
           <button type="submit" disabled={saving} className="btn btn-primary">
-            {saving ? "Saving" : "Save settings"}
+            {t(saving ? "Saving" : "Save settings")}
           </button>
         </form>
       )}

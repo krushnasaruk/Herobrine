@@ -29,7 +29,9 @@ def test_dev_login_is_off_by_default() -> None:
     assert res.status_code == 404
 
 
-@pytest.mark.parametrize("role", ["student", "officer", "supervisor", "admin"])
+@pytest.mark.parametrize(
+    "role", ["student", "officer", "supervisor", "admin", "authority_head", "collector"]
+)
 def test_dev_login_issues_a_working_session_for_each_role(role: str) -> None:
     with _client(enabled=True) as client:
         res = client.post("/api/v1/auth/dev-login", json={"role": role})

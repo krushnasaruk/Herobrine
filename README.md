@@ -18,6 +18,9 @@ This is a hackathon prototype on synthetic data. It is not an official governmen
 | Deadline risk and recurrence alerts | Yes, with an experimental model |
 | Citizen confirms or disputes; a dispute reopens the case | Yes |
 | Audit log of every AI decision, and a step-by-step view | Yes |
+| Collector and senior officer view, false-location checks | Yes |
+| All seven extensions, shown on `/features` | Yes, see the [compliance report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md) |
+| Sign in with Google | Needs a [client ID](docs/GOOGLE_SIGN_IN.md) |
 
 **Continuing development?** Open the [fresh-agent setup](docs/implementation/START_HERE.md), then read the [handoff](docs/implementation/HANDOFF.md) for the next task and the [status](docs/implementation/STATUS.md) for verified extension behavior.
 
@@ -39,7 +42,7 @@ flowchart LR
     Q -->|No| D
 ```
 
-More diagrams are in [docs/diagrams/](docs/diagrams/).
+More diagrams are in [docs/diagrams/](docs/diagrams/), and the tables in the [ER diagram](docs/ER-DIAGRAM.md).
 
 ## Run it locally
 
@@ -49,6 +52,10 @@ Follow the [local setup and checks](docs/implementation/START_HERE.md#local-envi
 
 For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEMO_PASSWORD` in `backend/.env`.
 
+On `/login`, open **Staff**, choose a role (officer, supervisor, senior officer, district collector, administrator) and a department, then enter that password.
+
+The API and the officers' app also take these user names with the same password:
+
 | Username | Role | Sees |
 |---|---|---|
 | `officer` | Officer | All departments |
@@ -57,13 +64,14 @@ For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEM
 | `supervisor` | Supervisor | All departments |
 | `supervisor_roads` | Supervisor | Public Works Department |
 | `supervisor_water` | Supervisor | Water Supply Department |
+| `authority_head`, `collector` | Senior officer, collector | Their area |
 | `admin` | Admin | Data loading, policy, AI runs |
 
-**Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The login page then shows one button for each role. Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.
+**Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The Staff tab then shows "Continue without a password". Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.
 
 If you change roles often, you may see "Too many requests". Raise `RATE_LIMIT_REQUESTS_PER_MINUTE` in `backend/.env`.
 
-Complaint tracking supports complaint-scoped chat OTP. The development portal also offers a demo citizen role when local dev login is enabled.
+Citizens make an account on `/login` with an email address or phone number, or track one complaint with a code.
 
 ## Mock APIs and data
 
