@@ -25,7 +25,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Verified
 
-- Backend: 468 unit (with `av` installed), 120 integration tests, `ruff` pass; one skipped. `mypy`: 9 errors from missing optional packages.
+- Backend: 468 unit (with `av` installed), 120 integration tests, `ruff` pass; one skipped. `mypy`: 9 errors, optional packages missing.
 - Frontend: types, lint, 14 tests, production build pass.
 - App: `flutter analyze`, 14 tests and the debug APK build pass.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
@@ -45,6 +45,6 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Next
 
-1. Finish the [automatic deployment](docs/DEPLOYMENT.md) setup (section 6); it has never run.
+1. Finish the [automatic deployment](docs/DEPLOYMENT.md) setup (section 6); never run yet.
 2. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 3. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.
