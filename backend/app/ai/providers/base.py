@@ -90,7 +90,14 @@ class ProviderStructuredResult(Generic[TModel]):
     prompt_version: str
 
 
-AITask = Literal["extract", "classify", "propose_action", "draft_resolution", "decode_proof"]
+AITask = Literal[
+    "extract",
+    "classify",
+    "propose_action",
+    "draft_resolution",
+    "decode_proof",
+    "compare_photos",
+]
 
 
 class AIModelProvider(Protocol):

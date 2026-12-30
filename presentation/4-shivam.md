@@ -16,7 +16,7 @@
 >
 > **Third: will it be late? A trained model looks at the type, the department and the workload, and warns before the deadline, not after it.** I want to be open: it is trained on made-up data, so today it shows the method. It must be trained again on real cases.
 >
-> **And when an officer says "done", we can ask for proof. The system warns if a photo was used before. A person makes the decision.**
+> **And when an officer says "done", we can ask for proof. The system warns if a photo was used before, cut out of another one, or taken somewhere else. A person makes the decision.**
 >
 > So the officer starts with answers instead of a pile of papers. Krushna will close.
 
@@ -126,7 +126,7 @@ That is true for e5. We rescale its scores, and never use the text score alone. 
 Past text is treated as data, instructions in it are removed, and sensitive cases show no text. The officer sees it only as support.
 
 **Can photo checking catch a fake photo?**
-It catches the same or nearly the same photo used again, and shows missing photo details as a hint. It cannot prove that a new photo is honest. That is why the citizen confirms.
+It catches the same photo used again, also from another case, a cut-out of it, a wrong time, and a place far away. The AI also says if two photos seem to show different places. Missing details are a question, not an accusation. It cannot prove that a new photo is honest. That is why the citizen confirms.
 
 **What if the prediction model is broken or missing?**
 The page says there is no estimate. It never invents a number. The model file is also checked for changes before it is loaded.

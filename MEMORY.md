@@ -26,6 +26,7 @@
 - Supabase allows 15 connections for all programs together; API 7, worker 3, bot 3.
 - Run `alembic upgrade head` before starting new code on any database.
 - e5 cannot separate two similar problems in one locality; no threshold fixes this, so an officer confirms.
+- `complaints.administrative_unit_id` stays empty when only text is given: storing the inferred area would lock officers out of evidence.
 - Changing the embedding provider needs `python -m app.historical.reindex`.
 - `student` is the stored role value for a citizen. Show "Citizen".
 - `ai_execution_traces.status` accepts five values only. Other values lose the trace, with just a log warning.

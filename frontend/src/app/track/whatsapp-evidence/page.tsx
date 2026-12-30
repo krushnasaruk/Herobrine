@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Notice } from "@/components/ui";
 import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
 import { apiFetch } from "@/lib/api";
+import { isConnectionError, useAutoResend } from "@/lib/autoResend";
 import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
 import type { PolicyAnswer, RuntimePolicyField } from "@/lib/types";
 
@@ -32,6 +33,7 @@ export default function WhatsAppEvidencePage() {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [waiting, setWaiting] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
   const [geoStatus, setGeoStatus] = useState("");
   const [dupCandidates, setDupCandidates] = useState<{ title?: string; incident_reference?: string; match_reason?: string }[]>([]);
@@ -87,11 +89,48 @@ export default function WhatsAppEvidencePage() {
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not complete the request. Try again.");
+      const lost = isConnectionError(err);
+      if (!lost) setWaiting(false);
+      setError(lost ? "No connection. Your draft is saved on this device." : err instanceof Error ? err.message : "Could not complete the request. Try again.");
     } finally {
       setBusy(false);
     }
   }
+
+  async function send() {
+    if (!draft || busy) return;
+    await run(async () => {
+      setStorageFailed(!(await saveOfflineDraft(STORE, draft)));
+      const registered = await apiFetch<{ complaint_id: string | null }>(PATH, {
+        token: draft.token,
+      });
+      if (registered.complaint_id) {
+        setReceipt(registered.complaint_id);
+        setDraft(null);
+        await removeOfflineDraft(STORE);
+        return;
+      }
+      for (const photo of draft.photos) {
+        await apiFetch(`${PATH}/evidence/${photo.id}`, {
+          method: "PUT", token: draft.token, body: photo.file,
+          headers: { "Content-Type": photo.file.type },
+        });
+      }
+      const result = await apiFetch<{ complaint_id: string }>(`${PATH}/confirm`, {
+        method: "POST", token: draft.token,
+        body: {
+          confirmed: true, category_code: draft.category, location: draft.location,
+          administrative_unit_id: draft.geography || null,
+          answers: Object.fromEntries(fields.map(({ field_id }) =>
+            [field_id, draft.answers[field_id]]).filter(([, value]) => value != null)),
+        },
+      });
+      setReceipt(result.complaint_id);
+      setDraft(null);
+      await removeOfflineDraft(STORE);
+    });
+  }
+  useAutoResend(Boolean(waiting && draft), send);
 
   if (!ready) return <main className="page-width py-10">Loading evidence draft…</main>;
 
@@ -99,6 +138,9 @@ export default function WhatsAppEvidencePage() {
     <main className="page-width space-y-5 py-10">
       <h1 className="text-3xl font-bold">WhatsApp complaint evidence</h1>
       {error && <Notice tone="error">{error}</Notice>}
+      {waiting && error && draft && (
+        <p role="status">Keep this page open. The complaint is sent by itself when you are back online.</p>
+      )}
       {storageFailed && !receipt && (
         <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
       )}
@@ -110,36 +152,8 @@ export default function WhatsAppEvidencePage() {
       ) : draft ? (
         <form className="max-w-xl space-y-4" onSubmit={(event) => {
           event.preventDefault();
-          void run(async () => {
-            setStorageFailed(!(await saveOfflineDraft(STORE, draft)));
-            const registered = await apiFetch<{ complaint_id: string | null }>(PATH, {
-              token: draft.token,
-            });
-            if (registered.complaint_id) {
-              setReceipt(registered.complaint_id);
-              setDraft(null);
-              await removeOfflineDraft(STORE);
-              return;
-            }
-            for (const photo of draft.photos) {
-              await apiFetch(`${PATH}/evidence/${photo.id}`, {
-                method: "PUT", token: draft.token, body: photo.file,
-                headers: { "Content-Type": photo.file.type },
-              });
-            }
-            const result = await apiFetch<{ complaint_id: string }>(`${PATH}/confirm`, {
-              method: "POST", token: draft.token,
-              body: {
-                confirmed: true, category_code: draft.category, location: draft.location,
-                administrative_unit_id: draft.geography || null,
-                answers: Object.fromEntries(fields.map(({ field_id }) =>
-                  [field_id, draft.answers[field_id]]).filter(([, value]) => value != null)),
-              },
-            });
-            setReceipt(result.complaint_id);
-            setDraft(null);
-            await removeOfflineDraft(STORE);
-          });
+          setWaiting(true);
+          void send();
         }}>
           <p className="whitespace-pre-wrap">{draft.description}</p>
           <label className="block">

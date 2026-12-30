@@ -415,6 +415,8 @@ class ComplaintService:
                     "Administrative hierarchy validation is not configured.",
                     code="hierarchy_not_configured",
                 )
+        elif self._routing_service is not None:
+            policy_taluka = await self._routing_service.infer_taluka(location)
 
         now = self._clock.now_utc()
         complaint_id = generate_complaint_id(issued_at=now)

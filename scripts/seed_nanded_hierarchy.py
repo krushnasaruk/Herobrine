@@ -56,6 +56,29 @@ NANDED_TALUKAS: tuple[str, ...] = (
     "Umri",
 )
 
+# Other spellings citizens use, so their text still finds the area.
+PLACE_ALIASES: dict[str, tuple[str, ...]] = {
+    "Ardhapur": ("अर्धापूर", "अर्धापुर"),
+    "Bhokar": ("भोकर",),
+    "Biloli": ("बिलोली",),
+    "Degloor": ("देगलूर", "Deglur"),
+    "Dharmabad": ("धर्माबाद",),
+    "Hadgaon": ("हदगाव", "हदगांव"),
+    "Himayatnagar": ("हिमायतनगर",),
+    "Kandhar": ("कंधार",),
+    "Kinwat": ("किनवट",),
+    "Loha": ("लोहा",),
+    "Mahur": ("माहूर", "माहुर"),
+    "Mudkhed": ("मुदखेड",),
+    "Mukhed": ("मुखेड",),
+    "Naigaon": ("नायगाव", "नायगांव"),
+    "Nanded": ("नांदेड", "नांदेड़"),
+    "Umri": ("उमरी",),
+    "Wazirabad": ("Vazirabad", "वजिराबाद", "वझिराबाद"),
+    "Shivaji Nagar": ("शिवाजी नगर", "शिवाजीनगर", "Shivajinagar"),
+    "CIDCO": ("सिडको",),
+}
+
 LOCALITY_SOURCE_VERSION = "nanded-official-localities-v1"
 
 # Column broad_location_locality of the official file. It spells one Nanded locality both
@@ -177,6 +200,7 @@ def build_synthetic_nanded_seed(
             f"{taluka_name} Taluka",
             AdministrativeUnitType.TALUKA,
             parent_id=district.id,
+            metadata={"aliases": list(PLACE_ALIASES[taluka_name])},
         )
         taluka_by_name[taluka_name] = taluka
         add_office(
@@ -277,7 +301,10 @@ def build_official_localities(
             is_active=True,
             is_synthetic=False,
             source_version=LOCALITY_SOURCE_VERSION,
-            metadata={"source": "datasets/official/mock_grievance_history.csv"},
+            metadata={
+                "source": "datasets/official/mock_grievance_history.csv",
+                **({"aliases": list(PLACE_ALIASES[name])} if name in PLACE_ALIASES else {}),
+            },
             created_at=ts,
             updated_at=ts,
         )

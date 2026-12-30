@@ -111,7 +111,7 @@ No complaint can be saved, and the system says so. On the website the text can b
 Complaints are still saved. The remaining steps run when it is back.
 
 **How do you test?**
-394 unit tests and 105 tests with a real test database, plus full runs through the browser, the website and a stand-in for Telegram.
+458 unit tests and 108 tests with a real test database, plus full runs through the browser, the website and a stand-in for Telegram.
 
 **What is your weakest point?**
 We have no accuracy measurement on a large, new set of complaints. After that, sensitive text going to an outside AI.

@@ -458,7 +458,11 @@ class PolicyService:
                 jurisdiction, taluka = await routing.extract_policy_geography(
                     record.administrative_unit_id,
                 )
-                taluka = taluka or (last.taluka if last is not None else None)
+                taluka = (
+                    taluka
+                    or (last.taluka if last is not None else None)
+                    or await routing.infer_taluka(record.location)
+                )
                 answers = old[1] if old else {}
                 result = bundle.evaluate(
                     category_code=record.category_code,

@@ -330,6 +330,19 @@ class ProactiveRecommendationRecord(BaseModel):
         return self
 
 
+class RecurrenceEpisode(BaseModel):
+    """One distinct incident behind a trend, with everything an officer needs to check it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reference: str
+    case_ids: tuple[str, ...]
+    report_count: int = Field(ge=1)
+    place: str | None = None
+    reported_at: datetime
+    repaired_at: datetime | None = None
+
+
 class RecurrenceTrendItem(BaseModel):
     """Explainable recurrence/trend aggregate grounded strictly in observed cases."""
 
@@ -348,6 +361,7 @@ class RecurrenceTrendItem(BaseModel):
     recent_episode_count: int = 0
     previous_episode_count: int = 0
     episode_references: tuple[str, ...] = ()
+    episodes: tuple[RecurrenceEpisode, ...] = ()
     preventive_inspection: str | None = None
     post_resolution_repeat_count: int = Field(ge=0)
     growth_ratio: float | None = None

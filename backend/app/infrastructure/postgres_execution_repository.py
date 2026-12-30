@@ -1,5 +1,6 @@
 """Persist complaint evidence and reviews within the complaint workflow transaction."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -10,10 +11,11 @@ from app.database.engine import DatabaseManager
 from app.database.tables import (
     complaint_execution_evidence_table as evidence,
 )
+from app.database.tables import complaint_incident_proofs_table as proofs
 from app.database.tables import (
     complaint_resolution_reviews_table as reviews,
 )
-from app.database.tables import complaints_table
+from app.database.tables import complaints_table, incident_complaints_table
 from app.models.execution import (
     DecideResolutionReview,
     EvidenceItem,
@@ -30,6 +32,20 @@ _evidence_metadata = (
     evidence.c.role,
     evidence.c.verification,
 )
+
+# Newest photos compared with a repair; older ones are out of reach of the reuse check.
+_REUSE_SCAN_LIMIT = 5000
+
+
+@dataclass(frozen=True, slots=True)
+class StoredPhoto:
+    """The digests of a photo saved with any complaint, without its content."""
+
+    complaint_id: str
+    department_code: str | None
+    sha256: str
+    visual_hash: str | None
+    sent_by_citizen: bool
 
 
 class PostgreSQLExecutionRepository:
@@ -76,6 +92,67 @@ class PostgreSQLExecutionRepository:
             if row is None:
                 return None
             return EvidenceItem.model_validate(row), bytes(row["content"]), str(row["uploaded_by"])
+
+    async def stored_photos(self, complaint_id: str) -> list[StoredPhoto]:
+        """Photos of unrelated complaints, and the citizen's own photos of this one.
+
+        Complaints in the same incident describe one problem and may share a repair photo.
+        """
+        links = incident_complaints_table
+        own_incidents = select(links.c.incident_id).where(links.c.complaint_id == complaint_id)
+        same_incident = select(links.c.complaint_id).where(links.c.incident_id.in_(own_incidents))
+        department = complaints_table.c.assigned_department_code
+        staff_photos = (
+            select(evidence.c.complaint_id, department, evidence.c.verification)
+            .join(complaints_table, complaints_table.c.complaint_id == evidence.c.complaint_id)
+            .where(
+                evidence.c.complaint_id != complaint_id,
+                evidence.c.complaint_id.not_in(same_incident),
+                evidence.c.media_type.in_(["image/jpeg", "image/png"]),
+            )
+            .order_by(evidence.c.uploaded_at.desc())
+            .limit(_REUSE_SCAN_LIMIT)
+        )
+        citizen_photos = (
+            select(
+                proofs.c.complaint_id,
+                department,
+                proofs.c.sha256,
+                proofs.c.decoded_analysis["technical"]["visual_hash"].astext,
+            )
+            .join(complaints_table, complaints_table.c.complaint_id == proofs.c.complaint_id)
+            .where(
+                proofs.c.media_kind == "photo",
+                (proofs.c.complaint_id == complaint_id)
+                | proofs.c.complaint_id.not_in(same_incident),
+            )
+            .order_by(proofs.c.uploaded_at.desc())
+            .limit(_REUSE_SCAN_LIMIT)
+        )
+        async with self._db.session_scope() as (session, _):
+            staff_rows = (await session.execute(staff_photos)).all()
+            citizen_rows = (await session.execute(citizen_photos)).all()
+        return [
+            StoredPhoto(case, code, print_["sha256"], print_.get("visual_hash"), False)
+            for case, code, print_ in staff_rows
+            if print_
+        ] + [StoredPhoto(case, code, sha, look, True) for case, code, sha, look in citizen_rows]
+
+    async def original_photo(self, complaint_id: str) -> bytes | None:
+        """The citizen's first photo of the problem, as its small preview."""
+        query = (
+            select(proofs.c.preview_jpeg)
+            .where(
+                proofs.c.complaint_id == complaint_id,
+                proofs.c.media_kind == "photo",
+                proofs.c.preview_jpeg.is_not(None),
+            )
+            .order_by(proofs.c.uploaded_at)
+            .limit(1)
+        )
+        async with self._db.session_scope() as (session, _):
+            preview = await session.scalar(query)
+        return bytes(preview) if preview is not None else None
 
     async def save_evidence(
         self,

@@ -1,7 +1,10 @@
 """Staff evidence and verification before a citizen receives the proposed fix."""
 
+import asyncio
 from uuid import UUID
 
+from app.ai.photo_comparison import compare_repair_photos
+from app.ai.providers.base import AIModelProvider
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
@@ -28,7 +31,15 @@ from app.services.authorization_service import (
     HierarchicalAuthorizationService,
 )
 from app.services.complaint_workflow_service import ComplaintWorkflowService
-from app.services.evidence_assessment import assess, fingerprint
+from app.services.evidence_assessment import (
+    PairChecks,
+    ReusedPhoto,
+    assess,
+    fingerprint,
+    has_detail,
+    is_crop_of_other,
+    is_near_copy,
+)
 from app.services.policy_service import PolicyService
 
 _FILE_SIGNATURES = {
@@ -50,7 +61,9 @@ class ComplaintExecutionService:
         audit: AuditSink,
         clock: Clock,
         policy_service: PolicyService,
+        photo_ai: AIModelProvider | None = None,
     ) -> None:
+        self._photo_ai = photo_ai
         self._db = db
         self._repo = PostgreSQLExecutionRepository(db)
         self._workflow = workflow
@@ -199,6 +212,86 @@ class ComplaintExecutionService:
             await self._record(actor, complaint_id, "resolution_evidence_added", evidence_id)
             return item
 
+    @staticmethod
+    def _latest_pair(items: list[EvidenceItem]) -> tuple[EvidenceItem, EvidenceItem] | None:
+        """The photos that assess() compares: the newest of each kind."""
+        newest = {item.role: item for item in items if item.verification is not None}
+        before, after = newest.get("repair_before"), newest.get("repair_after")
+        return (before, after) if before is not None and after is not None else None
+
+    async def _check_pair(
+        self, actor: ActorContext, complaint_id: str
+    ) -> tuple[tuple[UUID, UUID], PairChecks] | None:
+        """Run the slow picture checks before the review's transaction opens."""
+        async with self._db.read_session():
+            record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
+            pair = self._latest_pair(await self._repo.list_evidence(complaint_id))
+            if pair is None:
+                return None
+            before, after = pair
+            files = [
+                await self._repo.read_evidence(complaint_id, item.evidence_id) for item in pair
+            ]
+            if files[0] is None or files[1] is None:
+                return None
+            contents = (files[0][1], files[1][1])
+            stored = await self._repo.stored_photos(complaint_id)
+            original = await self._repo.original_photo(complaint_id)
+            # Photos of protected cases never leave for the vision model.
+            ask_ai = (
+                self._photo_ai is not None
+                and self._photo_ai.provider_name != "mock"
+                and not await self._workflow.is_protected_case(complaint_id)
+            )
+        reused = []
+        for item in (before, after):
+            mark = item.verification
+            if mark is None:
+                continue
+            for photo in stored:
+                exact = photo.sha256 == mark.sha256
+                alike = (
+                    mark.visual_hash is not None
+                    and photo.visual_hash is not None
+                    and has_detail(mark.visual_hash)
+                    and (int(mark.visual_hash, 16) ^ int(photo.visual_hash, 16)).bit_count() <= 4
+                )
+                if not exact and not alike:
+                    continue
+                own = photo.complaint_id == complaint_id
+                shown = (
+                    not own
+                    and photo.department_code is not None
+                    and photo.department_code == record.assigned_department_code
+                )
+                reused.append(
+                    ReusedPhoto(
+                        role=item.role,
+                        exact=exact,
+                        source="original_complaint" if own else "another_case",
+                        complaint_id=photo.complaint_id if shown else None,
+                    )
+                )
+        same_file = contents[0] == contents[1]
+        crop = not same_file and await asyncio.to_thread(is_crop_of_other, *contents)
+        near_copy = same_file or await asyncio.to_thread(is_near_copy, *contents)
+        comparison = None
+        if ask_ai and self._photo_ai is not None and not same_file:
+            comparison = await compare_repair_photos(
+                self._photo_ai,
+                before=contents[0],
+                after=contents[1],
+                original=original,
+                category_label=record.category_label,
+            )
+        return (before.evidence_id, after.evidence_id), PairChecks(
+            crop_match=crop,
+            near_copy=near_copy,
+            reused=reused[:6],
+            comparison=comparison,
+            comparison_expected=ask_ai and not same_file,
+        )
+
     async def submit(
         self,
         actor: ActorContext,
@@ -206,6 +299,9 @@ class ComplaintExecutionService:
         review_id: UUID,
         payload: SubmitResolutionReview,
     ) -> ResolutionReview:
+        known = await self._repo.get_review(complaint_id)
+        waiting = known is not None and known.decision is None
+        checked = None if waiting else await self._check_pair(actor, complaint_id)
         async with self._db.transaction():
             await self._repo.lock_complaint(complaint_id)
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
@@ -226,7 +322,17 @@ class ComplaintExecutionService:
             if not items:
                 raise ConflictError("Upload at least one evidence file before requesting review.")
             effective = await self._policy.case_runtime(complaint_id)
-            assessment = assess(items, effective.evidence_mode if effective else "existing")
+            pair = self._latest_pair(items)
+            # A photo added in the meantime was not part of the checks above.
+            current = pair is not None and checked is not None and (
+                checked[0] == (pair[0].evidence_id, pair[1].evidence_id)
+            )
+            assessment = assess(
+                items,
+                effective.evidence_mode if effective else "existing",
+                checks=checked[1] if checked is not None and current else None,
+                reported_at=record.created_at,
+            )
             if assessment.missing:
                 raise ValidationAppError(
                     "Add the evidence required by the active policy.",

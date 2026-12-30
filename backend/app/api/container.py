@@ -276,6 +276,8 @@ def build_agent_services(
         realtime_broker=realtime_broker,
         workflow=work_tasks,
         policy_service=policy_service,
+        notifications=notification_service,
+        complaints=complaint_repository,
     )
     tools = AgentToolRegistry(
         complaint_repo=complaint_repository,
@@ -720,6 +722,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
                 notification_service,
                 audit_sink,
                 clock,
+                routing_service,
             )
             if database_manager
             else None

@@ -62,7 +62,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 - App photos and votes: [COMMUNITY.md](COMMUNITY.md). Neighbours never see place, reporter, complaint ID or sensitive cases.
 - Raw complaint text, names and contacts stay out of audits, traces or prediction features.
 - The public trace never shows reasons or actor IDs, because typed reasons can hold personal data. It lists approved actions only.
-- A real AI provider receives complaint text. Before enabling one: choose one that does not train on the data, say so in the privacy notice, and remove names and phone numbers (**not built yet**).
+- A real AI provider receives complaint text and photos, but no repair photos of protected cases. Before real use: one that does not train on data, a privacy notice, removed names (**not built yet**).
 - Uploaded audio is deleted after transcription. We record no calls, but Twilio processes the audio.
 - SMS holds only a title and complaint ID, or a code.
 - Use synthetic data only in tests and demos.

@@ -7,6 +7,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from app.core.errors import (
@@ -21,6 +22,7 @@ from app.database.engine import NoOpTransactionManager, TransactionManager
 from app.infrastructure.work_order_repository import SIMULATED_ENDPOINT_PREFIX
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
+from app.interfaces.complaint import ComplaintRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.work_orders import (
     WebhookDispatcher,
@@ -30,7 +32,7 @@ from app.interfaces.work_orders import (
 )
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType, Role
+from app.models.enums import ActorType, NotificationChannel, NotificationEventType, Role
 from app.realtime.broker import RealtimeEventBroker
 from app.schemas.work_orders import (
     ChangeWorkTask,
@@ -41,6 +43,9 @@ from app.schemas.work_orders import (
 )
 from app.services.policy_service import PolicyService
 from app.services.work_order_workflow import WorkOrderWorkflow
+
+if TYPE_CHECKING:
+    from app.notifications.service import UnifiedNotificationService
 
 WORK_ORDER_EVENT = "work_order_dispatched"
 _DEFAULT_DEADLINE = timedelta(days=7)
@@ -74,7 +79,11 @@ class WorkOrderService:
         realtime_broker: RealtimeEventBroker | None = None,
         workflow: WorkOrderWorkflow | None = None,
         policy_service: PolicyService | None = None,
+        notifications: UnifiedNotificationService | None = None,
+        complaints: ComplaintRepository | None = None,
     ) -> None:
+        self._notifications = notifications
+        self._complaints = complaints
         self._repo = repository
         self._dispatcher = dispatcher
         self._master_repo = master_repo
@@ -131,6 +140,11 @@ class WorkOrderService:
             else f"{SIMULATED_ENDPOINT_PREFIX}webhook/{department_code.upper()}"
         )
         simulated = endpoint.startswith(SIMULATED_ENDPOINT_PREFIX)
+        owner = payload.assigned_officer_id
+        if owner is None and complaint.assigned_department_code in {None, department_code}:
+            owner = complaint.assigned_officer_id
+        if owner is None and self._workflow is not None:
+            owner = await self._workflow.find_owner(department_code)
         order_id = uuid4()
         reference = f"WO-{now.year}-{order_id.hex[:8].upper()}"
         # Scoped to the complaint, so the same key on another one never reveals or blocks it.
@@ -156,9 +170,7 @@ class WorkOrderService:
                         work_order_ref=reference,
                         complaint_id=cid,
                         department_code=department_code,
-                        assigned_officer_id=(
-                            payload.assigned_officer_id or complaint.assigned_officer_id
-                        ),
+                        assigned_officer_id=owner,
                         title=payload.title.strip(),
                         instructions=payload.instructions.strip(),
                         status="created",
@@ -349,7 +361,30 @@ class WorkOrderService:
         """Move one field task forward under the task rules."""
         if self._workflow is None:
             raise ServiceUnavailableError("Task plans require PostgreSQL persistence.")
-        return await self._workflow.change(task_id, actor, payload)
+        async with self._tx.transaction():
+            state = await self._workflow.change(task_id, actor, payload)
+            if payload.action == "transfer" and state.transfer_frozen:
+                await self._alert_senior(task_id, state)
+            return state
+
+    async def _alert_senior(self, task_id: UUID, state: TaskState) -> None:
+        """Tell the person who must now decide that a task keeps coming back."""
+        if self._notifications is None or self._complaints is None or self._workflow is None:
+            return
+        complaint = await self._complaints.get_by_id(await self._workflow.complaint_of(task_id))
+        if complaint is None:
+            return
+        await self._notifications.notify_event(
+            event_type=NotificationEventType.ESCALATION,
+            recipient_user_ref=state.assigned_officer_id or "senior-officer-queue",
+            originating_channel=complaint.originating_channel,
+            complaint_id=complaint.complaint_id,
+            category_code=complaint.category_code,
+            department_code=state.department_code,
+            idempotency_prefix=f"task-loop:{task_id}",
+            target_channels=(NotificationChannel.IN_APP,),
+            force_sensitive_redaction=True,
+        )
 
     async def list_deliveries(
         self,

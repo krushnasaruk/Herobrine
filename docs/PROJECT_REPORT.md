@@ -8,7 +8,7 @@ TakrarSetu is a complaint system for Nanded district. A citizen describes a prob
 
 - **Working now, on our own computer:** website, officer dashboard, Telegram bot, six agents, background worker, Supabase database.
 - **AI model:** Gemini 3.5 Flash-Lite. It replaced the local model Qwen, whose code has been removed.
-- **Tests:** 394 unit tests and 105 database tests pass.
+- **Tests:** 458 unit tests and 108 database tests pass.
 - **Not done:** hosting, real department connections, a large accuracy test. All data is made up.
 - **Not saved in Git yet:** the six-agent work and the last fixes (78 changed files and 44 new ones before this report).
 
@@ -27,7 +27,8 @@ TakrarSetu is a complaint system for Nanded district. A citizen describes a prob
 | 30 Dec | HackFusion extensions | Unknown-Shiva |
 | 30 Dec | Phone calls, voice agent, citizen community, Cloudflare setup, phone app | pranavms09 |
 | 30 Dec | 35 extension tasks, repairs and audits | samyy45 |
-| 30 Dec | Six agents connected, all branches merged, database upgraded, Gemini connected, full tests | not committed yet |
+| 30 Dec | Six agents connected, all branches merged, database upgraded, Gemini connected, full tests | PR #7, merged |
+| 30 Dec | Missing parts of the seven extensions, demo staff | not committed yet |
 
 The commits named "Your GitHub Username" came from a computer where Git had no name set.
 
@@ -73,7 +74,7 @@ Steps 2 to 6 run as a saved job (`backend/app/ai/orchestration/post_submission.p
 - Case list and case page with AI suggestion, rule decision, similar cases, duplicates, risk of being late, mood and work orders.
 - Take a case, ask the citizen, add notes, move, escalate, propose a fix.
 - Citizen proof: a photo, video or voice note through Telegram or the web. The model describes it, and officers get a summary report. Protected cases show no story there.
-- Evidence: before and after photos or a work note, warnings for reused photos, supervisor review.
+- Evidence: before and after photos or a work note, warnings for reused photos, cut-outs, wrong time or place, a short text on what changed, supervisor review.
 - Several departments on one case, with tasks that wait for each other.
 - Pages for incidents, departments and AI steps. Live updates without reloading.
 
@@ -97,11 +98,11 @@ Steps 2 to 6 run as a saved job (`backend/app/ai/orchestration/post_submission.p
 |---|---|---|
 | 1 | Change rules while running (V2, V3, V4) | Works. The four faulty files are refused. Not loaded in our real database |
 | 2 | Harmful or tricky input | Works for text. Text inside pictures is not read |
-| 3 | Tasks across departments, hand-off loops | Works. Staff can hand over a task, and a repeated back-and-forth stops for a supervisor |
-| 4 | Checking field evidence | Reused photos and missing details are flagged. A new false photo cannot be proven |
-| 5 | Silent citizens, offline, WhatsApp | Reminders and offline work. WhatsApp only with a stand-in |
+| 3 | Tasks across departments, hand-off loops | Works. Staff can hand over a task, and a repeated back-and-forth stops and alerts a supervisor. Every task has an owner |
+| 4 | Checking field evidence | Reused photos (also from other cases), cut-outs, other places and missing details are flagged. A new false photo cannot be proven |
+| 5 | Silent citizens, offline, WhatsApp | Reminders work, and a report written offline is sent by itself later. WhatsApp only with a stand-in |
 | 6 | Problems that come back | Works, suggests an inspection |
-| 7 | Reopening and escalation | Works in tests. The real database has no people assigned to the higher levels |
+| 7 | Reopening and escalation | Works in tests. The real database has made-up staff for each level. It needs policy V2 |
 
 ## 7. The last round of work
 
@@ -138,15 +139,15 @@ Steps 2 to 6 run as a saved job (`backend/app/ai/orchestration/post_submission.p
 
 | Check | Result |
 |---|---|
-| Unit tests | 394 passed |
-| Tests with a real test database | 105 passed |
-| Website: types, style, 13 tests, build | Passed |
+| Unit tests | 458 passed |
+| Tests with a real test database | 108 passed |
+| Website: types, style, 14 tests, build | Passed |
 | Full run with Gemini, intake | 17 of 17 |
 | Full run with Gemini, dashboard and agents | 30 of 30 |
 | Full run with Gemini, browser | 14 of 14. An earlier run failed 2 checks because it hit the request limit |
 | Wrong AI key or no connection | Falls back to choosing the type by hand |
 
-The full runs used a temporary database and a stand-in for Telegram. The database tests passed before the switch to Gemini and were not repeated after it.
+The full runs used a temporary database and a stand-in for Telegram. The database tests were repeated after the last changes.
 
 **The required scenarios**
 
@@ -165,7 +166,7 @@ The full runs used a temporary database and a stand-in for Telegram. The databas
 | **Gemini key must be replaced** | It was shown in a session log |
 | **Sensitive complaints go to Gemini** | Names and the story are included. To be decided. Use made-up complaints until then |
 | **No large accuracy test** | 11 examples are not enough. Our target is 85% |
-| **No people in the office hierarchy** | A late case may have no authority head. The script `scripts/seed_nanded_hierarchy.py` adds offices, not people |
+| **Only made-up people in the office hierarchy** | `scripts/seed_demo_staff.py` adds demo staff. Real officers must be entered before real use |
 | Nothing is hosted | Everything runs on one laptop |
 | Department messages are simulated | No real office receives them |
 | WhatsApp and phone calls | Need paid or approved accounts |
