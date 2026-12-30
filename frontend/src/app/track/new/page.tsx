@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { Field, Notice } from "@/components/ui";
 import { readOfflineDraft, removeOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
+import { isConnectionError, useAutoResend } from "@/lib/autoResend";
 import { PolicyQuestionInputs } from "@/components/PolicyQuestions";
 import type { PolicyAnswer, RuntimePolicyField } from "@/lib/types";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -123,12 +124,14 @@ export default function CitizenSubmitGrievancePage() {
 
   const [restoredDraftKey, setRestoredDraftKey] = useState("");
   const [storageFailed, setStorageFailed] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [chatWaiting, setChatWaiting] = useState(false);
   const offlineKey = `web-report:${session?.actorId || "anonymous"}`;
   useEffect(() => {
     let active = true;
     void readOfflineDraft<{
       description: string; location: string; category: string;
-      submissionKey: string; reviewStep?: boolean;
+      submissionKey: string; reviewStep?: boolean; waiting?: boolean;
       policyAnswers?: Record<string, PolicyAnswer>;
       language?: FormLanguage; urgency?: (typeof URGENCY)[number][0];
     }>(offlineKey).then((saved) => {
@@ -139,6 +142,8 @@ export default function CitizenSubmitGrievancePage() {
         setCategoryCode(saved.category);
         submissionKey.current = saved.submissionKey;
         setReviewStep(Boolean(saved.reviewStep && saved.submissionKey));
+        // The citizen already pressed "Send report" before the connection was lost.
+        setWaiting(Boolean(saved.waiting && saved.reviewStep && saved.submissionKey));
         setPolicyAnswers(saved.policyAnswers ?? {});
         setLanguage(saved.language ?? "en");
         setUrgency(saved.urgency ?? "normal");
@@ -154,13 +159,13 @@ export default function CitizenSubmitGrievancePage() {
     let active = true;
     void saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode,
-      submissionKey: submissionKey.current, reviewStep, policyAnswers, language, urgency,
+      submissionKey: submissionKey.current, reviewStep, policyAnswers, language, urgency, waiting,
     }).then((saved) => {
       if (active) setStorageFailed(!saved);
     });
     return () => { active = false; };
   }, [restoredDraftKey, offlineKey, description, location, categoryCode, reviewStep,
-    created, policyAnswers, language, urgency]);
+    created, policyAnswers, language, urgency, waiting]);
 
   useEffect(() => {
     if (!token) return;
@@ -244,6 +249,7 @@ export default function CitizenSubmitGrievancePage() {
         },
       });
       setChatState(res);
+      setChatWaiting(false);
       setEditing(null);
       if (action === "reset") {
         setChatMessages([{ role: "assistant", text: res.reply }]);
@@ -258,7 +264,14 @@ export default function CitizenSubmitGrievancePage() {
         });
       }
     } catch (err) {
-      if (action === "message") setChatInput(msg);
+      if (action === "message") {
+        setChatInput(msg);
+        // Show the message once: it is back in the input for the citizen to send again.
+        setChatMessages((prev) => prev.slice(0, -1));
+      }
+      const lost = action === "confirm" && isConnectionError(err);
+      setChatWaiting(lost);
+      if (lost) return;
       setError(err instanceof ApiError ? err.message : "Chat intake request failed.");
     } finally {
       setBusy(false);
@@ -314,19 +327,23 @@ export default function CitizenSubmitGrievancePage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.accessToken) return;
     if (!reviewStep) {
       submissionKey.current ||= newSubmissionKey();
       setReviewStep(true);
       return;
     }
+    void sendReport();
+  };
+
+  const sendReport = async () => {
+    if (!session?.accessToken || busy) return;
     setBusy(true);
     setError(null);
     setStorageFailed(!(await saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode, submissionKey: submissionKey.current,
-      reviewStep, policyAnswers, language, urgency,
+      reviewStep, policyAnswers, language, urgency, waiting: true,
     })));
     try {
       // The agents read the saved text in the background, so the citizen never waits for the AI.
@@ -348,14 +365,22 @@ export default function CitizenSubmitGrievancePage() {
           idempotency_key: submissionKey.current,
         }),
       });
+      setWaiting(false);
       setCreated(res);
       void removeOfflineDraft(offlineKey);
     } catch (err) {
+      const lost = isConnectionError(err);
+      setWaiting(lost);
+      if (lost) return;
       setError(err instanceof ApiError ? err.message : "Your report was not sent. Nothing you wrote is lost. Please try again.");
     } finally {
       setBusy(false);
     }
   };
+
+  // The same key or chat makes a repeat return the first complaint, never a second one.
+  useAutoResend(waiting && !created && Boolean(token), sendReport);
+  useAutoResend(chatWaiting && !created && Boolean(token), () => sendChatAction("confirm"));
 
   if (created) {
     return (
@@ -416,6 +441,12 @@ export default function CitizenSubmitGrievancePage() {
     >
       {storageFailed && (
         <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
+      )}
+      {(waiting || chatWaiting) && (
+        <p role="status" className="mb-5 rounded border border-brand-200 bg-brand-50 p-4 text-[17px]">
+          No connection. Your report is saved on this device and is sent by itself when you are
+          back online. Keep this page open, or open it again later.
+        </p>
       )}
       {error && <Notice tone="error">{error}</Notice>}
 

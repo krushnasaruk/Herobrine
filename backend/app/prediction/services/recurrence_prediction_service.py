@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError
+from app.core.security import redact_contact_details
 from app.database.engine import NoOpTransactionManager, TransactionManager
 from app.interfaces.clock import Clock
 from app.interfaces.hierarchy import HierarchyRepository
@@ -20,9 +21,16 @@ from app.interfaces.historical import HistoricalRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.prediction import PredictionRepository
 from app.models.enums import ComplaintStatus
+from app.models.hierarchy import AdministrativeUnitType
 from app.models.historical import ResolutionStatus
-from app.models.prediction import DepartmentWorkloadMetrics, RecurrenceTrendItem, RiskLevel
+from app.models.prediction import (
+    DepartmentWorkloadMetrics,
+    RecurrenceEpisode,
+    RecurrenceTrendItem,
+    RiskLevel,
+)
 from app.prediction.features.extractor import SYNTHETIC_CATEGORY_DEPARTMENT, resolve_sla_target_days
+from app.services.area_inference import infer_area
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -214,6 +222,22 @@ class RecurrencePredictionService:
         for alias in ambiguous_aliases:
             unit_by_alias.pop(alias, None)
 
+        # Most citizens only write where it is. Protected cases keep their place private.
+        inferred = {
+            case.complaint_id: area
+            for case in complaints
+            if case.administrative_unit_id is None
+            and (area := infer_area(case.location, units)) is not None
+        }
+        if inferred:
+            async with self._tx.read_session():
+                contexts = await self._batch_policy_contexts(list(inferred))
+            inferred = {
+                case_id: area
+                for case_id, area in inferred.items()
+                if (context := contexts.get(case_id)) is None or not context.sensitive
+            }
+
         # Track (category_code, area_id) and category aggregates cleanly.
         recent_loc: Counter[tuple[str, str]] = Counter()
         prev_loc: Counter[tuple[str, str]] = Counter()
@@ -225,6 +249,11 @@ class RecurrencePredictionService:
         recent_reports: Counter[tuple[str, str]] = Counter()
         prior_reports: Counter[tuple[str, str]] = Counter()
         evidence_ids: dict[tuple[str, str], list[str]] = {}
+        repaired_first: dict[tuple[str, str], str] = {}
+        members: dict[str, list[str]] = defaultdict(list)
+        reported: list[tuple[str, datetime]] = []
+        places: dict[str, str] = {}
+        shown_as: dict[str, str] = {}
         events: dict[str, tuple[str, str | None, str | None, datetime, datetime | None]] = {}
 
         def observe(
@@ -235,15 +264,13 @@ class RecurrencePredictionService:
             jurisdiction: str | None,
             reported_at: datetime,
             resolved_at: datetime | None,
+            case_id: str,
         ) -> None:
-            if area_id is not None:
-                key = (category, area_id)
-                if area_label and key not in area_labels:
-                    area_labels[key] = area_label
-                if reported_at >= recent_start:
-                    recent_reports[key] += 1
-                elif reported_at >= prev_start:
-                    prior_reports[key] += 1
+            if area_id is not None and area_label:
+                area_labels.setdefault((category, area_id), area_label)
+                places.setdefault(identifier, area_label)
+            members[identifier].append(case_id)
+            reported.append((identifier, reported_at))
             prior = events.get(identifier)
             if prior:
                 repair_dates = [date for date in (prior[4], resolved_at) if date is not None]
@@ -255,7 +282,7 @@ class RecurrencePredictionService:
         for history in hist_cases:
             if history.is_sensitive:
                 continue
-            reported = _ensure_utc(history.reported_at)
+            history_reported = _ensure_utc(history.reported_at)
             locality = self._normalize_locality(history.locality)
             area_id: str | None = None
             area_label: str | None = None
@@ -271,15 +298,17 @@ class RecurrencePredictionService:
                 ResolutionStatus.RESOLVED,
                 ResolutionStatus.CLOSED,
             }
-            history_ref = getattr(history, "historical_case_id", str(reported))
+            history_ref = str(getattr(history, "historical_case_id", history_reported))
+            shown_as[f"history:{history_ref}"] = history_ref
             observe(
                 f"history:{history_ref}",
                 history.category_code.lower(),
                 area_id,
                 area_label,
                 history.jurisdiction,
-                reported,
+                history_reported,
                 _ensure_utc(history.resolved_at) if resolved and history.resolved_at else None,
+                history_ref,
             )
 
         for case in complaints:
@@ -291,6 +320,15 @@ class RecurrencePredictionService:
             if case.administrative_unit_id and case.administrative_unit_id in area_names:
                 case_area_id = f"unit:{case.administrative_unit_id}"
                 case_area_label = area_names[case.administrative_unit_id]
+            elif (area := inferred.get(case.complaint_id)) is not None:
+                case_area_id = f"unit:{area.unit.id}"
+                case_area_label = area.unit.name
+                if area.unit.unit_type is AdministrativeUnitType.TALUKA and area.place_words:
+                    # A whole taluka is too wide: two streets in it are not one hotspot.
+                    case_area_id += f":{' '.join(area.place_words)}"
+                    case_area_label = redact_contact_details(case.location)[:120]
+            if incident is not None:
+                shown_as[identifier] = incident.incident_reference
             confirmed = (
                 case.status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED}
                 and case.citizen_resolution_confirmed_at is not None
@@ -310,7 +348,17 @@ class RecurrencePredictionService:
                 incident.jurisdiction if incident else None,
                 _ensure_utc(case.created_at),
                 case.citizen_resolution_confirmed_at if confirmed else None,
+                case.complaint_id,
             )
+
+        for identifier, reported_at in reported:
+            episode_category, episode_area = events[identifier][:2]
+            if episode_area is None:
+                continue
+            if reported_at >= recent_start:
+                recent_reports[episode_category, episode_area] += 1
+            elif reported_at >= prev_start:
+                prior_reports[episode_category, episode_area] += 1
 
         total_recent = 0
         total_prev = 0
@@ -338,6 +386,7 @@ class RecurrencePredictionService:
                 previous = resolved_loc_dates.get(key)
                 if previous is None or resolved_at < previous:
                     resolved_loc_dates[key] = resolved_at
+                    repaired_first[key] = identifier
 
         limitations: list[str] = [
             "Statistical trend summaries describe observed volumes and never prove root cause."
@@ -350,7 +399,11 @@ class RecurrencePredictionService:
         keys = set(recent_loc.keys()) | set(prev_loc.keys())
         trend_items: list[RecurrenceTrendItem] = []
 
-        for key in sorted(keys, key=lambda k: (-(recent_loc[k] + post_res_repeats[k]), k)):
+        # A problem that came back after a repair matters more than a busy week.
+        for key in sorted(
+            keys,
+            key=lambda k: (not post_res_repeats[k], -(recent_loc[k] + post_res_repeats[k]), k),
+        ):
             cat, area_id = key
             loc = area_labels.get(key, area_id)
             r_cnt = recent_loc[key]
@@ -364,7 +417,19 @@ class RecurrencePredictionService:
             if sufficient:
                 growth = round(r_cnt / max(1, p_cnt), 2)
 
+            cited = evidence_ids.get(key, [])
+            repair = repaired_first.get(key)
+            if rep_cnt > 0 and repair is not None and repair not in cited:
+                # The repaired incident is half of the pattern, however long ago it was.
+                cited = [repair, *cited]
+            cited = cited[:12]
+
             item_lims: list[str] = []
+            if rep_cnt > 0:
+                item_lims.append(
+                    "Reports after a repair suggest a recurring problem. They do not prove the "
+                    "cause, and the places may differ slightly. An officer should inspect first."
+                )
             if not sufficient:
                 item_lims.append(
                     f"Insufficient samples ({r_cnt + p_cnt} < {min_samples}); direction omitted."
@@ -411,7 +476,18 @@ class RecurrencePredictionService:
                     previous_report_count=prior_reports[key],
                     recent_episode_count=r_cnt,
                     previous_episode_count=p_cnt,
-                    episode_references=tuple(evidence_ids.get(key, [])[:12]),
+                    episode_references=tuple(cited),
+                    episodes=tuple(
+                        RecurrenceEpisode(
+                            reference=shown_as.get(identifier, identifier),
+                            case_ids=tuple(members[identifier][:12]),
+                            report_count=len(members[identifier]),
+                            place=places.get(identifier),
+                            reported_at=events[identifier][3],
+                            repaired_at=events[identifier][4],
+                        )
+                        for identifier in cited
+                    ),
                     preventive_inspection=(
                         "Ask an officer to inspect the recurring asset and verify possible causes."
                         if rep_cnt > 0

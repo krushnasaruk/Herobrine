@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import RowMapping, and_, insert, or_, select, update
+from sqlalchemy import RowMapping, and_, func, insert, or_, select, update
 
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
 from app.core.security import ActorContext
@@ -31,6 +31,38 @@ class WorkOrderWorkflow:
     def __init__(self, db: DatabaseManager, clock: Clock) -> None:
         self._db = db
         self._clock = clock
+
+    async def find_owner(self, department_code: str, *, supervisor: bool = False) -> str | None:
+        """Pick the department's available officer with the fewest open tasks.
+
+        Supervisors come last for ordinary work and are the only choice when one must step in.
+        """
+        officers = department_officers_table
+        open_tasks = (
+            select(func.count())
+            .select_from(orders)
+            .where(
+                orders.c.assigned_officer_id == officers.c.officer_id,
+                orders.c.status.notin_(["completed", "cancelled"]),
+            )
+            .correlate(officers)
+            .scalar_subquery()
+        )
+        query = select(officers.c.officer_id).where(
+            officers.c.department_code == department_code.strip().lower(),
+            officers.c.is_active.is_(True),
+        )
+        if supervisor:
+            query = query.where(officers.c.is_supervisor.is_(True)).order_by(
+                officers.c.is_available.desc(), officers.c.officer_id
+            )
+        else:
+            query = query.where(officers.c.is_available.is_(True)).order_by(
+                officers.c.is_supervisor, open_tasks, officers.c.officer_id
+            )
+        async with self._db.session_scope() as (session, _):
+            owner: str | None = await session.scalar(query.limit(1))
+        return owner
 
     async def open_plan(
         self, complaint_id: str, *, incident_id: UUID | None, mandatory: bool
@@ -81,6 +113,9 @@ class WorkOrderWorkflow:
             raise ConflictError(
                 "Complete all mandatory work orders first.", code="tasks_incomplete"
             )
+
+    async def complaint_of(self, task_id: UUID) -> str:
+        return str((await self._get(task_id))["complaint_id"])
 
     async def get_state(self, task_id: UUID, actor: ActorContext) -> TaskState:
         async with self._db.read_session():
@@ -248,21 +283,14 @@ class WorkOrderWorkflow:
                         and previous["action"] == "transfer"
                         and (previous["previous_department"] == target)
                     ):
-                        senior = await session.scalar(
-                            select(department_officers_table.c.officer_id)
-                            .where(
-                                department_officers_table.c.department_code
-                                == state.department_code,
-                                department_officers_table.c.is_active.is_(True),
-                                department_officers_table.c.is_supervisor.is_(True),
-                            )
-                            .order_by(department_officers_table.c.officer_id)
-                            .limit(1)
-                        )
+                        senior = await self.find_owner(state.department_code, supervisor=True)
                         values.update(transfer_frozen=True, assigned_officer_id=senior)
                         target = state.department_code
                     else:
-                        values.update(department_code=target, assigned_officer_id=None)
+                        values.update(
+                            department_code=target,
+                            assigned_officer_id=await self.find_owner(target),
+                        )
             async with self._db.session_scope() as (session, _):
                 changed = (
                     (
@@ -327,7 +355,7 @@ class WorkOrderWorkflow:
                     .where(orders.c.work_order_id == row["work_order_id"])
                     .values(
                         department_code=target,
-                        assigned_officer_id=None,
+                        assigned_officer_id=await self.find_owner(target),
                         updated_at=now,
                     )
                 )

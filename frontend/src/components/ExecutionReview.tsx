@@ -36,10 +36,18 @@ export interface ExecutionWorkspace {
       metadata_warnings?: string[];
       uncertainty: string;
       recommended_action?: string;
+      details?: string[];
+      verdict?: "matched" | "suspicious" | "uncertain" | null;
       override_reason?: string | null;
     } | null;
   } | null;
 }
+
+const VERDICT = {
+  matched: "Photos match. A person must still confirm the repair.",
+  suspicious: "Suspicious. Check the originals before you decide.",
+  uncertain: "Uncertain. Ask for more evidence if you cannot tell.",
+};
 
 export default function ExecutionReview({
   workspace, path, token, actorId, canReview, canUpload, onChange, onUnauthorized,
@@ -202,8 +210,13 @@ export default function ExecutionReview({
           </p>
           {review.assessment && (
             <div className="space-y-1 text-sm">
+              {review.assessment.verdict && (
+                <p className="font-semibold">{VERDICT[review.assessment.verdict]}</p>
+              )}
               <p>{review.assessment.observation}</p>
-              {[
+              {(review.assessment.details ?? []).map((line) => <p key={line}>{line}</p>)}
+              {/* Reviews stored before the sentences existed only have the codes. */}
+              {!review.assessment.details?.length && [
                 ...review.assessment.inconsistencies,
                 ...review.assessment.matching_evidence,
                 ...(review.assessment.missing ?? []).map((m) => `missing_${m}`),

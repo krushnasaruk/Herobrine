@@ -267,6 +267,14 @@ class ComplaintWorkflowService:
         self._enforce_staff_department_scope(actor, record, decisions=decs)
         return record
 
+    async def is_protected_case(self, complaint_id: str) -> bool:
+        """True when any recorded decision marks the case sensitive or hides the identity."""
+        if self._policy_repo is None:
+            return True
+        decisions = await self._policy_repo.list_decisions_for_complaint(complaint_id, limit=10_000)
+        sensitive, _, hidden = _is_sensitive_or_review_protected(tuple(decisions))
+        return sensitive or hidden
+
     def _enforce_citizen_ownership(self, actor: ActorContext, record: ComplaintRecord) -> None:
         """Enforce strict citizen ownership check preserving channel and complaint binding."""
         expected_ref = (actor.channel_user_ref or actor.actor_id).strip()

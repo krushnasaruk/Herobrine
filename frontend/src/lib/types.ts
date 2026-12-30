@@ -512,6 +512,14 @@ export interface TrendItem {
   recent_episode_count?: number;
   previous_episode_count?: number;
   preventive_inspection?: string | null;
+  episodes?: Array<{
+    reference: string;
+    case_ids: string[];
+    report_count: number;
+    place: string | null;
+    reported_at: string;
+    repaired_at: string | null;
+  }>;
   growth_ratio: number | null;
   sufficient_evidence: boolean;
   summary: string;

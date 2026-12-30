@@ -54,6 +54,7 @@ From `backend/`, copy the [environment template](../../.env.example) to `.env` i
 python -m alembic upgrade head
 python ../scripts/load_official_data.py
 python ../scripts/seed_nanded_hierarchy.py
+python ../scripts/seed_demo_staff.py   # made-up officers; run again after V2 adds departments
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 

@@ -30,6 +30,7 @@ from app.services.authorization_service import (
 )
 from app.services.citizen_reminders import waiting_for_citizen
 from app.services.policy_service import PolicyService
+from app.services.routing_service import JurisdictionRoutingService
 
 _URGENT_SILENCE = "urgent_citizen_silence"
 _OPEN = (
@@ -51,8 +52,10 @@ class ComplaintEscalation:
         notifications: UnifiedNotificationService,
         audit: AuditSink,
         clock: Clock,
+        routing: JurisdictionRoutingService | None = None,
     ) -> None:
         self.db = db
+        self._routing = routing
         self._complaints = complaints
         self._policy = policy
         self._auth = auth
@@ -121,11 +124,15 @@ class ComplaintEscalation:
                 .scalars()
                 .all()
             )
+            unit_id = record.administrative_unit_id
+            if unit_id is None and record.assigned_office_id is None and self._routing is not None:
+                # Finds who is responsible for the place; it gives nobody new access.
+                unit_id = await self._routing.infer_unit(record.location)
             for actor_id in candidates:
                 if await self._auth.can_access_complaint(
                     ActorContext(actor_id=actor_id, role=role),
                     action=ComplaintAccessAction.MANAGE,
-                    complaint_unit_id=record.administrative_unit_id,
+                    complaint_unit_id=unit_id,
                     complaint_office_id=record.assigned_office_id,
                     complaint_department_code=record.assigned_department_code,
                 ):

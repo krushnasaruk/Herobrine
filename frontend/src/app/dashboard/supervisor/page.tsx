@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatDateTime, humanize, plural } from "@/lib/format";
+import { formatDate, formatDateTime, humanize, plural } from "@/lib/format";
 import { useMasterLists } from "@/lib/masterLists";
 import {
   DepartmentAnalyticsItem,
@@ -55,7 +55,14 @@ export default function SupervisorCommandPage() {
         },
       ),
       apiFetch<{ trends: TrendItem[] }>("/analytics/trends", opts).then((res) => {
-        setTrends(res.trends.filter((t) => t.sufficient_evidence && t.trend_type !== "baseline"));
+        // One return after a confirmed repair is worth an inspection, even with few reports.
+        setTrends(
+          res.trends.filter(
+            (t) =>
+              t.trend_type === "post_resolution_recurrence" ||
+              (t.sufficient_evidence && t.trend_type !== "baseline"),
+          ),
+        );
         return res;
       }),
       apiFetch<{ items: ProactiveRecommendation[] }>("/recommendations?limit=30", opts).then(
@@ -502,6 +509,31 @@ export default function SupervisorCommandPage() {
                           </p>
                         )}
                         {t.preventive_inspection && <p className="mt-1">{t.preventive_inspection}</p>}
+                        {!!t.episodes?.length && (
+                          <Disclosure title={`Cases behind this (${t.episodes.length})`}>
+                            <ul className="space-y-2">
+                              {t.episodes.map((e) => (
+                                <li key={e.reference}>
+                                  <span className="font-medium">{formatDate(e.reported_at)}</span>
+                                  {e.place && `, ${e.place}`}
+                                  {`. ${plural(e.report_count, "report")}: `}
+                                  {e.case_ids.map((id, i) => (
+                                    <React.Fragment key={id}>
+                                      {i > 0 && ", "}
+                                      {id.startsWith("HF-") ? (
+                                        <Link className="text-link" href={`/dashboard/complaints/${id}`}>{id}</Link>
+                                      ) : id}
+                                    </React.Fragment>
+                                  ))}
+                                  {e.repaired_at ? `. Repaired ${formatDate(e.repaired_at)}.` : ". No confirmed repair."}
+                                </li>
+                              ))}
+                            </ul>
+                          </Disclosure>
+                        )}
+                        {t.limitations.map((line) => (
+                          <p key={line} className="mt-1 text-[15px] text-iron">{line}</p>
+                        ))}
                       </li>
                     ))}
                   </ul>

@@ -16,6 +16,9 @@ EvidenceRole = Literal[
 ]
 
 
+EvidenceVerdict = Literal["matched", "suspicious", "uncertain"]
+
+
 class EvidenceFingerprint(BaseModel):
     schema_version: int = 1
     sha256: str
@@ -25,6 +28,8 @@ class EvidenceFingerprint(BaseModel):
     height: int | None = None
     claimed_capture_time: str | None = None
     claimed_location: str | None = None
+    # Too dark, too bright or too blurred to compare.
+    unclear: bool = False
     provenance: str = "authorized_staff_upload"
 
 
@@ -34,6 +39,10 @@ class EvidenceAssessment(BaseModel):
     missing: list[str] = Field(default_factory=list)
     # Advice for the reviewer. Most photos carry no such data, so it never blocks a review.
     metadata_warnings: list[str] = Field(default_factory=list)
+    # Plain sentences that say why something was flagged.
+    details: list[str] = Field(default_factory=list)
+    # Reviews stored before this check have none.
+    verdict: EvidenceVerdict | None = None
     observation: str
     uncertainty: str = "Visual similarity and supplied metadata cannot certify repair."
     recommended_action: str = "independent_review"

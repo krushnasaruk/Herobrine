@@ -55,6 +55,7 @@ def get_execution_service(container: Container) -> ComplaintExecutionService:
         container.audit_sink,
         container.clock,
         container.policy_service,
+        photo_ai=container.ai_provider if container.settings.is_ai_triage_active else None,
     )
 
 

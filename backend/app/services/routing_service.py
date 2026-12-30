@@ -15,6 +15,7 @@ from app.core.errors import ValidationAppError
 from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.models.hierarchy import AdministrativeUnitRecord, AdministrativeUnitType, OfficeType
+from app.services.area_inference import infer_area
 
 ResolutionStatus = Literal["exact", "parent_fallback", "unresolved"]
 
@@ -108,6 +109,16 @@ class JurisdictionRoutingService:
                 code="invalid_administrative_unit",
             )
         return unit
+
+    async def infer_unit(self, location: str) -> UUID | None:
+        """Return the one stored area the citizen's text names. It never proves jurisdiction."""
+        area = infer_area(location, await self._hierarchy.list_units(active_only=True))
+        return area.unit.id if area is not None else None
+
+    async def infer_taluka(self, location: str) -> str | None:
+        """Return the taluka the text names, for the policy's local rules."""
+        _, taluka = await self.extract_policy_geography(await self.infer_unit(location))
+        return taluka
 
     async def extract_policy_geography(
         self,

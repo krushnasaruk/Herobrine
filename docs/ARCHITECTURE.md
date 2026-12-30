@@ -40,6 +40,8 @@ One backend serves all channels. The worker is a second process on the same code
 | Case memory | `historical/`, `embeddings/` | Past cases, vectors, duplicates, incidents |
 | Prediction | `prediction/` | SLA risk, trends, workload, recommendations |
 | Notifications | `notifications/` | In-app, Telegram, WhatsApp, SMS; retries |
+| Repair photo checks | `services/evidence_assessment.py`, `ai/photo_comparison.py` | Reuse, cut-outs, time, GPS, same place. Advice only |
+| Area from text | `services/area_inference.py` | Finds the area for hotspots, local rules and the senior officer. Never stored, gives no access |
 | Citizen app | `api/v1/citizen_community.py`, `infrastructure/postgres_community_repository.py`, `core/photos.py` | Area feed, votes, photos, staff ranking. PostgreSQL only |
 | Live updates | `realtime/` | Server-sent events and WebSocket |
 | Observability | `services/observability_service.py`, `infrastructure/observability.py` | Step records, optional Langfuse export |
