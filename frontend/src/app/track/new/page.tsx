@@ -30,7 +30,6 @@ interface AITriageDraftResponse {
     jurisdiction: string | null;
   } | null;
   clarification: { question: string } | null;
-  policy_decision: { decision_id: string; requires_human_review: boolean } | null;
 }
 
 interface ComplaintCreatedResponse {
@@ -51,9 +50,12 @@ const URGENCY = [
   ["urgent", "Urgent"],
 ] as const;
 
-const AI_SCORE_WAIT_MS = 8000;
 // Only has to be unique per citizen. crypto.randomUUID is missing on plain http.
 const newSubmissionKey = () => `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const newChatId = () => `webchat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const CHAT_ID_KEY = "takrarsetu.chat";
+const CHAT_WELCOME =
+  "Namaskar! Describe your civic grievance in English, Hindi, or Marathi, or upload a voice note.";
 
 export default function CitizenSubmitGrievancePage() {
   const { session, logout } = useAuth();
@@ -65,20 +67,24 @@ export default function CitizenSubmitGrievancePage() {
   const [description, setDescription] = useState("");
   const [aiDraft, setAiDraft] = useState<AITriageDraftResponse | null>(null);
   const [reviewStep, setReviewStep] = useState(false);
-  const aiDecision = useRef<Promise<string | null>>(Promise.resolve(null));
   // The same key on a retry returns the first complaint instead of filing a second one.
   const submissionKey = useRef("");
   const [created, setCreated] = useState<ComplaintCreatedResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [intakeMode, setIntakeMode] = useState<"form" | "chat">("chat");
-  const [chatSessionId, setChatSessionId] = useState(() => `webchat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  // Kept for this tab, so reloading the page continues the same conversation.
+  const chatSessionId = useRef("");
+  // Sent only after the citizen picked a language; otherwise the reply follows what they write.
+  const [chatLanguage, setChatLanguage] = useState<FormLanguage | null>(null);
+  const [editing, setEditing] = useState<{
+    category: string;
+    description: string;
+    location: string;
+  } | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<Array<{ role: "citizen" | "assistant"; text: string }>>([
-    {
-      role: "assistant",
-      text: "Namaskar! Describe your civic grievance in English, Hindi, or Marathi, or upload a voice note.",
-    },
+    { role: "assistant", text: CHAT_WELCOME },
   ]);
   const [chatState, setChatState] = useState<WebChatResponse | null>(null);
   const [transcribing, setTranscribing] = useState(false);
@@ -122,7 +128,7 @@ export default function CitizenSubmitGrievancePage() {
     let active = true;
     void readOfflineDraft<{
       description: string; location: string; category: string;
-      submissionKey: string; chatSessionId: string; reviewStep?: boolean;
+      submissionKey: string; reviewStep?: boolean;
       policyAnswers?: Record<string, PolicyAnswer>;
       language?: FormLanguage; urgency?: (typeof URGENCY)[number][0];
     }>(offlineKey).then((saved) => {
@@ -132,7 +138,6 @@ export default function CitizenSubmitGrievancePage() {
         setLocation(saved.location);
         setCategoryCode(saved.category);
         submissionKey.current = saved.submissionKey;
-        setChatSessionId(saved.chatSessionId);
         setReviewStep(Boolean(saved.reviewStep && saved.submissionKey));
         setPolicyAnswers(saved.policyAnswers ?? {});
         setLanguage(saved.language ?? "en");
@@ -149,13 +154,38 @@ export default function CitizenSubmitGrievancePage() {
     let active = true;
     void saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode,
-      submissionKey: submissionKey.current, chatSessionId, reviewStep, policyAnswers, language, urgency,
+      submissionKey: submissionKey.current, reviewStep, policyAnswers, language, urgency,
     }).then((saved) => {
       if (active) setStorageFailed(!saved);
     });
     return () => { active = false; };
   }, [restoredDraftKey, offlineKey, description, location, categoryCode, reviewStep,
-    chatSessionId, created, policyAnswers, language, urgency]);
+    created, policyAnswers, language, urgency]);
+
+  useEffect(() => {
+    if (!token) return;
+    const stored = sessionStorage.getItem(CHAT_ID_KEY);
+    chatSessionId.current = stored ?? newChatId();
+    sessionStorage.setItem(CHAT_ID_KEY, chatSessionId.current);
+    if (!stored) return;
+    let active = true;
+    apiFetch<WebChatResponse>(`/intake/web/session/${encodeURIComponent(stored)}`, { token })
+      .then((res) => {
+        if (!active || res.state === "idle" || res.state === "completed") return;
+        setChatState(res);
+        setChatMessages([
+          { role: "assistant", text: CHAT_WELCOME },
+          ...(res.draft?.description
+            ? [{ role: "citizen" as const, text: res.draft.description }]
+            : []),
+          { role: "assistant", text: res.reply },
+        ]);
+      })
+      .catch(() => undefined); // nothing to restore; the citizen simply starts again
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const selectedCategory = categories.find((c) => c.category_code === categoryCode);
   const suggestedCategory = categories.find(
@@ -173,6 +203,11 @@ export default function CitizenSubmitGrievancePage() {
         method: "POST",
         body: formData,
       });
+      if (res.is_mock) {
+        // A demo transcript is not what the citizen said, so it must never enter the complaint.
+        setError("Voice notes are not available right now. Please type your complaint.");
+        return;
+      }
       if (target === "chat") {
         setChatInput(res.transcript);
       } else {
@@ -185,8 +220,8 @@ export default function CitizenSubmitGrievancePage() {
     }
   };
 
-  const sendChatAction = async (action: "message" | "confirm" | "reset") => {
-    if (busy) return;
+  const sendChatAction = async (action: "message" | "confirm" | "reset" | "edit") => {
+    if (busy || !token) return;
     const msg = chatInput.trim();
     if (action === "message" && !msg) return;
     setBusy(true);
@@ -198,14 +233,18 @@ export default function CitizenSubmitGrievancePage() {
       }
       const res = await apiFetch<WebChatResponse>("/intake/web/chat", {
         method: "POST",
+        token,
+        onUnauthorized: logout,
         body: {
-          session_id: chatSessionId,
+          session_id: chatSessionId.current,
           action,
           message: action === "message" ? msg : undefined,
-          language,
+          language: chatLanguage ?? undefined,
+          ...(action === "edit" ? changedFields() : {}),
         },
       });
       setChatState(res);
+      setEditing(null);
       if (action === "reset") {
         setChatMessages([{ role: "assistant", text: res.reply }]);
       } else {
@@ -219,10 +258,24 @@ export default function CitizenSubmitGrievancePage() {
         });
       }
     } catch (err) {
+      if (action === "message") setChatInput(msg);
       setError(err instanceof ApiError ? err.message : "Chat intake request failed.");
     } finally {
       setBusy(false);
     }
+  };
+
+  // Unchanged text keeps its AI reading, so only real changes are sent.
+  const changedFields = () => {
+    const draft = chatState?.draft;
+    const text = editing?.description.trim();
+    const place = editing?.location.trim();
+    return {
+      category_code:
+        editing && editing.category !== draft?.category_code ? editing.category : undefined,
+      description: text && text !== draft?.description ? text : undefined,
+      location: place && place !== draft?.location ? place : undefined,
+    };
   };
 
   const runAiAssist = async () => {
@@ -265,20 +318,6 @@ export default function CitizenSubmitGrievancePage() {
     e.preventDefault();
     if (!session?.accessToken) return;
     if (!reviewStep) {
-      // Score the final text while the citizen reads it back. Without a score the policy
-      // sends the case to a supervisor, so a failure here is safe.
-      aiDecision.current = apiFetch<AITriageDraftResponse>("/ai/triage", {
-        method: "POST",
-        token: session.accessToken,
-        body: JSON.stringify({
-          message: description.trim(),
-          language_hint: language,
-          known_location: location.trim(),
-          clarification_count: 5, // the form is complete, so ask nothing more
-        }),
-      })
-        .then((res) => res.policy_decision?.decision_id ?? null)
-        .catch(() => null);
       submissionKey.current ||= newSubmissionKey();
       setReviewStep(true);
       return;
@@ -287,13 +326,10 @@ export default function CitizenSubmitGrievancePage() {
     setError(null);
     setStorageFailed(!(await saveOfflineDraft(offlineKey, {
       description, location, category: categoryCode, submissionKey: submissionKey.current,
-      chatSessionId, reviewStep, policyAnswers, language, urgency,
+      reviewStep, policyAnswers, language, urgency,
     })));
-    const aiDecisionId = await Promise.race([
-      aiDecision.current,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SCORE_WAIT_MS)),
-    ]);
     try {
+      // The agents read the saved text in the background, so the citizen never waits for the AI.
       const res = await apiFetch<ComplaintCreatedResponse>("/complaints", {
         method: "POST",
         token: session.accessToken,
@@ -310,7 +346,6 @@ export default function CitizenSubmitGrievancePage() {
           urgency,
           confirmed_by_submitter: true,
           idempotency_key: submissionKey.current,
-          ai_decision_id: aiDecisionId,
         }),
       });
       setCreated(res);
@@ -347,7 +382,6 @@ export default function CitizenSubmitGrievancePage() {
               onClick={() => {
                 setCreated(null);
                 submissionKey.current = "";
-                aiDecision.current = Promise.resolve(null);
                 setPolicyAnswers({});
                 setReviewStep(false);
                 setDescription("");
@@ -355,6 +389,10 @@ export default function CitizenSubmitGrievancePage() {
                 setCategoryCode("");
                 setUrgency("normal");
                 setAiDraft(null);
+                setChatState(null);
+                setChatMessages([{ role: "assistant", text: CHAT_WELCOME }]);
+                chatSessionId.current = newChatId();
+                sessionStorage.setItem(CHAT_ID_KEY, chatSessionId.current);
               }}
               className="btn btn-ghost"
             >
@@ -377,9 +415,9 @@ export default function CitizenSubmitGrievancePage() {
       }
     >
       {storageFailed && (
-          <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
-        )}
-        {error && <Notice tone="error">{error}</Notice>}
+        <Notice tone="error">This browser could not save the draft. Keep this page open to retry.</Notice>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
 
       <div className="mb-6 flex flex-wrap gap-3">
         <button
@@ -417,9 +455,12 @@ export default function CitizenSubmitGrievancePage() {
                 <button
                   key={code}
                   type="button"
-                  onClick={() => setLanguage(code)}
+                  onClick={() => {
+                    setLanguage(code);
+                    setChatLanguage(code);
+                  }}
                   className={`rounded px-3 py-1.5 text-[15px] font-medium ${
-                    language === code ? "bg-brand text-white" : "bg-brand-50 text-ink"
+                    chatLanguage === code ? "bg-brand text-white" : "bg-brand-50 text-ink"
                   }`}
                 >
                   {label}
@@ -449,6 +490,11 @@ export default function CitizenSubmitGrievancePage() {
                 {m.text}
               </div>
             ))}
+            {busy && (
+              <p role="status" className="text-[15px] text-iron">
+                Reading your message. This can take a minute or two.
+              </p>
+            )}
           </div>
 
           {chatState?.requires_confirmation && chatState.draft && (
@@ -456,17 +502,70 @@ export default function CitizenSubmitGrievancePage() {
               <p className="font-bold">Structured Draft Ready</p>
               <p className="mt-1 text-[15px] text-iron">
                 Category: {chatState.draft.category_label || chatState.draft.category_code} ·
-                Location: {chatState.draft.location || "Nanded"} · Urgency:{" "}
-                {chatState.draft.urgency}
+                Location: {chatState.draft.location} · Urgency: {chatState.draft.urgency}
               </p>
+              {editing && (
+                <div className="mt-3 space-y-3">
+                  <label className="block">
+                    <span className="font-semibold">Type of problem</span>
+                    <select
+                      value={editing.category}
+                      onChange={(e) => setEditing({ ...editing, category: e.target.value })}
+                      className="input mt-1 text-[16px]"
+                    >
+                      {categories.map((c) => (
+                        <option key={c.category_code} value={c.category_code}>
+                          {c.labels[chatState.language]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold">What is wrong</span>
+                    <textarea
+                      rows={3}
+                      value={editing.description}
+                      onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                      className="input mt-1 text-[16px]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold">Place</span>
+                    <input
+                      type="text"
+                      value={editing.location}
+                      onChange={(e) => setEditing({ ...editing, location: e.target.value })}
+                      className="input mt-1 text-[16px]"
+                    />
+                  </label>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap gap-3">
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void sendChatAction("confirm")}
+                  onClick={() => void sendChatAction(editing ? "edit" : "confirm")}
                   className="btn btn-primary"
                 >
-                  {busy ? "Submitting…" : "Confirm & Submit Grievance"}
+                  {editing ? "Save changes" : busy ? "Submitting…" : "Confirm & Submit Grievance"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    setEditing(
+                      editing
+                        ? null
+                        : {
+                            category: chatState.draft?.category_code ?? "",
+                            description: chatState.draft?.description ?? "",
+                            location: chatState.draft?.location ?? "",
+                          },
+                    )
+                  }
+                  className="btn btn-ghost"
+                >
+                  {editing ? "Cancel" : "Change something"}
                 </button>
               </div>
             </div>

@@ -33,6 +33,7 @@ export interface ExecutionWorkspace {
       inconsistencies: string[];
       matching_evidence: string[];
       missing?: string[];
+      metadata_warnings?: string[];
       uncertainty: string;
       recommended_action?: string;
       override_reason?: string | null;
@@ -206,6 +207,7 @@ export default function ExecutionReview({
                 ...review.assessment.inconsistencies,
                 ...review.assessment.matching_evidence,
                 ...(review.assessment.missing ?? []).map((m) => `missing_${m}`),
+                ...(review.assessment.metadata_warnings ?? []),
               ].map(
                 (issue) => <p key={issue}>{issue.replaceAll("_", " ")}</p>,
               )}

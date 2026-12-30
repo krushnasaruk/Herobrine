@@ -43,9 +43,9 @@ def register_ptb_handlers(
 
     async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _ = context
-        await adapter.process_update(update, deliver_replies=True)
+        await adapter.process_polled_update(update)
 
-    for cmd in ("start", "triage", "cancel", "help", "status", "language"):
+    for cmd in ("start", "triage", "cancel", "help", "status", "language", "proof"):
         application.add_handler(CommandHandler(cmd, _dispatch))
     application.add_handler(CallbackQueryHandler(_dispatch))
     application.add_handler(MessageHandler(filters.ALL, _dispatch))

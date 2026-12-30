@@ -90,6 +90,9 @@ class ProviderStructuredResult(Generic[TModel]):
     prompt_version: str
 
 
+AITask = Literal["extract", "classify", "propose_action", "draft_resolution", "decode_proof"]
+
+
 class AIModelProvider(Protocol):
     """Vendor-neutral asynchronous interface for structured grievance AI inference."""
 
@@ -106,7 +109,7 @@ class AIModelProvider(Protocol):
     async def generate_structured(
         self,
         *,
-        task: Literal["extract", "classify"],
+        task: AITask,
         prompt_version: str,
         system_prompt: str,
         input_payload: Mapping[str, Any],

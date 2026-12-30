@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import logging
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -13,6 +18,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from app.ai.models import AIExecutionStatus, AITriageResult
+from app.ai.providers.mock import detect_language_heuristic
 from app.ai.services.ai_triage_service import AITriageService
 from app.channels.intake_service import UnifiedChannelIntakeService
 from app.channels.telegram.conversation import (
@@ -50,11 +56,16 @@ from app.channels.telegram.messages import (
     language_updated_message,
     location_prompt,
     no_active_draft_message,
+    proof_attached_to_complaint_message,
+    proof_attached_to_draft_message,
+    proof_ready_prompt,
+    proof_upload_error_message,
     review_card_message,
     safe_internal_error_message,
     status_denied_or_not_found_message,
     status_empty_message,
     triage_welcome_prompt,
+    triage_working_message,
     unsupported_message_type_prompt,
     urgency_prompt,
     validation_feedback,
@@ -63,6 +74,7 @@ from app.channels.telegram.messages import (
 from app.core.config import Settings
 from app.core.errors import (
     AuthorizationError,
+    ConflictError,
     NotFoundError,
     ServiceUnavailableError,
     ValidationAppError,
@@ -72,9 +84,16 @@ from app.core.security import mask_identifier
 from app.interfaces.clock import Clock
 from app.models.enums import Channel, Language, UrgencyLevel
 from app.models.ids import is_valid_complaint_id
+from app.models.incident_proofs import MAX_INCIDENT_PROOFS_PER_COMPLAINT, ProofMediaKind
 from app.services.complaint_service import ComplaintService
+from app.services.incident_proof_service import IncidentProofService, build_draft_proof_key
+
+_COMPLAINT_ID_IN_TEXT_RE = re.compile(r"\b(HF-\d{4}-[A-Z0-9]{8})\b", re.IGNORECASE)
 
 _telegram_logger = logging.getLogger(f"{APP_LOGGER_NAME}.telegram")
+
+# A local model can need over a minute, so the citizen is told if an answer is not immediate.
+_WORKING_NOTICE_AFTER_SECONDS = 3.0
 
 
 class IncomingTelegramEventType(StrEnum):
@@ -83,7 +102,24 @@ class IncomingTelegramEventType(StrEnum):
     COMMAND = "command"
     TEXT = "text"
     CALLBACK = "callback"
+    MEDIA = "media"
     UNSUPPORTED = "unsupported"
+
+
+class IncomingTelegramMediaPayload(BaseModel):
+    """Downloaded Telegram photo, video, or audio proof payload."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    media_kind: ProofMediaKind
+    external_file_id: str | None = None
+    filename: str
+    content_type: str
+    payload: bytes
+    caption: str | None = None
+    duration_seconds: float | None = None
+    pre_transcribed_text: str | None = None
+    pre_transcribed_language: Language | None = None
 
 
 class IncomingTelegramEvent(BaseModel):
@@ -98,6 +134,7 @@ class IncomingTelegramEvent(BaseModel):
     command_args: str = ""
     text: str | None = None
     callback_data: str | None = None
+    media: IncomingTelegramMediaPayload | None = None
 
 
 class OutgoingTelegramAction(BaseModel):
@@ -112,6 +149,34 @@ class OutgoingTelegramAction(BaseModel):
     callback_answer_text: str | None = None
 
 
+ProgressSender = Callable[[OutgoingTelegramAction], Awaitable[None]]
+
+
+@asynccontextmanager
+async def _working_notice(
+    event: IncomingTelegramEvent, lang: Language, on_progress: ProgressSender | None
+) -> AsyncIterator[None]:
+    """Tell the citizen we are still working if the wrapped step is slow."""
+
+    async def notify() -> None:
+        await asyncio.sleep(_WORKING_NOTICE_AFTER_SECONDS)
+        if on_progress is not None:
+            await on_progress(
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id, text=triage_working_message(lang)
+                )
+            )
+
+    task = asyncio.create_task(notify())
+    try:
+        yield
+    finally:
+        task.cancel()
+        # A failed courtesy notice must never cost the citizen their real answer.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+
 @dataclass(frozen=True, slots=True)
 class _PendingTelegramAITriage:
     session_snapshot: ConversationSession
@@ -121,6 +186,7 @@ class _PendingTelegramAITriage:
     asked_fields: tuple[str, ...]
     request_id: str | None
     original_message: str
+    leading_actions: tuple[OutgoingTelegramAction, ...] = ()
 
 
 class TelegramUpdateHandler:
@@ -135,12 +201,14 @@ class TelegramUpdateHandler:
         settings: Settings,
         ai_triage_service: AITriageService | None = None,
         intake_service: UnifiedChannelIntakeService | None = None,
+        proof_service: IncidentProofService | None = None,
     ) -> None:
         self._complaint_service = complaint_service
         self._store = conversation_store
         self._clock = clock
         self._settings = settings
         self._ai_triage_service = ai_triage_service
+        self._proof_service = proof_service
         self._intake_service = intake_service or UnifiedChannelIntakeService(
             complaint_service=complaint_service,
             clock=clock,
@@ -148,30 +216,65 @@ class TelegramUpdateHandler:
             ai_triage_service=ai_triage_service,
         )
 
+    @property
+    def has_proof_service(self) -> bool:
+        """Return True when multimodal proof storage/decoding is wired."""
+        return self._proof_service is not None
+
+    async def has_active_draft_or_proof_target(self, user_key: str) -> bool:
+        """Return True when user is in an active draft or has a /proof target complaint."""
+        session = await self._store.get(user_key)
+        if session is None:
+            return False
+        return bool(
+            session.state in ACTIVE_DRAFT_STATES or session.pending_proof_complaint_id is not None
+        )
+
     async def handle_event(
         self,
         event: IncomingTelegramEvent,
         *,
         request_id: str | None = None,
+        on_progress: ProgressSender | None = None,
     ) -> tuple[OutgoingTelegramAction, ...]:
         """Process a single normalized Telegram event under a per-user lock."""
         masked_user = mask_identifier(event.user_key)
         try:
             async with self._store.user_lock(event.user_key):
                 outcome = await self._process_event(event, request_id=request_id)
+                token = uuid4().hex
+                if isinstance(outcome, _PendingTelegramAITriage):
+                    # Saved before the slow model call, so a restart or a second message
+                    # never loses what the citizen already wrote.
+                    await self._store.save(
+                        outcome.session_snapshot.model_copy(
+                            update={
+                                "description": outcome.raw_message,
+                                "original_message": outcome.original_message,
+                                "location": outcome.known_location,
+                                "reported_duration": outcome.known_duration,
+                                "triage_token": token,
+                                "updated_at": self._clock.now_utc(),
+                            }
+                        )
+                    )
             if isinstance(outcome, _PendingTelegramAITriage):
-                ai_result = await self._intake_service.run_channel_ai_triage(
-                    channel=Channel.TELEGRAM,
-                    user_key=event.user_key,
-                    message=outcome.raw_message,
-                    language_hint=outcome.session_snapshot.language,
-                    known_location=outcome.known_location,
-                    known_duration=outcome.known_duration,
-                    clarification_count=outcome.session_snapshot.clarification_count,
-                    asked_fields=outcome.asked_fields,
-                    ai_triage_override=self._ai_triage_service,
-                    request_id=outcome.request_id,
+                notice_lang, _ = detect_language_heuristic(
+                    outcome.raw_message, fallback_hint=outcome.session_snapshot.language
                 )
+                async with _working_notice(event, notice_lang, on_progress):
+                    ai_result = await self._intake_service.run_channel_ai_triage(
+                        channel=Channel.TELEGRAM,
+                        user_key=event.user_key,
+                        message=outcome.raw_message,
+                        language_hint=outcome.session_snapshot.language,
+                        known_location=outcome.known_location,
+                        known_duration=outcome.known_duration,
+                        clarification_count=outcome.session_snapshot.clarification_count,
+                        asked_fields=outcome.asked_fields,
+                        ai_triage_override=self._ai_triage_service,
+                        request_id=outcome.request_id,
+                    )
                 async with self._store.user_lock(event.user_key):
                     latest = await self._store.get(event.user_key)
                     if (
@@ -192,17 +295,20 @@ class TelegramUpdateHandler:
                                 text=idle_prompt(fallback_lang),
                             ),
                         )
-                    return (
-                        await self._finalize_ai_triage_flow(
-                            event,
-                            session=latest,
-                            result=ai_result,
-                            raw_message=outcome.raw_message,
-                            known_location=outcome.known_location,
-                            known_duration=outcome.known_duration,
-                            original_message=outcome.original_message,
-                        ),
+                    if latest.triage_token != token:
+                        # The citizen wrote again meanwhile. That run has the full text and
+                        # will answer, so this older one stays silent.
+                        return ()
+                    final_action = await self._finalize_ai_triage_flow(
+                        event,
+                        session=latest.model_copy(update={"triage_token": None}),
+                        result=ai_result,
+                        raw_message=outcome.raw_message,
+                        known_location=outcome.known_location,
+                        known_duration=outcome.known_duration,
+                        original_message=outcome.original_message,
                     )
+                    return (*outcome.leading_actions, final_action)
             return outcome
         except ServiceUnavailableError:
             _telegram_logger.error(
@@ -299,11 +405,39 @@ class TelegramUpdateHandler:
                 request_id=request_id,
             )
 
+        if event.event_type == IncomingTelegramEventType.MEDIA and event.media is not None:
+            return await self._handle_media_event(
+                event,
+                session=session,
+                lang=lang,
+                now=now,
+                request_id=request_id,
+            )
+
         if session is None or session.state in {
             ConversationState.IDLE,
             ConversationState.COMPLETED,
             ConversationState.CANCELLED,
         }:
+            if self._starts_ai_conversation(event):
+                message = (event.text or "").strip()
+                return _PendingTelegramAITriage(
+                    session_snapshot=ConversationSession(
+                        user_key=event.user_key,
+                        state=ConversationState.DESCRIPTION,
+                        intake_mode="ai",
+                        language=session.language if session else None,
+                        submission_idempotency_key=uuid4().hex,
+                        created_at=now,
+                        updated_at=now,
+                    ),
+                    raw_message=message,
+                    known_location=None,
+                    known_duration=None,
+                    asked_fields=(),
+                    request_id=request_id,
+                    original_message=message,
+                )
             return await self._handle_inactive_state(event, session=session, lang=lang)
 
         if event.event_type == IncomingTelegramEventType.UNSUPPORTED:
@@ -314,6 +448,18 @@ class TelegramUpdateHandler:
             session=session,
             lang=lang,
             request_id=request_id,
+        )
+
+    def _starts_ai_conversation(self, event: IncomingTelegramEvent) -> bool:
+        """Return True when plain text from an idle citizen reads as a grievance to triage."""
+        text = (event.text or "").strip()
+        return (
+            event.event_type == IncomingTelegramEventType.TEXT
+            and self._ai_triage_service is not None
+            and self._settings.is_ai_triage_active
+            and self._settings.complaint_description_min_length
+            <= len(text)
+            <= self._settings.complaint_description_max_length
         )
 
     async def _handle_command(
@@ -451,6 +597,16 @@ class TelegramUpdateHandler:
                     lang=lang,
                     now=now,
                     lang_arg=event.command_args,
+                ),
+            )
+
+        if command == "proof":
+            return (
+                await self._handle_proof_command(
+                    event=event,
+                    session=session,
+                    lang=lang,
+                    now=now,
                 ),
             )
 
@@ -860,6 +1016,8 @@ class TelegramUpdateHandler:
             )
 
         raw_text = (event.text or "").strip()
+        if raw_text and session.triage_token is not None and session.description:
+            raw_text = f"{session.description}\n{raw_text}"
         if (
             session.intake_mode == "ai"
             and not session.return_to_confirmation
@@ -904,6 +1062,7 @@ class TelegramUpdateHandler:
                     "state": ConversationState.CONFIRMATION,
                     "description": cleaned,
                     "ai_decision_id": None,  # it was scored on the old text
+                    "ai_summary": None,
                     "original_message": session.original_message or cleaned,
                     "return_to_confirmation": False,
                     "updated_at": now,
@@ -918,6 +1077,7 @@ class TelegramUpdateHandler:
                 "state": ConversationState.CATEGORY,
                 "description": cleaned,
                 "ai_decision_id": None,
+                "ai_summary": None,
                 "return_to_confirmation": False,
                 "updated_at": now,
             }
@@ -1160,9 +1320,26 @@ class TelegramUpdateHandler:
                 urgency=session.urgency,
                 idempotency_key=session.submission_idempotency_key,
                 ai_decision_id=session.ai_decision_id,
+                ai_summary=session.ai_summary,
                 original_message=session.original_message,
                 request_id=request_id,
             )
+            attached_count = 0
+            if self._proof_service is not None and session.submission_idempotency_key:
+                draft_key = build_draft_proof_key(
+                    Channel.TELEGRAM,
+                    event.user_key,
+                    session.submission_idempotency_key,
+                )
+                attached = await self._proof_service.attach_staged_proofs_to_complaint(
+                    draft_session_key=draft_key,
+                    complaint_id=record.complaint_id,
+                    uploader_ref=event.user_key,
+                    originating_channel=Channel.TELEGRAM,
+                    request_id=request_id,
+                )
+                attached_count = len(attached)
+
             assert_valid_transition(session.state, ConversationState.COMPLETED)
             completed = session.clear_draft(
                 now=now,
@@ -1172,7 +1349,11 @@ class TelegramUpdateHandler:
             await self._store.save(completed)
             return OutgoingTelegramAction(
                 chat_id=event.chat_id,
-                text=completion_message(lang, record.complaint_id),
+                text=completion_message(
+                    lang,
+                    record.complaint_id,
+                    attached_proof_count=attached_count,
+                ),
                 callback_answer_text="Submitted",
             )
 
@@ -1276,6 +1457,7 @@ class TelegramUpdateHandler:
                 missing_fields=session.missing_fields,
                 requires_human_review=bool(session.ai_requires_human_review),
                 identity_hiding_required=bool(session.ai_identity_hiding),
+                staged_proofs=session.staged_proof_summaries,
             ),
             keyboard=confirmation_keyboard(lang),
             callback_answer_text=callback_answer,
@@ -1302,7 +1484,10 @@ class TelegramUpdateHandler:
             )
 
         cleaned_answer = (event.text or "").strip()
-        pending_field = session.pending_clarification_field
+        # While a triage runs the question is already answered, so more text is extra detail.
+        pending_field = (
+            session.pending_clarification_field if session.triage_token is None else None
+        )
         if not cleaned_answer:
             err_code = "empty_location" if pending_field == "location" else "empty_description"
             return OutgoingTelegramAction(
@@ -1350,8 +1535,8 @@ class TelegramUpdateHandler:
         if not base_text or base_text == cleaned_answer:
             combined_text = cleaned_answer
         else:
-            label = pending_field or "detail"
-            combined_text = f"{base_text}\nClarification ({label}): {cleaned_answer}"
+            # The citizen reads this text back, so nothing in another language is added to it.
+            combined_text = f"{base_text}\n{cleaned_answer}"
             if len(combined_text) > self._settings.complaint_description_max_length:
                 combined_text = combined_text[: self._settings.complaint_description_max_length]
 
@@ -1365,7 +1550,11 @@ class TelegramUpdateHandler:
                 known_location=known_location,
             )
 
-        asked = (pending_field,) if pending_field else ()
+        asked = tuple(
+            dict.fromkeys(
+                f for f in (*session.asked_fields, session.pending_clarification_field) if f
+            )
+        )
         return _PendingTelegramAITriage(
             session_snapshot=session,
             raw_message=combined_text,
@@ -1490,6 +1679,9 @@ class TelegramUpdateHandler:
                     "missing_fields": extracted_missing,
                     "pending_clarification_field": result.clarification.field,
                     "clarification_count": result.clarification_count,
+                    "asked_fields": tuple(
+                        dict.fromkeys((*session.asked_fields, result.clarification.field))
+                    ),
                     "return_to_confirmation": False,
                     "updated_at": now,
                 }
@@ -1642,6 +1834,7 @@ class TelegramUpdateHandler:
                 "language": lang,
                 "description": valid_desc,
                 "ai_decision_id": None,
+                "ai_summary": None,
                 "original_message": orig,
                 "location": known_location,
                 "pending_clarification_field": None,
@@ -1671,3 +1864,291 @@ class TelegramUpdateHandler:
         if state == ConversationState.CONFIRMATION:
             return confirmation_keyboard(lang)
         return None
+
+    async def _handle_proof_command(
+        self,
+        *,
+        event: IncomingTelegramEvent,
+        session: ConversationSession | None,
+        lang: Language,
+        now: datetime,
+    ) -> OutgoingTelegramAction:
+        arg = event.command_args.strip()
+        if arg:
+            candidate_id = arg.upper()
+            if not is_valid_complaint_id(candidate_id):
+                return OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=invalid_complaint_id_message(lang),
+                )
+            try:
+                await self._complaint_service.get_status_for_channel_user(
+                    complaint_id=candidate_id,
+                    originating_channel=Channel.TELEGRAM,
+                    channel_user_ref=event.user_key,
+                )
+            except (NotFoundError, AuthorizationError):
+                return OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=status_denied_or_not_found_message(lang),
+                )
+            updated = (
+                session.model_copy(
+                    update={"pending_proof_complaint_id": candidate_id, "updated_at": now}
+                )
+                if session is not None
+                else ConversationSession(
+                    user_key=event.user_key,
+                    state=ConversationState.IDLE,
+                    language=lang,
+                    pending_proof_complaint_id=candidate_id,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await self._store.save(updated)
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=proof_ready_prompt(lang, candidate_id),
+            )
+
+        if session is not None and session.state in ACTIVE_DRAFT_STATES:
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=proof_ready_prompt(lang, None),
+            )
+        if session is not None and session.completed_complaint_id:
+            updated = session.model_copy(
+                update={
+                    "pending_proof_complaint_id": session.completed_complaint_id,
+                    "updated_at": now,
+                }
+            )
+            await self._store.save(updated)
+            return OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=proof_ready_prompt(lang, session.completed_complaint_id),
+            )
+        return OutgoingTelegramAction(
+            chat_id=event.chat_id,
+            text=proof_ready_prompt(lang, None),
+        )
+
+    async def _handle_media_event(
+        self,
+        event: IncomingTelegramEvent,
+        *,
+        session: ConversationSession | None,
+        lang: Language,
+        now: datetime,
+        request_id: str | None,
+    ) -> tuple[OutgoingTelegramAction, ...] | _PendingTelegramAITriage:
+        media = event.media
+        if media is None or self._proof_service is None:
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=unsupported_message_type_prompt(lang),
+                ),
+            )
+
+        caption_text = (media.caption or "").strip()
+        spoken_or_caption = (media.pre_transcribed_text or caption_text).strip()
+        id_match = _COMPLAINT_ID_IN_TEXT_RE.search(caption_text)
+        explicit_cid = id_match.group(1).upper() if id_match else None
+        target_cid = explicit_cid or (
+            session.pending_proof_complaint_id if session is not None else None
+        )
+        if (
+            target_cid is None
+            and session is not None
+            and session.state == ConversationState.COMPLETED
+            and session.completed_complaint_id is not None
+            and len(spoken_or_caption) < self._settings.complaint_description_min_length
+        ):
+            target_cid = session.completed_complaint_id
+
+        # 1. Attach proof directly onto an existing owned complaint
+        if target_cid is not None and (
+            session is None or session.state not in ACTIVE_DRAFT_STATES or explicit_cid is not None
+        ):
+            try:
+                saved = await self._proof_service.upload_proof_for_channel_user(
+                    complaint_id=target_cid,
+                    originating_channel=Channel.TELEGRAM,
+                    channel_user_ref=event.user_key,
+                    payload=media.payload,
+                    filename=media.filename,
+                    content_type=media.content_type,
+                    declared_kind=media.media_kind,
+                    external_file_id=media.external_file_id,
+                    caption=caption_text or None,
+                    pre_transcribed_text=media.pre_transcribed_text,
+                    pre_transcribed_language=media.pre_transcribed_language,
+                    request_id=request_id,
+                )
+            except (NotFoundError, AuthorizationError):
+                return (
+                    OutgoingTelegramAction(
+                        chat_id=event.chat_id,
+                        text=status_denied_or_not_found_message(lang),
+                    ),
+                )
+            except (ValidationAppError, ConflictError) as exc:
+                return (
+                    OutgoingTelegramAction(
+                        chat_id=event.chat_id,
+                        text=proof_upload_error_message(lang, exc.message),
+                    ),
+                )
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=proof_attached_to_complaint_message(
+                        lang,
+                        complaint_id=target_cid,
+                        media_kind=saved.media_kind,
+                        summary=saved.decoded_analysis.summary,
+                        transcript=saved.decoded_analysis.transcript,
+                    ),
+                ),
+            )
+
+        # 2. Stage proof onto an active draft (or start a fresh draft from idle)
+        is_active = session is not None and session.state in ACTIVE_DRAFT_STATES
+        base_session = (
+            session
+            if (is_active and session is not None)
+            else ConversationSession(
+                user_key=event.user_key,
+                state=ConversationState.DESCRIPTION,
+                intake_mode=(
+                    "ai"
+                    if (self._ai_triage_service is not None and self._settings.is_ai_triage_active)
+                    else "manual"
+                ),
+                language=session.language if session else None,
+                submission_idempotency_key=uuid4().hex,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        sub_key = base_session.submission_idempotency_key or uuid4().hex
+        draft_key = build_draft_proof_key(Channel.TELEGRAM, event.user_key, sub_key)
+        try:
+            staged = await self._proof_service.stage_draft_proof(
+                draft_session_key=draft_key,
+                originating_channel=Channel.TELEGRAM,
+                uploader_ref=event.user_key,
+                payload=media.payload,
+                filename=media.filename,
+                content_type=media.content_type,
+                declared_kind=media.media_kind,
+                external_file_id=media.external_file_id,
+                caption=caption_text or None,
+                draft_description=base_session.description,
+                draft_category=base_session.category_label,
+                draft_location=base_session.location,
+                language_hint=base_session.language,
+                pre_transcribed_text=media.pre_transcribed_text,
+                pre_transcribed_language=media.pre_transcribed_language,
+            )
+        except (ValidationAppError, ConflictError) as exc:
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=proof_upload_error_message(lang, exc.message),
+                ),
+            )
+
+        all_staged = await self._proof_service.list_draft_proofs(draft_key)
+        summaries = tuple(
+            f"{p.media_kind.capitalize()}: {p.decoded_analysis.summary[:100]}" for p in all_staged
+        )
+        updated_session = base_session.model_copy(
+            update={
+                "submission_idempotency_key": sub_key,
+                "staged_proof_summaries": summaries,
+                "updated_at": now,
+            }
+        )
+
+        # If caption or speech provides complaint text during DESCRIPTION / CLARIFICATION / new
+        # draft, advance the intake flow automatically with the proof already staged.
+        can_advance_with_text = (
+            len(spoken_or_caption) >= self._settings.complaint_description_min_length
+            and updated_session.state
+            in {
+                ConversationState.DESCRIPTION,
+                ConversationState.CLARIFICATION,
+                ConversationState.LANGUAGE_SELECTION,
+            }
+        )
+        if can_advance_with_text:
+            if updated_session.state == ConversationState.LANGUAGE_SELECTION:
+                updated_session = updated_session.model_copy(
+                    update={"state": ConversationState.DESCRIPTION, "language": lang}
+                )
+            await self._store.save(updated_session)
+            proof_notice = OutgoingTelegramAction(
+                chat_id=event.chat_id,
+                text=proof_attached_to_draft_message(
+                    lang,
+                    media_kind=staged.media_kind,
+                    summary=staged.decoded_analysis.summary,
+                    count=len(all_staged),
+                    max_count=MAX_INCIDENT_PROOFS_PER_COMPLAINT,
+                    needs_description=False,
+                ),
+            )
+            text_event = IncomingTelegramEvent(
+                user_key=event.user_key,
+                chat_id=event.chat_id,
+                event_type=IncomingTelegramEventType.TEXT,
+                text=spoken_or_caption,
+            )
+            step_res = await self._handle_active_step(
+                text_event,
+                session=updated_session,
+                lang=lang,
+                request_id=request_id,
+            )
+            if isinstance(step_res, _PendingTelegramAITriage):
+                # Pure voice notes already receive voice_heard_message in adapter.py.
+                extra_lead = () if media.pre_transcribed_text else (proof_notice,)
+                return _PendingTelegramAITriage(
+                    session_snapshot=step_res.session_snapshot,
+                    raw_message=step_res.raw_message,
+                    known_location=step_res.known_location,
+                    known_duration=step_res.known_duration,
+                    asked_fields=step_res.asked_fields,
+                    request_id=step_res.request_id,
+                    original_message=step_res.original_message,
+                    leading_actions=extra_lead,
+                )
+            if media.pre_transcribed_text:
+                return step_res
+            return (proof_notice, *step_res)
+
+        await self._store.save(updated_session)
+        needs_desc = (
+            updated_session.state == ConversationState.DESCRIPTION
+            and not updated_session.description
+        )
+        notice_action = OutgoingTelegramAction(
+            chat_id=event.chat_id,
+            text=proof_attached_to_draft_message(
+                lang,
+                media_kind=staged.media_kind,
+                summary=staged.decoded_analysis.summary,
+                count=len(all_staged),
+                max_count=MAX_INCIDENT_PROOFS_PER_COMPLAINT,
+                needs_description=needs_desc,
+            ),
+        )
+        if (
+            updated_session.state == ConversationState.CONFIRMATION
+            and updated_session.is_ready_for_confirmation()
+        ):
+            return (notice_action, self._build_review_action(event.chat_id, updated_session))
+        return (notice_action,)

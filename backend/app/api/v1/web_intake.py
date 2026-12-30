@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.ai.models import AIExecutionStatus
+from app.ai.models import AIExecutionStatus, AITriageResult
+from app.ai.prompts import build_clarification_question
 from app.ai.stt import SpeechTranscriptionResult, build_stt_provider, validate_audio_upload
 from app.api.dependencies import (
     get_app_settings,
     get_clock,
     get_intake_service,
+    get_master_data_repository,
+    get_optional_actor,
     get_web_conversation_store,
 )
 from app.channels.intake_service import UnifiedChannelIntakeService
@@ -23,12 +29,48 @@ from app.channels.telegram.conversation import (
     ConversationStore,
 )
 from app.core.config import Settings
-from app.core.errors import ValidationAppError
+from app.core.errors import (
+    AuthenticationError,
+    AuthorizationError,
+    ConflictError,
+    ValidationAppError,
+)
 from app.core.logging import request_id_var
+from app.core.security import ActorContext
 from app.interfaces.clock import Clock
-from app.models.enums import Channel, Language, UrgencyLevel
+from app.interfaces.master_data import MasterDataRepository
+from app.models.complaint import CategoryOption
+from app.models.enums import Channel, Language, Role, UrgencyLevel
 
 router = APIRouter(prefix="/intake", tags=["intake"])
+
+_NO_DRAFT_STATES = frozenset(
+    {ConversationState.IDLE, ConversationState.COMPLETED, ConversationState.CANCELLED}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Caller:
+    """Who is chatting: the draft's private key and the identity the complaint is filed under."""
+
+    store_key: str
+    owner_ref: str
+
+
+def _identify(session_id: str, actor: ActorContext | None, authorization: str | None) -> _Caller:
+    """Bind a chat to the signed-in citizen, so nobody else can open or file it."""
+    if actor is None:
+        if authorization:
+            # Filing under a random browser ID here would leave a complaint nobody can follow.
+            raise AuthenticationError()
+        return _Caller(session_id, session_id)
+    if actor.role != Role.STUDENT:
+        raise AuthorizationError("Only citizens can file a complaint in the chat.")
+    if actor.channel and actor.channel.strip().lower() != Channel.WEB.value:
+        raise AuthorizationError("This sign-in belongs to another channel.")
+    owner = (actor.channel_user_ref or actor.actor_id).strip()
+    digest = hashlib.sha256(f"{owner}\n{session_id}".encode()).hexdigest()
+    return _Caller(f"web:{digest}", owner)
 
 
 class WebChatDraft(BaseModel):
@@ -95,13 +137,14 @@ def _draft_from_session(session: ConversationSession) -> WebChatDraft | None:
     )
 
 
-def _confirmation_reply(lang: Language, draft: WebChatDraft) -> str:
+def _confirmation_reply(lang: Language, draft: WebChatDraft | ConversationSession) -> str:
+    urgency = (draft.urgency or UrgencyLevel.NORMAL).value
     if lang == Language.HI:
         return (
             f"कृपया अपने शिकायत मसौदे की पुष्टि करें:\n"
             f"• श्रेणी: {draft.category_label or draft.category_code}\n"
             f"• स्थान: {draft.location or 'अनिर्दिष्ट'}\n"
-            f"• तात्कालिकता: {draft.urgency.value}\n"
+            f"• तात्कालिकता: {urgency}\n"
             f"• विवरण: {draft.description}\n\n"
             "सबमिट करने के लिए 'पुष्टि करें' दबाएँ या विवरण संपादित करें।"
         )
@@ -110,7 +153,7 @@ def _confirmation_reply(lang: Language, draft: WebChatDraft) -> str:
             f"कृपया तुमच्या तक्रार मसुद्याची पुष्टी करा:\n"
             f"• प्रवर्ग: {draft.category_label or draft.category_code}\n"
             f"• ठिकाण: {draft.location or 'नमूद नाही'}\n"
-            f"• तातडी: {draft.urgency.value}\n"
+            f"• तातडी: {urgency}\n"
             f"• तपशील: {draft.description}\n\n"
             "सबमिट करण्यासाठी 'पुष्टी करा' दाबा किंवा तपशील संपादित करा."
         )
@@ -118,9 +161,112 @@ def _confirmation_reply(lang: Language, draft: WebChatDraft) -> str:
         f"Please confirm your grievance draft:\n"
         f"• Category: {draft.category_label or draft.category_code}\n"
         f"• Location: {draft.location or 'Not specified'}\n"
-        f"• Urgency: {draft.urgency.value}\n"
+        f"• Urgency: {urgency}\n"
         f"• Description: {draft.description}\n\n"
         "Click Confirm to submit your complaint, or edit any field."
+    )
+
+
+_WELCOME: dict[Language, str] = {
+    Language.EN: (
+        "Welcome to TakrarSetu. Describe your civic grievance in English, Hindi, or Marathi."
+    ),
+    Language.HI: "TakrarSetu में आपका स्वागत है। अपनी शिकायत हिन्दी, मराठी या अंग्रेज़ी में लिखें।",
+    Language.MR: "TakrarSetu मध्ये स्वागत आहे. तुमची तक्रार मराठी, हिंदी किंवा इंग्रजीत लिहा.",
+}
+_CLEARED: dict[Language, str] = {
+    Language.EN: "Draft cleared. Please describe your grievance to begin.",
+    Language.HI: "ड्राफ्ट हटा दिया गया। शुरू करने के लिए अपनी शिकायत लिखें।",
+    Language.MR: "मसुदा काढून टाकला. सुरुवात करण्यासाठी तुमची तक्रार लिहा.",
+}
+_ALREADY_FILED: dict[Language, str] = {
+    Language.EN: "Your grievance is already registered as {id}.",
+    Language.HI: "आपकी शिकायत पहले ही दर्ज है: {id}।",
+    Language.MR: "तुमची तक्रार आधीच नोंदवली आहे: {id}.",
+}
+_FILED: dict[Language, str] = {
+    Language.EN: "Grievance registered! Reference: {id}. Assigned department: {dept}.",
+    Language.HI: "शिकायत दर्ज हो गई! संदर्भ: {id}। विभाग: {dept}।",
+    Language.MR: "तक्रार नोंदवली! संदर्भ: {id}. विभाग: {dept}.",
+}
+_UNDER_REVIEW: dict[Language, str] = {
+    Language.EN: "Under review",
+    Language.HI: "समीक्षाधीन",
+    Language.MR: "पुनरावलोकनात",
+}
+_ASK_CATEGORY: dict[Language, str] = {
+    Language.EN: "I could not tell which type of problem this is. Reply with a number:",
+    Language.HI: "समस्या का प्रकार स्पष्ट नहीं हुआ। कृपया संख्या लिखकर चुनें:",
+    Language.MR: "समस्येचा प्रकार स्पष्ट झाला नाही. कृपया क्रमांक लिहून निवडा:",
+}
+
+
+def _category_question(lang: Language, categories: Sequence[CategoryOption]) -> str:
+    lines = [f"{i}. {cat.label_for(lang)}" for i, cat in enumerate(categories, start=1)]
+    return "\n".join([_ASK_CATEGORY[lang], *lines])
+
+
+def _pick_category(text: str, categories: Sequence[CategoryOption]) -> CategoryOption | None:
+    """Match a citizen's reply to one catalogue entry by its number, code, or exact label."""
+    answer = text.strip().rstrip(".").casefold()
+    if answer.isdecimal():
+        index = int(answer) - 1
+        return categories[index] if 0 <= index < len(categories) else None
+    return next(
+        (
+            cat
+            for cat in categories
+            if answer == cat.code.casefold()
+            or answer in {label.casefold() for label in cat.labels.values()}
+        ),
+        None,
+    )
+
+
+async def _advance_draft(
+    session: ConversationSession, intake_service: UnifiedChannelIntakeService
+) -> tuple[ConversationSession, str]:
+    """Ask for whatever the draft still lacks, and never fill a gap with an invented value."""
+    lang = session.language or Language.EN
+    if not session.category_code:
+        cats = await intake_service.list_categories()
+        return (
+            session.model_copy(update={"state": ConversationState.CATEGORY}),
+            _category_question(lang, cats),
+        )
+    if not session.location:
+        return (
+            session.model_copy(update={"state": ConversationState.LOCATION}),
+            build_clarification_question(field="location", language=lang),
+        )
+    ready = session.model_copy(update={"state": ConversationState.CONFIRMATION})
+    return ready, _confirmation_reply(lang, ready)
+
+
+def _current_reply(session: ConversationSession) -> str:
+    """What the assistant last asked, for a page that was reloaded."""
+    lang = session.language or Language.EN
+    if session.state == ConversationState.CONFIRMATION:
+        return _confirmation_reply(lang, session)
+    if session.state == ConversationState.LOCATION:
+        return build_clarification_question(field="location", language=lang)
+    if session.state == ConversationState.CLARIFICATION and session.pending_clarification_field:
+        return build_clarification_question(
+            field=session.pending_clarification_field, language=lang
+        )
+    if session.state == ConversationState.COMPLETED and session.completed_complaint_id:
+        return _ALREADY_FILED[lang].format(id=session.completed_complaint_id)
+    return _WELCOME[lang]
+
+
+def _respond(session_id: str, session: ConversationSession, reply: str) -> WebChatResponse:
+    return WebChatResponse(
+        session_id=session_id,
+        state=session.state,
+        reply=reply,
+        language=session.language or Language.EN,
+        requires_confirmation=session.state == ConversationState.CONFIRMATION,
+        draft=_draft_from_session(session),
     )
 
 
@@ -154,37 +300,32 @@ async def transcribe_voice_complaint(
 @router.get("/web/session/{session_id}", response_model=WebChatResponse)
 async def get_web_chat_session(
     session_id: str,
+    intake_service: Annotated[UnifiedChannelIntakeService, Depends(get_intake_service)],
     store: Annotated[ConversationStore, Depends(get_web_conversation_store)],
     clock: Annotated[Clock, Depends(get_clock)],
+    actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
+    authorization: Annotated[str | None, Header()] = None,
 ) -> WebChatResponse:
     """Restore an existing persistent web chat session."""
     cleaned_id = session_id.strip()
-    session = await store.get(cleaned_id)
+    store_key = _identify(cleaned_id, actor, authorization).store_key
+    session = await store.get(store_key)
     now = clock.now_utc()
     if session is None:
         session = ConversationSession(
-            user_key=cleaned_id,
+            user_key=store_key,
             state=ConversationState.IDLE,
             language=Language.EN,
             created_at=now,
             updated_at=now,
         )
         await store.save(session)
-    lang = session.language or Language.EN
-    draft = _draft_from_session(session)
-    reply = (
-        _confirmation_reply(lang, draft)
-        if session.state == ConversationState.CONFIRMATION and draft is not None
-        else "Welcome to TakrarSetu. Describe your civic grievance in English, Hindi, or Marathi."
-    )
-    return WebChatResponse(
-        session_id=cleaned_id,
-        state=session.state,
-        reply=reply,
-        language=lang,
-        requires_confirmation=session.state == ConversationState.CONFIRMATION,
-        draft=draft,
-        complaint_id=session.completed_complaint_id,
+    reply = _current_reply(session)
+    if session.state == ConversationState.CATEGORY:
+        cats = await intake_service.list_categories()
+        reply = _category_question(session.language or Language.EN, cats)
+    return _respond(cleaned_id, session, reply).model_copy(
+        update={"complaint_id": session.completed_complaint_id}
     )
 
 
@@ -195,9 +336,15 @@ async def web_chat_intake(
     intake_service: Annotated[UnifiedChannelIntakeService, Depends(get_intake_service)],
     store: Annotated[ConversationStore, Depends(get_web_conversation_store)],
     clock: Annotated[Clock, Depends(get_clock)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
+    master_repo: Annotated[MasterDataRepository, Depends(get_master_data_repository)],
+    authorization: Annotated[str | None, Header()] = None,
 ) -> WebChatResponse:
     """Handle conversational web grievance intake using the shared channel intake service."""
-    session_key = payload.session_id.strip()
+    session_id = payload.session_id.strip()
+    caller = _identify(session_id, actor, authorization)
+    session_key = caller.store_key
     now = clock.now_utc()
     req_id = getattr(request.state, "request_id", None) or request_id_var.get()
 
@@ -216,19 +363,17 @@ async def web_chat_intake(
             reset_session = session.clear_draft(
                 now=now,
                 next_state=ConversationState.IDLE,
-            ).model_copy(
-                update={"language": payload.language or session.language or Language.EN}
-            )
+            ).model_copy(update={"language": payload.language or session.language or Language.EN})
             await store.save(reset_session)
             return WebChatResponse(
-                session_id=session_key,
+                session_id=session_id,
                 state=reset_session.state,
-                reply="Draft cleared. Please describe your grievance to begin.",
+                reply=_CLEARED[reset_session.language or Language.EN],
                 language=reset_session.language or Language.EN,
             )
 
         if payload.action == "edit":
-            if session.state == ConversationState.IDLE:
+            if session.state in _NO_DRAFT_STATES:
                 raise ValidationAppError(
                     "No active draft to edit. Describe your grievance first.",
                     code="no_active_draft",
@@ -261,30 +406,28 @@ async def web_chat_intake(
                         else session.location
                     ),
                     "urgency": payload.urgency or session.urgency or UrgencyLevel.NORMAL,
-                    "state": ConversationState.CONFIRMATION,
+                    # The stored decision was scored on the old text and category.
+                    "ai_decision_id": (
+                        None
+                        if payload.description or payload.category_code
+                        else session.ai_decision_id
+                    ),
+                    "ai_summary": None if payload.description else session.ai_summary,
+                    "triage_token": None,
                     "updated_at": now,
                 }
             )
+            updated, reply = await _advance_draft(updated, intake_service)
             await store.save(updated)
-            draft = _draft_from_session(updated)
-            lang = updated.language or Language.EN
-            return WebChatResponse(
-                session_id=session_key,
-                state=updated.state,
-                reply=_confirmation_reply(lang, draft) if draft else "Draft updated.",
-                language=lang,
-                requires_confirmation=True,
-                draft=draft,
-            )
+            return _respond(session_id, updated, reply)
 
         if payload.action == "confirm":
             if session.state == ConversationState.COMPLETED and session.completed_complaint_id:
                 return WebChatResponse(
-                    session_id=session_key,
+                    session_id=session_id,
                     state=ConversationState.COMPLETED,
-                    reply=(
-                        "Your grievance is already registered as "
-                        f"{session.completed_complaint_id}."
+                    reply=_ALREADY_FILED[session.language or Language.EN].format(
+                        id=session.completed_complaint_id
                     ),
                     language=session.language or Language.EN,
                     complaint_id=session.completed_complaint_id,
@@ -309,7 +452,7 @@ async def web_chat_intake(
             )
             record = await intake_service.submit_confirmed_complaint(
                 originating_channel=Channel.WEB,
-                channel_user_ref=session_key,
+                channel_user_ref=caller.owner_ref,
                 language=session.language,
                 category_code=session.category_code,
                 description=session.description,
@@ -317,6 +460,7 @@ async def web_chat_intake(
                 urgency=session.urgency,
                 idempotency_key=idem_key,
                 ai_decision_id=session.ai_decision_id,
+                ai_summary=session.ai_summary,
                 original_message=session.original_message,
                 request_id=req_id,
             )
@@ -329,12 +473,19 @@ async def web_chat_intake(
                 }
             )
             await store.save(completed)
+            department = (
+                await master_repo.get_department(record.assigned_department_code)
+                if record.assigned_department_code
+                else None
+            )
             return WebChatResponse(
-                session_id=session_key,
+                session_id=session_id,
                 state=ConversationState.COMPLETED,
-                reply=(
-                    f"Grievance registered! Reference: {record.complaint_id}. "
-                    f"Assigned department: {record.assigned_department_code or 'Under review'}."
+                reply=_FILED[record.language].format(
+                    id=record.complaint_id,
+                    dept=department.department_name
+                    if department
+                    else _UNDER_REVIEW[record.language],
                 ),
                 language=record.language,
                 complaint_id=record.complaint_id,
@@ -347,151 +498,164 @@ async def web_chat_intake(
         if not raw_msg:
             raise ValidationAppError("Message cannot be empty.", code="empty_message")
 
-        if session.state != ConversationState.CLARIFICATION:
-            # The text is a full complaint, so nothing from an earlier draft may survive, such as
-            # a corrected place. The key stays, so that a retry cannot file the complaint twice.
-            session = session.clear_draft(
-                now=now,
-                next_state=session.state,
-                completed_complaint_id=session.completed_complaint_id,
-            ).model_copy(
-                update={"submission_idempotency_key": session.submission_idempotency_key}
-            )
-
-        combined_msg = (
-            f"{session.original_message}\n{raw_msg}".strip()
-            if session.original_message and session.state == ConversationState.CLARIFICATION
-            else raw_msg
-        )
-        asked = (
-            (session.pending_clarification_field,)
-            if session.pending_clarification_field
-            else ()
-        )
-        triage = await intake_service.run_channel_ai_triage(
-            channel=Channel.WEB,
-            user_key=session_key,
-            message=combined_msg,
-            language_hint=payload.language or session.language,
-            known_location=payload.location or session.location,
-            known_duration=session.reported_duration,
-            clarification_count=session.clarification_count,
-            asked_fields=asked,
-            request_id=req_id,
-        )
-        if triage is None:
-            raise ValidationAppError("AI triage is unavailable.", code="triage_unavailable")
-
-        lang = payload.language or triage.detected_language or session.language or Language.EN
-        ext = triage.extraction
-        cls = triage.classification
-        pol = triage.policy_decision
-        extracted_loc = (
-            ext.location.locality
-            or ext.location.landmark
-            or ext.location.taluka
-            or ext.location.jurisdiction
-            if ext is not None
-            else None
-        )
-        extracted_cat_code = (
-            (cls.category_code if cls is not None else None)
-            or (ext.category_candidate if ext is not None else None)
-        )
-        extracted_cat_label: str | None = session.category_label
-        if extracted_cat_code:
-            resolved_cat = await intake_service.resolve_category(extracted_cat_code)
-            if resolved_cat is not None:
-                extracted_cat_code = resolved_cat.code
-                extracted_cat_label = (
-                    resolved_cat.labels.get(lang)
-                    or resolved_cat.labels.get(Language.EN)
-                    or resolved_cat.code
-                )
-        missing_items = ext.missing_information if ext is not None else ()
-        summary_text = ext.summary if ext is not None else None
-        urgency_val = ext.urgency if ext is not None else (session.urgency or UrgencyLevel.NORMAL)
-
-        if triage.status == AIExecutionStatus.NEEDS_CLARIFICATION and triage.clarification:
-            next_session = session.model_copy(
+        # The model has already read this grievance; a direct answer needs no second pass.
+        if session.description and session.state == ConversationState.CATEGORY:
+            cats = await intake_service.list_categories()
+            chosen = _pick_category(raw_msg, cats)
+            lang = payload.language or session.language or Language.EN
+            if chosen is None:
+                return _respond(session_id, session, _category_question(lang, cats))
+            session = session.model_copy(
                 update={
-                    "state": ConversationState.CLARIFICATION,
-                    "intake_mode": "ai",
-                    "language": lang,
-                    "original_message": combined_msg,
-                    "description": summary_text or combined_msg,
-                    "location": extracted_loc or session.location,
-                    "category_code": extracted_cat_code or session.category_code,
-                    "category_label": extracted_cat_label,
-                    "urgency": urgency_val,
-                    "clarification_count": session.clarification_count + 1,
-                    "missing_fields": missing_items,
-                    "pending_clarification_field": (
-                        missing_items[0] if missing_items else "location"
-                    ),
-                    "submission_idempotency_key": (
-                        session.submission_idempotency_key
-                        or f"web:{session_key}:{uuid4().hex[:12]}"
-                    ),
+                    "category_code": chosen.code,
+                    "category_label": chosen.label_for(lang),
+                    "ai_decision_id": None,
                     "updated_at": now,
                 }
             )
-            await store.save(next_session)
-            return WebChatResponse(
-                session_id=session_key,
-                state=next_session.state,
-                reply=triage.clarification.question,
-                language=lang,
-                requires_confirmation=False,
-                draft=_draft_from_session(next_session),
+            session, reply = await _advance_draft(session, intake_service)
+            await store.save(session)
+            return _respond(session_id, session, reply)
+        if session.description and session.state == ConversationState.LOCATION:
+            session = session.model_copy(
+                update={"location": intake_service.validate_location(raw_msg), "updated_at": now}
             )
+            session, reply = await _advance_draft(session, intake_service)
+            await store.save(session)
+            return _respond(session_id, session, reply)
 
-        # Ready for citizen confirmation
-        cat_code = extracted_cat_code
-        cat_label = extracted_cat_label
-        if not cat_code:
-            cats = await intake_service.list_categories()
-            if cats:
-                cat_code = cats[0].code
-                cat_label = (
-                    cats[0].labels.get(lang) or cats[0].labels.get(Language.EN) or cats[0].code
-                )
-        location_val = (
-            extracted_loc or payload.location or session.location or "Nanded District"
+        continuing = session.original_message and (
+            session.state == ConversationState.CLARIFICATION or session.triage_token is not None
         )
-        desc_val = (ext.description if ext is not None else None) or summary_text or combined_msg
-        ready_session = session.model_copy(
+        if not continuing:
+            # A full new complaint: nothing from an earlier draft may survive, such as its place.
+            # The key follows the text, so a repeat of it cannot file the complaint twice.
+            content = f"{session_key}\n{' '.join(raw_msg.split())}"
+            key = f"web:{hashlib.sha256(content.encode()).hexdigest()}"
+            session = session.clear_draft(
+                now=now,
+                next_state=ConversationState.IDLE,
+                completed_complaint_id=session.completed_complaint_id,
+            ).model_copy(update={"submission_idempotency_key": key})
+        combined_msg = f"{session.original_message}\n{raw_msg}".strip() if continuing else raw_msg
+        if len(combined_msg) >= settings.complaint_description_min_length:
+            combined_msg = intake_service.validate_description(combined_msg)
+        known_location = payload.location or session.location
+        if (
+            session.triage_token is None
+            and session.pending_clarification_field == "location"
+            and session.state == ConversationState.CLARIFICATION
+        ):
+            known_location = intake_service.validate_location(raw_msg)
+        token = uuid4().hex
+        # Saved before the slow model call, so a restart or a second message loses nothing.
+        pending = session.model_copy(
             update={
-                "state": ConversationState.CONFIRMATION,
-                "intake_mode": "ai",
-                "language": lang,
                 "original_message": combined_msg,
-                "description": desc_val,
-                "ai_summary": summary_text,
-                "ai_decision_id": str(pol.decision_id) if pol is not None else None,
-                "ai_requires_human_review": pol.requires_human_review if pol is not None else None,
-                "ai_identity_hiding": (
-                    pol.identity_hiding_required if pol is not None else None
-                ),
-                "category_code": cat_code,
-                "category_label": cat_label,
-                "location": location_val,
-                "urgency": urgency_val,
-                "missing_fields": missing_items,
+                "location": known_location,
                 "submission_idempotency_key": (
-                    session.submission_idempotency_key
-                    or f"web:{session_key}:{uuid4().hex[:12]}"
+                    session.submission_idempotency_key or f"web:{session_key}:{uuid4().hex[:12]}"
                 ),
+                "triage_token": token,
                 "updated_at": now,
             }
         )
-        await store.save(ready_session)
-        draft = _draft_from_session(ready_session)
-        return WebChatResponse(
-            session_id=session_key,
-            state=ConversationState.CONFIRMATION,
-            reply=_confirmation_reply(lang, draft) if draft else "Please confirm your draft.",
-            language=lang,
-            requires_confirmation=True,
-            draft=draft,
+        await store.save(pending)
+
+    # Outside the lock: a local model can take over a minute, and the lock holds a connection.
+    triage = await intake_service.run_channel_ai_triage(
+        channel=Channel.WEB,
+        user_key=caller.owner_ref,
+        message=combined_msg,
+        language_hint=payload.language or session.language,
+        known_location=known_location,
+        known_duration=session.reported_duration,
+        clarification_count=session.clarification_count,
+        asked_fields=session.asked_fields,
+        request_id=req_id,
+    )
+
+    async with store.user_lock(session_key):
+        latest = await store.get(session_key)
+        if latest is None or latest.triage_token != token:
+            raise ConflictError(
+                "This message was replaced by a newer one.", code="superseded_message"
+            )
+        return await _finish_triage(
+            latest.model_copy(update={"triage_token": None, "updated_at": clock.now_utc()}),
+            triage,
+            session_id=session_id,
+            combined_msg=combined_msg,
+            requested_language=payload.language,
+            intake_service=intake_service,
+            store=store,
         )
+
+
+async def _finish_triage(
+    session: ConversationSession,
+    triage: AITriageResult | None,
+    *,
+    session_id: str,
+    combined_msg: str,
+    requested_language: Language | None,
+    intake_service: UnifiedChannelIntakeService,
+    store: ConversationStore,
+) -> WebChatResponse:
+    """Turn a triage result into the next question or a draft for the citizen to confirm."""
+    ext = triage.extraction if triage is not None else None
+    cls = triage.classification if triage is not None else None
+    pol = triage.policy_decision if triage is not None else None
+    lang = (
+        requested_language
+        or (triage.detected_language if triage is not None else None)
+        or session.language
+        or Language.EN
+    )
+    category = (
+        await intake_service.resolve_category(cls.category_code)
+        if cls is not None and cls.category_code
+        else None
+    )
+    updates: dict[str, Any] = {
+        "intake_mode": "ai" if ext is not None else "manual",
+        "language": lang,
+        # The citizen's own words are filed; the model's summary is only shown beside them.
+        "description": combined_msg,
+        "ai_summary": ext.summary if ext is not None else None,
+        "category_code": category.code if category else None,
+        "category_label": category.label_for(lang) if category else None,
+        "location": session.location or (ext.location.formatted() if ext is not None else None),
+        "reported_duration": session.reported_duration
+        or (ext.reported_duration if ext is not None else None),
+        "urgency": ext.urgency if ext is not None else (session.urgency or UrgencyLevel.NORMAL),
+        "missing_fields": ext.missing_information if ext is not None else (),
+        "ai_decision_id": str(pol.decision_id) if pol is not None else None,
+        "ai_requires_human_review": pol.requires_human_review if pol is not None else None,
+        "ai_identity_hiding": pol.identity_hiding_required if pol is not None else None,
+        "pending_clarification_field": None,
+    }
+
+    if (
+        triage is not None
+        and triage.status == AIExecutionStatus.NEEDS_CLARIFICATION
+        and triage.clarification
+    ):
+        field = triage.clarification.field
+        asking = session.model_copy(
+            update={
+                **updates,
+                "state": ConversationState.CLARIFICATION,
+                "clarification_count": triage.clarification_count,
+                "asked_fields": tuple(dict.fromkeys((*session.asked_fields, field))),
+                "pending_clarification_field": field,
+            }
+        )
+        await store.save(asking)
+        return _respond(session_id, asking, triage.clarification.question)
+
+    # Too short to file on its own, and the model had no further question to ask.
+    updates["description"] = intake_service.validate_description(combined_msg)
+    ready, reply = await _advance_draft(session.model_copy(update=updates), intake_service)
+    await store.save(ready)
+    return _respond(session_id, ready, reply)

@@ -10,10 +10,12 @@ from app.core.errors import NotFoundError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
 from app.embeddings.services.embedding_service import EmbeddingService
+from app.historical.services.embedding_index import describe_category
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
 from app.interfaces.historical import HistoricalRepository
+from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.observability import ObservabilityTracer
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType
@@ -111,6 +113,7 @@ class HistoricalRetrievalService:
         settings: Settings,
         complaint_repo: ComplaintRepository | None = None,
         tracer: ObservabilityTracer | None = None,
+        master_repo: MasterDataRepository | None = None,
     ) -> None:
         self._repo = historical_repo
         self._embedding_service = embedding_service
@@ -119,6 +122,7 @@ class HistoricalRetrievalService:
         self._settings = settings
         self._complaint_repo = complaint_repo
         self._tracer = tracer
+        self._master_repo = master_repo
 
     async def retrieve_evidence(
         self,
@@ -174,9 +178,20 @@ class HistoricalRetrievalService:
             )
             return pkg
 
+        labelled = self._embedding_service.uses_category_labels
+        category_text = (
+            await describe_category(self._embedding_service, self._master_repo, category_code)
+            if category_code
+            else None
+        )
         semantic_parts = [
             part.strip()
-            for part in (category_code, subcategory_code, query_text, locality)
+            for part in (
+                category_text,
+                None if labelled else subcategory_code,
+                query_text,
+                locality,
+            )
             if part and part.strip()
         ]
         gen = await self._embedding_service.generate_single(
@@ -184,6 +199,7 @@ class HistoricalRetrievalService:
             actor_id=actor_id,
             request_id=request_id,
             record_audit=False,
+            as_query=True,
         )
 
         # Fetch broad semantic candidates without excluding cross-locality evidence by default.
@@ -194,13 +210,15 @@ class HistoricalRetrievalService:
             jurisdiction=jurisdiction if strict_jurisdiction_filter else None,
             resolution_status=resolution_status,
             department_code=caller_department_code,
+            embedding_model=gen.model,
             limit=candidate_limit,
-            min_similarity=resolved_min_sim,
+            min_similarity=self._embedding_service.raw_cutoff(resolved_min_sim),
         )
 
         hits: list[HistoricalSearchHit] = []
         for match in matches:
             rec = match.record
+            similarity = round(self._embedding_service.calibrate(match.similarity_score), 6)
             geo_score, geo_match = _evaluate_geography(
                 query_locality=locality,
                 query_jurisdiction=jurisdiction,
@@ -218,7 +236,7 @@ class HistoricalRetrievalService:
             )
             res_bonus = 1.0 if rec.resolution_status == ResolutionStatus.RESOLVED else 0.4
             combined = (
-                0.60 * match.similarity_score
+                0.60 * similarity
                 + 0.20 * geo_score
                 + 0.15 * cat_score
                 + 0.05 * res_bonus
@@ -267,12 +285,13 @@ class HistoricalRetrievalService:
                     source_type=rec.source_type,
                     is_synthetic=rec.is_synthetic,
                     is_sensitive=rec.is_sensitive,
-                    similarity_score=match.similarity_score,
+                    similarity_score=similarity,
                     geographic_match=geo_match,
                     category_match=cat_match,
                     combined_score=combined,
                     score_signals={
-                        "semantic": round(match.similarity_score, 4),
+                        "semantic": round(similarity, 4),
+                        "raw_cosine": round(match.similarity_score, 4),
                         "geographic": round(geo_score, 4),
                         "category": round(cat_score, 4),
                     },
@@ -445,6 +464,7 @@ class HistoricalRetrievalService:
             actor_id=actor_id,
             request_id=request_id,
             record_audit=False,
+            as_query=True,
         )
         sub = case.subcategory_code or ""
         loc_str = case.locality or ""
@@ -455,7 +475,12 @@ class HistoricalRetrievalService:
             request_id=request_id,
             record_audit=False,
         )
-        sim = compute_cosine_similarity(q_emb.vector, c_emb.vector)
+        sim = round(
+            self._embedding_service.calibrate(
+                compute_cosine_similarity(q_emb.vector, c_emb.vector)
+            ),
+            6,
+        )
         _, geo_match = _evaluate_geography(
             query_locality=loc,
             query_jurisdiction=juris,

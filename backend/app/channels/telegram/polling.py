@@ -24,7 +24,7 @@ def main() -> int:
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     logger = logging.getLogger(f"{APP_LOGGER_NAME}.telegram.polling")
 
-    container = build_default_container(settings)
+    container = build_default_container(settings.for_background_process())
     try:
         container.telegram_adapter.require_bot_token()
         if container.database_manager is not None:

@@ -32,6 +32,7 @@ class EvidenceAssessment(BaseModel):
     matching_evidence: list[str] = Field(default_factory=list)
     inconsistencies: list[str] = Field(default_factory=list)
     missing: list[str] = Field(default_factory=list)
+    # Advice for the reviewer. Most photos carry no such data, so it never blocks a review.
     metadata_warnings: list[str] = Field(default_factory=list)
     observation: str
     uncertainty: str = "Visual similarity and supplied metadata cannot certify repair."

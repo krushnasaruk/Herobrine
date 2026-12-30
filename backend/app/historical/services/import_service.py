@@ -10,17 +10,17 @@ from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
 from app.database.engine import NoOpTransactionManager, TransactionManager
-from app.embeddings.models import compute_content_hash
 from app.embeddings.services.embedding_service import EmbeddingService
 from app.historical.csv_importer import parse_historical_csv
+from app.historical.services.embedding_index import EmbeddingIndex, IndexSyncResult
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import CategoryRepository
-from app.interfaces.historical import HistoricalRepository, VectorEmbeddingUpsert
+from app.interfaces.historical import EmbeddingTarget, HistoricalRepository
 from app.interfaces.master_data import MasterDataRepository, UpdateStrategy
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType
-from app.models.historical import HistoricalCaseRecord, HistoricalImportRecord, ResolutionStatus
+from app.models.historical import HistoricalImportRecord, ResolutionStatus
 from app.schemas.historical import (
     EmbeddingRebuildRequest,
     EmbeddingRebuildResponse,
@@ -61,6 +61,12 @@ class HistoricalImportService:
         self._legacy_repo = legacy_category_repo
         self._tx = transaction_manager or NoOpTransactionManager()
         self._schema_dimensions = schema_dimensions or settings.embedding_dimensions
+        self._index = EmbeddingIndex(
+            historical_repo=historical_repo,
+            embedding_service=embedding_service,
+            clock=clock,
+            master_repo=master_repo,
+        )
 
     async def _load_known_categories(self) -> frozenset[str]:
         known: set[str] = set()
@@ -215,7 +221,7 @@ class HistoricalImportService:
         ):
             affected_set = set(apply_res.affected_case_ids)
             to_embed = [c for c in parsed.cases if c.historical_case_id in affected_set]
-            embeddings_generated = await self._embed_historical_cases(
+            embeddings_generated = await self._index.index_cases(
                 to_embed,
                 actor_id=actor_id,
                 request_id=request_id,
@@ -247,41 +253,6 @@ class HistoricalImportService:
             errors=[],
         )
 
-    @staticmethod
-    def _historical_embedding_input(case: HistoricalCaseRecord) -> str:
-        loc_parts = " ".join(p for p in (case.locality, case.landmark, case.jurisdiction) if p)
-        sub = case.subcategory_code or ""
-        return f"{case.category_code} {sub} {case.summary} {case.description} {loc_parts}"
-
-    async def _embed_historical_cases(
-        self,
-        cases: list[HistoricalCaseRecord],
-        *,
-        actor_id: str,
-        request_id: str | None,
-    ) -> int:
-        if not cases:
-            return 0
-        texts = [self._historical_embedding_input(c) for c in cases]
-        batch_res = await self._embedding_service.generate_batch(
-            texts,
-            actor_id=actor_id,
-            request_id=request_id,
-        )
-        now = self._clock.now_utc()
-        upserts = [
-            VectorEmbeddingUpsert(
-                target_id=case.historical_case_id,
-                vector=batch_res.vectors[idx],
-                embedding_model=batch_res.model,
-                embedding_dimensions=batch_res.dimensions,
-                content_hash=case.content_hash,
-                updated_at=now,
-            )
-            for idx, case in enumerate(cases)
-        ]
-        return await self._repo.upsert_historical_embeddings(upserts)
-
     async def rebuild_embeddings(
         self,
         request: EmbeddingRebuildRequest,
@@ -294,88 +265,24 @@ class HistoricalImportService:
         execution_id = uuid4()
         now = self._clock.now_utc()
         expected_model = self._embedding_service.model_name
-        reused_count = 0
-        rebuilt_count = 0
-        hist_processed = 0
-        comp_processed = 0
-
+        done = IndexSyncResult(0, 0, 0)
+        historical = complaints = done
         if request.target in {"all", "historical"}:
-            existing_hashes = await self._repo.get_historical_embedding_hashes()
-            offset = 0
-            page_size = 200
-            to_rebuild: list[HistoricalCaseRecord] = []
-            while True:
-                batch = await self._repo.list_historical_cases(limit=page_size, offset=offset)
-                if not batch:
-                    break
-                for case in batch:
-                    hist_processed += 1
-                    existing_meta = existing_hashes.get(case.historical_case_id)
-                    if (
-                        not request.force_rebuild
-                        and existing_meta is not None
-                        and existing_meta[0] == case.content_hash
-                        and existing_meta[1] == expected_model
-                    ):
-                        reused_count += 1
-                    else:
-                        to_rebuild.append(case)
-                offset += len(batch)
-                if len(batch) < page_size:
-                    break
-            if to_rebuild:
-                rebuilt_count += await self._embed_historical_cases(
-                    to_rebuild,
-                    actor_id=actor_id,
-                    request_id=request_id,
-                )
-
+            historical = await self._index.sync(
+                "historical",
+                actor_id=actor_id,
+                request_id=request_id,
+                force=request.force_rebuild,
+            )
         if request.target in {"all", "complaints"}:
-            offset = 0
-            page_size = 200
-            while True:
-                comp_batch = await self._repo.list_complaints_for_indexing(
-                    limit=page_size,
-                    offset=offset,
-                )
-                if not comp_batch:
-                    break
-                need_embed: list[tuple[str, str, str]] = []
-                for comp in comp_batch:
-                    comp_processed += 1
-                    c_text = f"{comp.category_code} {comp.description} {comp.location}"
-                    c_hash = compute_content_hash(c_text)
-                    existing = await self._repo.get_complaint_embedding(comp.complaint_id)
-                    if (
-                        not request.force_rebuild
-                        and existing is not None
-                        and existing[1] == expected_model
-                        and existing[2] == c_hash
-                    ):
-                        reused_count += 1
-                    else:
-                        need_embed.append((comp.complaint_id, c_text, c_hash))
-                if need_embed:
-                    gen = await self._embedding_service.generate_batch(
-                        [item[1] for item in need_embed],
-                        actor_id=actor_id,
-                        request_id=request_id,
-                    )
-                    upserts = [
-                        VectorEmbeddingUpsert(
-                            target_id=need_embed[idx][0],
-                            vector=gen.vectors[idx],
-                            embedding_model=gen.model,
-                            embedding_dimensions=gen.dimensions,
-                            content_hash=need_embed[idx][2],
-                            updated_at=now,
-                        )
-                        for idx in range(len(need_embed))
-                    ]
-                    rebuilt_count += await self._repo.upsert_complaint_embeddings(upserts)
-                offset += len(comp_batch)
-                if len(comp_batch) < page_size:
-                    break
+            complaints = await self._index.sync(
+                "complaint",
+                actor_id=actor_id,
+                request_id=request_id,
+                force=request.force_rebuild,
+            )
+        reused_count = historical.reused + complaints.reused
+        rebuilt_count = historical.rebuilt + complaints.rebuilt
 
         await self._audit_sink.record(
             AuditEntry(
@@ -404,12 +311,31 @@ class HistoricalImportService:
             provider=self._embedding_service.provider_name,
             model=expected_model,
             dimensions=self._embedding_service.dimensions,
-            historical_processed=hist_processed,
-            complaints_processed=comp_processed,
+            historical_processed=historical.processed,
+            complaints_processed=complaints.processed,
             reused_count=reused_count,
             rebuilt_count=rebuilt_count,
             completed_at=now,
         )
+
+    async def restore_embeddings(
+        self, target: EmbeddingTarget, model: str, *, actor_id: str, request_id: str | None = None
+    ) -> int:
+        """Switch the index back to the kept vectors of an earlier model."""
+        restored = await self._index.restore(target, model)
+        await self._audit_sink.record(
+            AuditEntry(
+                actor_type=ActorType.USER,
+                actor_id=actor_id,
+                action="embeddings_restored",
+                timestamp=self._clock.now_utc(),
+                component_id="historical_import_service",
+                reason=f"Switched {restored} {target} vector(s) back to an earlier model.",
+                request_id=request_id,
+                metadata={"target": target, "model": model, "restored_count": restored},
+            )
+        )
+        return restored
 
     async def get_embedding_status(self) -> EmbeddingStatusResponse:
         """Return safe operational vector coverage counts without raw embedding data."""

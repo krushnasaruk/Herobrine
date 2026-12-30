@@ -908,6 +908,7 @@ class WhatsAppUpdateHandler:
                         "state": ConversationState.CATEGORY,
                         "description": valid_desc,
                         "ai_decision_id": None,  # it was scored on the old text
+                        "ai_summary": None,
                         "original_message": msg.original_message or valid_desc,
                         "updated_at": now,
                     }
@@ -955,7 +956,7 @@ class WhatsAppUpdateHandler:
             combined = (
                 raw_text
                 if not base_text or base_text == raw_text
-                else f"{base_text}\nClarification ({field or 'detail'}): {raw_text}"
+                else f"{base_text}\n{raw_text}"
             )[: self._settings.complaint_description_max_length]
             known_dur = raw_text if field == "reported_duration" else session.reported_duration
             return _PendingWhatsAppAITriage(
@@ -1098,6 +1099,7 @@ class WhatsAppUpdateHandler:
                         urgency=session.urgency,
                         idempotency_key=session.submission_idempotency_key,
                         ai_decision_id=session.ai_decision_id,
+                        ai_summary=session.ai_summary,
                         original_message=session.original_message,
                         request_id=request_id,
                     )
@@ -1261,6 +1263,7 @@ class WhatsAppUpdateHandler:
                         "language": lang,
                         "description": valid_desc,
                         "ai_decision_id": None,
+                        "ai_summary": None,
                         "original_message": session.original_message or msg.original_message,
                         "updated_at": now,
                     }

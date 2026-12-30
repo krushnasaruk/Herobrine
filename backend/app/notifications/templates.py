@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.channels.telegram.messages import STATUS_LABELS
 from app.core.security import mask_identifier
-from app.models.enums import Language, NotificationEventType
+from app.models.enums import ComplaintStatus, Language, NotificationEventType
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,13 +87,16 @@ def render_notification_template(
     complaint_id: str | None,
     status_label: str | None = None,
     detail_summary: str | None = None,
-    department_code: str | None = None,
+    department: str | None = None,
     is_sensitive: bool = False,
 ) -> RenderedNotification:
     """Render privacy-safe notification text masking sensitive details strictly."""
     title = _EVENT_TITLES[event_type][language]
     ref_label = complaint_id or "System Notice"
     status_fragment = status_label or "updated"
+    if status_fragment in {item.value for item in ComplaintStatus}:
+        # The citizen reads this, so say it in their language instead of the stored code.
+        status_fragment = STATUS_LABELS[language][ComplaintStatus(status_fragment)]
 
     if is_sensitive:
         # Strict sensitivity guard: never echo raw descriptions, categories,
@@ -122,8 +126,9 @@ def render_notification_template(
         )
 
     extras: list[str] = []
-    if department_code:
-        extras.append(f"Department: {department_code}")
+    if department:
+        label = "Department" if language == Language.EN else "विभाग"
+        extras.append(f"{label}: {department}")
     if detail_summary:
         # Cap length to prevent accidental payload bloat in messaging channels.
         cleaned_detail = " ".join(detail_summary.strip().split())[:220]

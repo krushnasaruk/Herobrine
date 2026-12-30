@@ -159,6 +159,7 @@ class UnifiedChannelIntakeService:
         subcategory_code: str | None = None,
         idempotency_key: str | None = None,
         ai_decision_id: str | None = None,
+        ai_summary: str | None = None,
         original_message: str | None = None,
         request_id: str | None = None,
     ) -> ComplaintRecord:
@@ -177,7 +178,9 @@ class UnifiedChannelIntakeService:
             ai_decision_id=ai_decision_id,
             original_message=original_message,
         )
-        return await self._complaint_service.create_complaint(payload, request_id=request_id)
+        return await self._complaint_service.create_complaint(
+            payload, ai_summary=ai_summary, request_id=request_id
+        )
 
     async def get_status_for_user(
         self,

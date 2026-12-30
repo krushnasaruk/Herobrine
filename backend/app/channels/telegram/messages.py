@@ -197,6 +197,7 @@ def review_card_message(
     missing_fields: Sequence[str] = (),
     requires_human_review: bool = False,
     identity_hiding_required: bool = False,
+    staged_proofs: Sequence[str] = (),
 ) -> str:
     """Format an HTML-safe review card before explicit confirmation."""
     safe_lang = html.escape(LANGUAGE_NATIVE_NAMES[language])
@@ -231,6 +232,11 @@ def review_card_message(
         extra_en.append("<b>Privacy:</b> Identity confidentiality protection will be applied.")
         extra_hi.append("<b>गोपनीयता:</b> पहचान गोपनीयता सुरक्षा लागू की जाएगी।")
         extra_mr.append("<b>गोपनीयता:</b> ओळख गोपनीयता संरक्षण लागू केले जाईल.")
+    if staged_proofs:
+        proof_list = "; ".join(html.escape(p) for p in staged_proofs[:5])
+        extra_en.append(f"<b>Attached Proofs ({len(staged_proofs)}):</b> {proof_list}")
+        extra_hi.append(f"<b>संलग्न प्रमाण ({len(staged_proofs)}):</b> {proof_list}")
+        extra_mr.append(f"<b>जोडलेले पुरावे ({len(staged_proofs)}):</b> {proof_list}")
 
     extra_block_en = ("\n" + "\n".join(extra_en)) if extra_en else ""
     extra_block_hi = ("\n" + "\n".join(extra_hi)) if extra_hi else ""
@@ -281,30 +287,53 @@ def edit_field_prompt(language: Language) -> str:
     return prompts[language]
 
 
-def completion_message(language: Language, complaint_id: str) -> str:
+def completion_message(
+    language: Language,
+    complaint_id: str,
+    *,
+    attached_proof_count: int = 0,
+) -> str:
     """Confirm complaint creation, show ID, and explain awaiting review."""
     safe_id = html.escape(complaint_id)
+    proof_en = (
+        f"\n<b>Incident Proofs Attached:</b> {attached_proof_count} (decoded for officer review)"
+        if attached_proof_count > 0
+        else ""
+    )
+    proof_hi = (
+        f"\n<b>संलग्न प्रमाण:</b> {attached_proof_count} (अधिकारी समीक्षा हेतु डिकोड किए गए)"
+        if attached_proof_count > 0
+        else ""
+    )
+    proof_mr = (
+        f"\n<b>जोडलेले पुरावे:</b> {attached_proof_count} (अधिकारी तपासणीसाठी डीकोड केले)"
+        if attached_proof_count > 0
+        else ""
+    )
     prompts = {
         Language.EN: (
             "<b>Grievance submitted successfully.</b>\n\n"
             f"<b>Complaint ID:</b> <code>{safe_id}</code>\n"
-            "<b>Status:</b> Awaiting department review\n\n"
+            f"<b>Status:</b> Awaiting department review{proof_en}\n\n"
             "Please save this Complaint ID. Your grievance has been recorded and is now "
-            "awaiting department review. Use /status anytime to check your submissions."
+            "awaiting department review. You can attach additional photo, video, or audio "
+            f"proofs anytime with <code>/proof {safe_id}</code> or check /status."
         ),
         Language.HI: (
             "<b>आपकी शिकायत सफलतापूर्वक दर्ज हो गई है।</b>\n\n"
             f"<b>शिकायत आईडी (Complaint ID):</b> <code>{safe_id}</code>\n"
-            "<b>स्थिति:</b> संस्थागत समीक्षा की प्रतीक्षा में\n\n"
+            f"<b>स्थिति:</b> संस्थागत समीक्षा की प्रतीक्षा में{proof_hi}\n\n"
             "कृपया यह शिकायत आईडी सुरक्षित रखें। आपकी शिकायत संस्थागत समीक्षा की प्रतीक्षा में है। "
-            "स्थिति देखने के लिए कभी भी /status का उपयोग करें।"
+            "अतिरिक्त फोटो, वीडियो या ऑडियो प्रमाण भेजने के लिए "
+            f"<code>/proof {safe_id}</code> या /status का उपयोग करें।"
         ),
         Language.MR: (
             "<b>तुमची तक्रार यशस्वीरित्या नोंदवली गेली आहे.</b>\n\n"
             f"<b>तक्रार क्रमांक (Complaint ID):</b> <code>{safe_id}</code>\n"
-            "<b>स्थिती:</b> संस्थात्मक पुनरावलोकनाच्या प्रतीक्षेत\n\n"
+            f"<b>स्थिती:</b> संस्थात्मक पुनरावलोकनाच्या प्रतीक्षेत{proof_mr}\n\n"
             "कृपया हा तक्रार क्रमांक जतन करून ठेवा. तुमची तक्रार आता संस्थात्मक पुनरावलोकनाच्या "
-            "प्रतीक्षेत आहे. स्थिती तपासण्यासाठी कधीही /status वापरा."
+            "प्रतीक्षेत आहे. अधिक फोटो, व्हिडिओ किंवा ऑडिओ पुरावे जोडण्यासाठी "
+            f"<code>/proof {safe_id}</code> किंवा /status वापरा."
         ),
     }
     return prompts[language]
@@ -367,6 +396,7 @@ def help_message(language: Language) -> str:
             "/start — Start a new guided grievance submission\n"
             "/triage — Describe your issue freely with AI-assisted triage\n"
             "/status — Check status of your submitted complaints\n"
+            "/proof — Attach photo, video, or audio proof to a complaint\n"
             "/language — Change preferred language (en / hi / mr)\n"
             "/cancel — Cancel the current submission draft\n"
             "/help — Show this help message"
@@ -436,6 +466,40 @@ def triage_welcome_prompt(language: Language) -> str:
     return prompts[language]
 
 
+def triage_working_message(language: Language) -> str:
+    """Reassure the citizen while the local model reads their message."""
+    prompts = {
+        Language.EN: "I have your message and am reading it. This can take a minute or two.",
+        Language.HI: "आपका संदेश मिल गया है, मैं इसे पढ़ रहा हूँ। इसमें एक-दो मिनट लग सकते हैं।",
+        Language.MR: "तुमचा संदेश मिळाला आहे, मी तो वाचत आहे. याला एक-दोन मिनिटे लागू शकतात.",
+    }
+    return prompts[language]
+
+
+def voice_unavailable_message() -> str:
+    """Say plainly that voice notes cannot be read here; the language is not known yet."""
+    return (
+        "Voice notes cannot be read right now. Please type your grievance.\n"
+        "अभी वॉइस संदेश नहीं पढ़े जा सकते। कृपया अपनी शिकायत लिखकर भेजें।\n"
+        "सध्या व्हॉइस संदेश वाचता येत नाहीत. कृपया तुमची तक्रार लिहून पाठवा."
+    )
+
+
+def voice_not_understood_message() -> str:
+    """Ask for a clearer or shorter recording, or text."""
+    return (
+        "I could not make out that voice note. Please record it again (shorter and clearer) "
+        "or type your grievance.\n"
+        "यह वॉइस संदेश समझ नहीं आया। कृपया दोबारा रिकॉर्ड करें या लिखकर भेजें।\n"
+        "हा व्हॉइस संदेश समजला नाही. कृपया पुन्हा रेकॉर्ड करा किंवा लिहून पाठवा."
+    )
+
+
+def voice_heard_message(transcript: str) -> str:
+    """Show the citizen exactly what speech recognition heard so they can correct it."""
+    return f"🎤 <i>{html.escape(transcript)}</i>"
+
+
 def ai_clarification_prompt(language: Language, question: str) -> str:
     """Format a single safe localized clarification question."""
     safe_q = html.escape(question)
@@ -469,9 +533,18 @@ def ai_fallback_manual_notice(language: Language) -> str:
 def idle_prompt(language: Language) -> str:
     """Prompt user in IDLE/COMPLETED/CANCELLED state to use /start."""
     prompts = {
-        Language.EN: "Send /start to begin a new grievance submission, or /help for commands.",
-        Language.HI: "नई शिकायत शुरू करने के लिए /start भेजें, या कमांड देखने के लिए /help भेजें।",
-        Language.MR: "नवीन तक्रार सुरू करण्यासाठी /start पाठवा, किंवा कमांड्ससाठी /help पाठवा.",
+        Language.EN: (
+            "Describe your grievance in a message, send /start to begin a new grievance "
+            "submission step by step, or /help for commands."
+        ),
+        Language.HI: (
+            "अपनी शिकायत संदेश में लिखें, चरण-दर-चरण शुरू करने के लिए /start भेजें, "
+            "या कमांड देखने के लिए /help भेजें।"
+        ),
+        Language.MR: (
+            "तुमची तक्रार संदेशात लिहा, टप्प्याटप्प्याने सुरू करण्यासाठी /start पाठवा, "
+            "किंवा कमांड्ससाठी /help पाठवा."
+        ),
     }
     return prompts[language]
 
@@ -596,5 +669,137 @@ def safe_internal_error_message(language: Language) -> str:
         ),
         Language.HI: "आपके अनुरोध को संसाधित करते समय एक त्रुटि हुई। कृपया पुनः प्रयास करें।",
         Language.MR: "तुमची विनंती प्रक्रिया करताना अनपेक्षित त्रुटी आली. कृपया पुन्हा प्रयत्न करा.",
+    }
+    return prompts[language]
+
+
+def proof_attached_to_draft_message(
+    language: Language,
+    *,
+    media_kind: str,
+    summary: str,
+    count: int,
+    max_count: int,
+    needs_description: bool = False,
+) -> str:
+    """Confirm a photo, video, or audio proof was decoded and staged on the active draft."""
+    safe_kind = html.escape(media_kind.capitalize())
+    safe_sum = html.escape(summary)
+    follow_en = (
+        "\n\nPlease now describe the grievance and its location in text (10 to 2000 characters)."
+        if needs_description
+        else "\n\nYou can send more proofs or complete and confirm your grievance draft."
+    )
+    follow_hi = (
+        "\n\nकृपया अब समस्या और उसका स्थान टेक्स्ट में लिखें (10 से 2000 अक्षर)।"
+        if needs_description
+        else "\n\nआप और प्रमाण भेज सकते हैं या ड्राफ्ट की पुष्टि कर सकते हैं।"
+    )
+    follow_mr = (
+        "\n\nकृपया आता समस्येचे वर्णन आणि ठिकाण मजकूरात लिहा (10 ते 2000 अक्षरे)."
+        if needs_description
+        else "\n\nतुम्ही आणखी पुरावे पाठवू शकता किंवा तक्रारीची पुष्टी करू शकता."
+    )
+    prompts = {
+        Language.EN: (
+            f"<b>{safe_kind} proof attached ({count}/{max_count}).</b>\n"
+            f"<b>Agent Analysis:</b> {safe_sum}{follow_en}"
+        ),
+        Language.HI: (
+            f"<b>{safe_kind} प्रमाण जोड़ा गया ({count}/{max_count})।</b>\n"
+            f"<b>एजेंट विश्लेषण:</b> {safe_sum}{follow_hi}"
+        ),
+        Language.MR: (
+            f"<b>{safe_kind} पुरावा जोडला गेला ({count}/{max_count}).</b>\n"
+            f"<b>एजंट विश्लेषण:</b> {safe_sum}{follow_mr}"
+        ),
+    }
+    return prompts[language]
+
+
+def proof_attached_to_complaint_message(
+    language: Language,
+    *,
+    complaint_id: str,
+    media_kind: str,
+    summary: str,
+    transcript: str | None = None,
+) -> str:
+    """Confirm a photo, video, or audio proof was attached to an existing complaint."""
+    safe_id = html.escape(complaint_id)
+    safe_kind = html.escape(media_kind.capitalize())
+    safe_sum = html.escape(summary)
+    tr_line = (
+        f"\n<b>Transcript:</b> {html.escape(transcript[:280])}" if transcript else ""
+    )
+    prompts = {
+        Language.EN: (
+            f"<b>{safe_kind} proof added to Complaint <code>{safe_id}</code>.</b>\n"
+            f"<b>Agent Analysis:</b> {safe_sum}{tr_line}\n\n"
+            "The reviewing officer can now inspect this proof and its decoded report "
+            "in their workspace."
+        ),
+        Language.HI: (
+            f"<b>शिकायत <code>{safe_id}</code> में {safe_kind} प्रमाण जोड़ा गया।</b>\n"
+            f"<b>एजेंट विश्लेषण:</b> {safe_sum}{tr_line}\n\n"
+            "संबंधित अधिकारी अब अपने कार्यक्षेत्र में इस प्रमाण और रिपोर्ट की जांच कर सकते हैं।"
+        ),
+        Language.MR: (
+            f"<b>तक्रार <code>{safe_id}</code> मध्ये {safe_kind} पुरावा जोडला गेला.</b>\n"
+            f"<b>एजंट विश्लेषण:</b> {safe_sum}{tr_line}\n\n"
+            "संबंधित अधिकारी आता त्यांच्या वर्कस्पेसमध्ये हा पुरावा आणि अहवाल पाहू शकतात."
+        ),
+    }
+    return prompts[language]
+
+
+def proof_ready_prompt(language: Language, complaint_id: str | None = None) -> str:
+    """Prompt citizen to upload photo, video, or audio proof."""
+    if complaint_id:
+        safe_id = html.escape(complaint_id)
+        prompts = {
+            Language.EN: (
+                f"Ready to attach incident proofs to <code>{safe_id}</code>.\n"
+                "Send a <b>photo</b>, <b>video</b>, or <b>audio/voice recording</b> now "
+                "(up to 15 MB)."
+            ),
+            Language.HI: (
+                f"शिकायत <code>{safe_id}</code> में प्रमाण जोड़ने के लिए तैयार।\n"
+                "कृपया अब <b>फोटो</b>, <b>वीडियो</b> या <b>ऑडियो/वॉइस रिकॉर्डिंग</b> भेजें (15 MB तक)।"
+            ),
+            Language.MR: (
+                f"तक्रार <code>{safe_id}</code> साठी पुरावे जोडण्यास तयार.\n"
+                "कृपया आता <b>फोटो</b>, <b>व्हिडिओ</b> किंवा "
+                "<b>ऑडिओ/व्हॉइस रेकॉर्डिंग</b> पाठवा (15 MB पर्यंत)."
+            ),
+        }
+        return prompts[language]
+    prompts = {
+        Language.EN: (
+            "To attach proof to an existing complaint, send:\n"
+            "<code>/proof HF-2026-XXXXXXXX</code>\n"
+            "Or simply send a photo, video, or audio recording during any grievance submission!"
+        ),
+        Language.HI: (
+            "मौजूदा शिकायत में प्रमाण जोड़ने के लिए भेजें:\n"
+            "<code>/proof HF-2026-XXXXXXXX</code>\n"
+            "या नई शिकायत दर्ज करते समय सीधे फोटो, वीडियो या ऑडियो भेजें!"
+        ),
+        Language.MR: (
+            "नोंदवलेल्या तक्रारीला पुरावा जोडण्यासाठी पाठवा:\n"
+            "<code>/proof HF-2026-XXXXXXXX</code>\n"
+            "किंवा नवीन तक्रार नोंदवताना थेट फोटो, व्हिडिओ किंवा ऑडिओ पाठवा!"
+        ),
+    }
+    return prompts[language]
+
+
+def proof_upload_error_message(language: Language, detail: str) -> str:
+    """Return safe user-facing feedback when media validation or download fails."""
+    safe_detail = html.escape(detail)
+    prompts = {
+        Language.EN: f"Could not attach media proof: {safe_detail}",
+        Language.HI: f"मीडिया प्रमाण नहीं जोड़ा जा सका: {safe_detail}",
+        Language.MR: f"मीडिया पुरावा जोडता आला नाही: {safe_detail}",
     }
     return prompts[language]

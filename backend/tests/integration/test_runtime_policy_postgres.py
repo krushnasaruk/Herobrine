@@ -5,7 +5,9 @@ from threading import Barrier
 
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy import select, update
 
+from app.database.tables import work_order_events_table, work_orders_table
 from app.models.enums import Role
 from tests.integration.test_execution_review_postgres import _headers
 from tests.integration.test_execution_review_postgres import execution_client as execution_client
@@ -13,18 +15,25 @@ from tests.integration.test_execution_review_postgres import execution_client as
 _BUNDLES = "/api/v1/policy/bundles"
 
 
-def synthetic_bundle(version: str, *, evidence_mode: str = "none") -> dict[str, str | bool]:
+def synthetic_bundle(
+    version: str, *, evidence_mode: str = "none", department: str = "D001"
+) -> dict[str, str | bool]:
     """Model the organizer CSV headers with an isolated synthetic road category."""
     header = (
         "category_id,category,subcategory,responsible_department_id,responsible_department,"
         "default_assignee,sla_days,sensitive,identity_hiding,default_priority,"
         "auto_resolution_allowed,policy_note,required_fields"
     )
-    row = "C001,Synthetic Roads,Potholes,D001,Synthetic Works,Duty Officer,4,False,False,HIGH,True,"
+    row = f"C001,Synthetic Roads,Potholes,{department},Synthetic Works,Duty Officer,4,False,False,"
+    row += "HIGH,True,"
     row += "Synthetic policy,landmark"
     if version == "V3":
         header += ",evidence_mode"
         row += f"|access_blocked,{evidence_mode}"
+    second_department = (
+        "D002,Synthetic Bridges,Bridge repair,District-wide,Demo,"
+        "bridges@example.invalid,Mock,MOCK-WEBHOOK-D002,False,Synthetic fixture\n"
+    )
     return {
         "version": version,
         "activate": True,
@@ -33,6 +42,7 @@ def synthetic_bundle(version: str, *, evidence_mode: str = "none") -> dict[str, 
             "contact_email_demo,contact_channel,mock_webhook_id,is_real_contact,notes\n"
             "D001,Synthetic Works,Road repair,District-wide,Demo,"
             "roads@example.invalid,Mock,MOCK-WEBHOOK-D001,False,Synthetic fixture\n"
+            + (second_department if department == "D002" else "")
         ),
         "categories_csv": f"{header}\n{row}\n",
         "local_rules_csv": (
@@ -125,6 +135,93 @@ def test_concurrent_activation_reconciles_case_once(execution_client: TestClient
     assert [row["work_order_id"] for row in client.get(task_path, headers=admin).json()] == [
         work_order_id
     ]
+
+
+def test_policy_change_moves_open_work_to_the_new_department(
+    execution_client: TestClient,
+) -> None:
+    """Open tasks follow the complaint; frozen and finished tasks stay where they are."""
+    client = execution_client
+    admin = _headers("policy-test-admin", Role.ADMIN)
+    owner = _headers("policy-test-citizen", Role.STUDENT)
+    db = client.app.state.container.database_manager
+    portal = client.portal
+    assert portal is not None
+    assert client.post(_BUNDLES, headers=admin, json=synthetic_bundle("V2")).is_success
+    created = client.post(
+        "/api/v1/complaints",
+        headers=owner,
+        json={
+            "originating_channel": "web",
+            "channel_user_ref": "policy-test-citizen",
+            "language": "en",
+            "category_code": "c001",
+            "description": "Synthetic pothole on the bridge near the library.",
+            "location": "Demo area",
+            "urgency": "normal",
+            "confirmed_by_submitter": True,
+            "policy_answers": {"landmark": "Public library"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = created.json()["complaint_id"]
+    path = f"/api/v1/staff/complaints/{cid}/work-orders"
+
+    def order(key: str) -> str:
+        response = client.post(
+            path,
+            headers=admin,
+            json={
+                "title": f"Task {key}",
+                "instructions": "Inspect and repair the damaged road surface.",
+                "idempotency_key": key,
+            },
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["department_code"] == "d001"
+        return str(response.json()["work_order_id"])
+
+    open_task, frozen, finished = order("open"), order("frozen"), order("finished")
+
+    async def prepare() -> None:
+        async with db.session_scope() as (session, _):
+            for task, values in (
+                (open_task, {"assigned_officer_id": "officer-of-d001"}),
+                (frozen, {"transfer_frozen": True}),
+                (finished, {"status": "completed"}),
+            ):
+                await session.execute(
+                    update(work_orders_table)
+                    .where(work_orders_table.c.work_order_id == task)
+                    .values(**values)
+                )
+
+    async def moves() -> list[tuple[str, str, str]]:
+        table = work_order_events_table
+        async with db.session_scope() as (session, _):
+            rows = await session.execute(
+                select(table.c.task_id, table.c.previous_department, table.c.new_department).where(
+                    table.c.action == "policy_reroute"
+                )
+            )
+            return [(str(row[0]), row[1], row[2]) for row in rows]
+
+    portal.call(prepare)
+    v3 = synthetic_bundle("V3", department="D002")
+    changed = client.post(_BUNDLES, headers=admin, json=v3)
+    assert changed.is_success, changed.text
+    assert changed.json()["reconciled_cases"] == 1
+
+    tasks = {row["work_order_id"]: row for row in client.get(path, headers=admin).json()}
+    assert {task: tasks[task]["department_code"] for task in (open_task, frozen, finished)} == {
+        open_task: "d002",
+        frozen: "d001",
+        finished: "d001",
+    }
+    assert tasks[open_task]["task_state"]["assigned_officer_id"] is None
+    assert portal.call(moves) == [(open_task, "d001", "d002")]
+    assert client.post(_BUNDLES, headers=admin, json=v3).is_success
+    assert portal.call(moves) == [(open_task, "d001", "d002")]
 
 
 def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(

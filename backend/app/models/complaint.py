@@ -147,6 +147,8 @@ class ComplaintRecord(BaseModel):
     sentiment_confidence: float | None = None
     sentiment_provider: str | None = None
     sentiment_analyzed_at: datetime | None = None
+    # Written by the model for staff to read; never used for a decision.
+    ai_summary: str | None = None
     created_at: datetime
     updated_at: datetime
 

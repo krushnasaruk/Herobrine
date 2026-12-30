@@ -18,7 +18,7 @@ Core architectural invariant enforced across all intake and staff flows:
 
 * **Backend (`backend/app/`):** FastAPI (`>=0.115.0`) + Pydantic v2 (`>=2.9.0`) + async SQLAlchemy 2.0 (`asyncpg`) + LangGraph (`>=1.2.0`), wired via a central `ServiceContainer` (`backend/app/api/container.py`). Exposes **97 OpenAPI routes** (`95` under `/api/v1`, plus `/health` and `/health/ready`).
 * **Frontend (`frontend/src/`):** Next.js `15.5.0` App Router + React 19 + TypeScript `5.8.0` + Tailwind CSS `4.1.0` + `lucide-react` (`15` pages). Communicates with FastAPI via `apiFetch` (`frontend/src/lib/api.ts`) and receives real-time updates over authenticated SSE (`/api/v1/events/stream`).
-* **Database (`backend/alembic/versions/`):** PostgreSQL 16 + `pgvector` (`0.3.6+`), `35` SQLAlchemy tables managed via `15` additive Alembic migrations (`0001`–`0015`), with an in-memory fallback (`persistence_backend="memory"`) for credential-free unit tests.
+* **Database (`backend/alembic/versions/`):** PostgreSQL 16 + `pgvector` (`0.3.6+`), `50` SQLAlchemy tables managed via `31` Alembic migrations (one head, `0027_proof_constraint_names`), with an in-memory fallback (`persistence_backend="memory"`) for credential-free unit tests.
 * **Background & Channels:** Standalone background worker (`python -m app.worker`), standalone Telegram long-polling process (`python -m app.channels.telegram.polling`), plus FastAPI webhook routes for Telegram and WhatsApp. Cross-process events synchronize via PostgreSQL `realtime_events` polled by `RealtimeEventBroker`.
 * **Current Runtime Mode (Active Local Configuration):** Persistence runs against remote Supabase PostgreSQL (`persistence_backend="postgres"`), Telegram polling runs live (`telegram_bot_token` configured), while LLM triage (`ai_provider="mock"`), embeddings (`embedding_provider="mock"`), STT (`stt_provider="mock"`), WhatsApp (`whatsapp_provider="mock"`), and external Langfuse (`langfuse_enabled=False`, `observability_enabled=False`) run in local/mock modes.
 
@@ -144,13 +144,14 @@ flowchart LR
 
 ## 8. Database Architecture and ER Diagram
 
-PostgreSQL 16 + `pgvector` (`35` tables defined in [`backend/app/database/tables.py`](backend/app/database/tables.py); `15` Alembic revisions `0001`–`0015` in [`backend/alembic/versions/`](backend/alembic/versions/)). Migrations `0001`–`0009` are immutable governance baselines; `0010`–`0015` are additive.
+PostgreSQL 16 + `pgvector` (`50` tables defined in [`backend/app/database/tables.py`](backend/app/database/tables.py); `31` Alembic revisions in [`backend/alembic/versions/`](backend/alembic/versions/)). Migrations `0001`–`0009` are immutable governance baselines; later ones are additive. Three lines start from `0015` (voice and citizen app, resolution review and task plans, agent runtime); `0024` and `0025` join them without changing a table.
 
 ### Tables by Domain
-1. **Grievance Management:** `complaints` (`PK id`, `FK categories.code, administrative_units.id, offices.id`, `ix_complaints_created_id_desc`), `categories` (`PK code`), `grievance_categories` (`PK id`), `departments` (`PK id`), `category_department_mappings` (`PK id`, `FK grievance_categories.id, departments.id`), `department_officers` (`PK id`, `FK departments.department_code`), `complaint_assignments` (`PK assignment_id`, `FK complaints.complaint_id`), `complaint_communications` (`PK id`, `FK complaints.complaint_id`), `work_orders` (`PK work_order_id`, `FK complaints.complaint_id`), `incidents` (`PK incident_id`), `incident_complaints` (`PK id`, `FK incidents.incident_id, complaints.complaint_id`), `duplicate_candidates` (`PK id`, `FK complaints.complaint_id, incidents.incident_id`).
+1. **Grievance Management:** `complaints` (`PK id`, `FK categories.code, administrative_units.id, offices.id`, `ix_complaints_created_id_desc`), `categories` (`PK code`), `grievance_categories` (`PK id`), `departments` (`PK id`), `category_department_mappings` (`PK id`, `FK grievance_categories.id, departments.id`), `department_officers` (`PK id`, `FK departments.department_code`), `complaint_assignments` (`PK assignment_id`, `FK complaints.complaint_id`), `complaint_communications` (`PK id`, `FK complaints.complaint_id`), `work_orders` (`PK work_order_id`, `FK complaints.complaint_id`), `work_order_dependencies` and `work_order_events` (task plans), `complaint_execution_evidence`, `complaint_resolution_reviews`, `complaint_escalations`, `complaint_runtime_policies`, `incidents` (`PK incident_id`), `incident_complaints` (`PK id`, `FK incidents.incident_id, complaints.complaint_id`), `duplicate_candidates` (`PK id`, `FK complaints.complaint_id, incidents.incident_id`).
 2. **Identity & Administrative Structure:** `conversation_sessions` (`PK id`), `citizen_verification_challenges` (`PK challenge_id`, `FK complaints.complaint_id`), `administrative_units` (`PK id`, self-FK `administrative_units.id`), `offices` (`PK id`, `FK administrative_units.id, departments.id`), `user_assignments` (`PK id`, `FK administrative_units.id, offices.id`).
 3. **AI, Policy & Retrieval:** `policy_versions` (`PK id`), `policy_decisions` (`PK decision_id`, `FK policy_versions.version`), `historical_imports` (`PK id`), `historical_cases` (`PK id`), `historical_case_embeddings` (`PK id`, `FK historical_cases.historical_case_id`, HNSW index `ix_historical_case_embeddings_hnsw`), `complaint_embeddings` (`PK id`, `FK complaints.complaint_id`, HNSW index `ix_complaint_embeddings_hnsw`), `ai_execution_traces` (`PK event_id`), `audit_logs` (`PK id`).
-4. **Operations & Analytics:** `notifications` (`PK notification_id`, `FK complaints.complaint_id`), `notification_preferences` (`PK id`), `webhook_events` (`PK id`, `FK complaints.complaint_id`), `department_webhook_deliveries` (`PK delivery_id`), `worker_heartbeats` (`PK worker_name`), `realtime_events` (`PK seq`, `ix_realtime_events_created_at`), `predictive_model_runs` (`PK id`), `complaint_sla_predictions` (`PK id`, `FK complaints.complaint_id`), `proactive_recommendations` (`PK recommendation_id`, `FK complaints.complaint_id, incidents.incident_id`), `complaint_feedback` (`PK feedback_id`, `FK complaints.complaint_id`).
+4. **Operations & Analytics:** `notifications` (`PK notification_id`, `FK complaints.complaint_id`), `notification_preferences` (`PK id`), `webhook_events` (`PK id`, `FK complaints.complaint_id`), `department_webhook_deliveries` (`PK delivery_id`), `worker_heartbeats` (`PK worker_name`), `realtime_events` (`PK seq`, `ix_realtime_events_created_at`), `predictive_model_runs` (`PK id`), `complaint_sla_predictions` (`PK id`, `FK complaints.complaint_id`), `proactive_recommendations` (`PK recommendation_id`, `FK complaints.complaint_id, incidents.incident_id`), `complaint_feedback` (`PK feedback_id`, `FK complaints.complaint_id`), `agent_jobs`, `embedding_staging`.
+5. **Community:** `citizen_accounts`, `complaint_votes`, `complaint_photos`, `complaint_photo_flags`, `complaint_incident_proofs` (citizen photo, video and voice proofs), `incident_community_interactions`, `verified_whatsapp_drafts`.
 
 ```mermaid
 erDiagram
@@ -182,10 +183,25 @@ erDiagram
 
 *Distinction:* `.opencode/agent/*.md` files are **development-time** coding subagents, **not** runtime complaint-processing agents. `backend/app/agents/` is an empty placeholder (`UNUSED/DEPRECATED`).
 
+### Six logical agents
+
+They are roles in one backend, not six models. Three use the one shared LLM; the others are deterministic or use the embedding model. Contracts (trigger, schemas, tools, limits, failure policy, audit events, tests) live in [`agent_contracts.py`](backend/app/ai/agent_contracts.py).
+
+| # | Agent | Runs | Shared LLM | May call action tools |
+|---|---|---|---|---|
+| 1 | Conversational intake | Each citizen message; post-submission job, only for a complaint saved without an AI score | Yes | None |
+| 2 | Safety and policy | Draft, save, and before any action | No | None |
+| 3 | Case memory (RAG) | Post-submission job; staff evidence view | Only for officer drafts | None |
+| 4 | Duplicate detection | Post-submission job | No | None |
+| 5 | Predictive intelligence | Post-submission job; background sweep | No | None |
+| 6 | Real-world action | After the policy gate permits it | Wording only | `create_work_order`, `request_human_review` |
+
+### Components
+
 | Name | Type | Responsibility | Input -> Output | Model / Provider | Status | Source |
 |---|---|---|---|---|---|---|
-| `TriageWorkflowNodes` / `AITriageService` | LangGraph workflow (`StateGraph`) | Language detect, structured extraction, category classification, clarification | `message` + context -> `AITriageResult` (`StructuredGrievanceExtraction`, `CategoryClassificationSuggestion`, `ClarificationPrompt`) | `ai_provider="mock"` (`mock-grievance-model`); supports `openai_compatible` | `MOCK` *(active)* / `IMPLEMENTED` *(cloud adapter)* | [`nodes.py`](backend/app/ai/orchestration/nodes.py), [`ai_triage_service.py`](backend/app/ai/services/ai_triage_service.py) |
-| `OpenAICompatibleAIProvider` | LLM HTTP adapter | Bounded `/chat/completions` JSON-schema calls with 2 retries | Prompt + JSON schema -> validated Pydantic model | Configured `ai_base_url` / `ai_model` | `IMPLEMENTED BUT NOT ACTIVE` | [`openai_compatible.py`](backend/app/ai/providers/openai_compatible.py) |
+| `TriageWorkflowNodes` / `AITriageService` | LangGraph workflow (`StateGraph`) | Language detect, structured extraction, category classification, clarification | `message` + context -> `AITriageResult` (`StructuredGrievanceExtraction`, `CategoryClassificationSuggestion`, `ClarificationPrompt`) | `ai_provider="mock"` (`mock-grievance-model`); the owner runs `openai_compatible` with Gemini | `MOCK` *(active)* / `IMPLEMENTED` *(hosted adapter)* | [`nodes.py`](backend/app/ai/orchestration/nodes.py), [`ai_triage_service.py`](backend/app/ai/services/ai_triage_service.py), [`agent_contracts.py`](backend/app/ai/agent_contracts.py) |
+| `OpenAICompatibleAIProvider` | LLM HTTP adapter | Bounded `/chat/completions` JSON calls. 2 retries; a used-up quota (429) is not retried again by the triage graph | Prompt + JSON schema -> validated Pydantic model | `ai_base_url` / `ai_model` | `IMPLEMENTED BUT NOT ACTIVE` | [`openai_compatible.py`](backend/app/ai/providers/openai_compatible.py), [`factory.py`](backend/app/ai/providers/factory.py) |
 | `SpeechToTextProvider` | STT adapter | Audio validation (10 MB, 180s) & transcription | Audio bytes -> `SpeechTranscriptionResult` | `stt_provider="mock"`; `OpenAIWhisperSTTProvider` (`whisper-1`) available | `MOCK` *(active)* / `IMPLEMENTED` *(cloud)* | [`stt.py`](backend/app/ai/stt.py) |
 | `SentimentAnalyzer` | Deterministic heuristic | Multilingual distress/urgency scoring + affected-people count | Text + urgency -> `SentimentAnalysisResult` / `PriorityBreakdown` | `heuristic_multilingual` | `IMPLEMENTED` | [`sentiment.py`](backend/app/ai/sentiment.py) |
 | `DeterministicPolicyEngine` | Deterministic rule engine | Source-of-truth category/department/sensitive/identity-hiding gate | `PolicyEvaluationInput` + master data -> `PolicyDecision` | `internal` (`policy_version="2026.1.0"`) | `IMPLEMENTED` | [`engine.py`](backend/app/policy/engine.py) |
@@ -200,7 +216,7 @@ erDiagram
 
 Implemented in [`backend/app/ai/orchestration/graph.py`](backend/app/ai/orchestration/graph.py) and [`nodes.py`](backend/app/ai/orchestration/nodes.py):
 - **State (`TriageGraphState`):** tracks `execution_id`, `trace_id`, `message`, `detected_language`, `extraction`, `classification`, `missing_fields`, `clarification`, `clarification_count`, `policy_decision`, `traces` (`AITraceSpan[]`), and `fallback_reason`.
-- **Retry & Timeout:** `_call_provider_bounded` enforces `asyncio.wait_for(..., timeout=ai_request_timeout_seconds)` and bounded retries (`ai_max_retries=2`), failing closed to structured fallback (`fallback_end` / `policy_failed_end`) without crashing intake.
+- **Retry & Timeout:** `call_provider_bounded` enforces `asyncio.wait_for(..., timeout=ai_request_timeout_seconds)` and bounded retries (`ai_max_retries=2`), failing closed to structured fallback (`fallback_end` / `policy_failed_end`) without crashing intake.
 
 ```mermaid
 flowchart TD
@@ -217,6 +233,35 @@ flowchart TD
   policy -->|"policy unavailable"| policyFail([END: 503 fail-closed])
   human --> EndDone([END: completed])
 ```
+
+### Post-submission workflow
+
+[`post_submission.py`](backend/app/ai/orchestration/post_submission.py) runs from the `agent_jobs` table (migration `0016`). The job row is written in the same transaction as the complaint, so neither exists without the other.
+
+```mermaid
+flowchart TD
+  Save[(Complaint + job committed)] --> read[read_complaint - Agent 1, only without a score]
+  read --> dup[detect_duplicates - Agent 4]
+  dup --> sla[predict_sla - Agent 5]
+  sla --> ev[find_evidence - Agent 3]
+  ev --> gate{policy_gate - Agent 2}
+  gate -->|permitted| plan[plan_action - Agent 6]
+  gate -->|sensitive, uncertain, unclear duplicate, disabled| person[human_review]
+  plan --> act[execute_action - tool registry]
+  act -->|delivered| Done([END])
+  act -->|rejected or failed| person
+  person --> Done
+```
+
+- **Late reading:** the web form does not make the citizen wait for the model. The job reads the saved text once. Only when the model agrees with the category the citizen chose does its score count; otherwise, or when the model is down, a person decides. It never changes the category.
+- **Resume:** each finished step is saved as a checkpoint. A restarted worker continues after the last one. The policy gate is always evaluated again.
+- **Leases:** `FOR UPDATE SKIP LOCKED` and a 10-minute lease give each job one owner. Five attempts with growing waits, then a person gets the case.
+- **Tools:** the model only proposes a tool name and text. [`tools.py`](backend/app/ai/tools.py) checks the allowlist, arguments, policy, department and status in backend code. There is no SQL, HTTP or shell tool.
+- **Grouping:** only strong text matches at the same place are linked automatically; weaker ones go to an officer, and sensitive complaints are never linked. Every complaint keeps its own ID and status. Embeddings cannot tell two similar problems in one locality apart, so an officer confirms before a linked complaint loses its own field visit.
+- **Model:** the owner runs Gemini `gemini-3.5-flash-lite` through `AI_PROVIDER=openai_compatible`. Phone numbers and e-mails are removed first.
+- **Waiting:** the local model answers one request at a time. Up to four more wait, and that wait has its own limit, so a second citizen's message does not time out.
+- **Policy change:** when a new policy moves a complaint to another department, its open work orders move too. Frozen and finished ones stay.
+- **Delivery:** webhooks are simulated (`mock://`) and labelled so. The citizen is told about an assignment only after the delivery succeeded.
 
 ---
 
@@ -273,11 +318,17 @@ stateDiagram-v2
   * Runs via standalone long polling (`python -m app.channels.telegram.polling`) in dev; fail-closed webhook (`POST /api/v1/channels/telegram/webhook`) verifies `X-Telegram-Bot-Api-Secret-Token` and `telegram_webhook_max_bytes`.
 * **WhatsApp (`whatsapp_provider="mock"` active):** Webhook `GET/POST /api/v1/channels/whatsapp/webhook` verifies Meta `hub.verify_token` and `X-Hub-Signature-256` HMAC when enabled.
 
+* **Web chat ([`web_intake.py`](backend/app/api/v1/web_intake.py)):** the draft and the complaint belong to the signed-in citizen, so nobody else can open them with the session ID, and the citizen can track, confirm and dispute. An expired sign-in is refused. Without a sign-in the API still accepts a chat, but that complaint has no owner who can track it; the web page always signs in.
+* **AI summary:** stored in `complaints.ai_summary` (migration `0017`), redacted, shown to staff only and never used for a decision. Changing the description drops the old summary and score. Protected cases show no summary.
+* **Work orders ([`work_order_service.py`](backend/app/services/work_order_service.py)):** officers and Agent 6 use one service. It scopes the idempotency key to the complaint, refuses the same key with different content, applies the task plan rules ([`work_order_workflow.py`](backend/app/services/work_order_workflow.py)) and reports the true delivery state.
+* **Repeats in the web chat:** the submission key is made from the text, so sending the same complaint again returns the first number, while a new complaint in the same chat gets its own.
+
 ```mermaid
 flowchart LR
   TGUser["Telegram Citizen"] -->|"Polling / Webhook"| TGAdapter["TelegramBotAdapter"]
   WAUser["WhatsApp Citizen"] -->|"Signed Webhook"| WAAdapter["WhatsAppWebhookRouter"]
   WebUser["Web Citizen"] -->|"POST /intake/web/chat"| WebAPI["web_intake.py"]
+  WebUser -->|"Form: POST /complaints"| Core
   TGAdapter --> Shared["UnifiedChannelIntakeService"]
   WAAdapter --> Shared
   WebAPI --> Shared
@@ -304,7 +355,7 @@ flowchart LR
 
 ## 14. RAG and Historical Case Retrieval
 
-* **RAG ([`backend/app/historical/services/retrieval_service.py`](backend/app/historical/services/retrieval_service.py)):** Historical CSVs (`datasets/official/mock_grievance_history.csv`, `800` rows; `1,600` rows in live DB) are embedded (`384`-d vectors) into `historical_case_embeddings` with an HNSW cosine index (`ix_historical_case_embeddings_hnsw`). Retrieval queries top-k (`5`), sanitizes text against prompt injection (`sanitize_untrusted_historical_text`), re-ranks with geography/category signals, and logs an `AI_SYSTEM` audit entry. Currently uses `mock-grievance-embedding`.
+* **RAG ([`backend/app/historical/services/retrieval_service.py`](backend/app/historical/services/retrieval_service.py)):** Historical CSVs (`datasets/official/mock_grievance_history.csv`, `800` rows; `1,600` rows in live DB) are embedded (`384`-d vectors) into `historical_case_embeddings` with an HNSW cosine index (`ix_historical_case_embeddings_hnsw`). Retrieval queries top-k (`5`), sanitizes text against prompt injection (`sanitize_untrusted_historical_text`), re-ranks with geography/category signals, and logs an `AI_SYSTEM` audit entry. The default stays `mock-grievance-embedding`. `local_e5` runs `multilingual-e5-small` (384-d, pinned revision) on the machine; `python -m app.historical.reindex` stages new vectors beside the old ones, switches in one transaction, and can restore the earlier model.
 
 ---
 
@@ -312,7 +363,7 @@ flowchart LR
 
 * **Predictive Intelligence ([`backend/app/prediction/`](backend/app/prediction/)):**
   * `train_sla_model.py` trains `xgboost` vs `median_heuristic_baseline`, `ridge_logistic_baseline`, and `hist_gradient_boosting` on chronological splits (`595/198/199`) and saves SHA-256 checksummed `model_bundle.joblib` + `manifest.json` (`sla-model-1.0.0`).
-  * `SLAPredictionService` loads the verified bundle (falling back to `MedianHeuristicModel` if missing/corrupt), computes breach probability & risk bands (`moderate >= 0.35`, `high >= 0.65`, `critical >= 0.85`), and tracks feature drift (`GET /api/v1/analytics/drift`).
+  * `SLAPredictionService` loads the verified bundle (a missing or corrupt bundle gives a prediction marked `unavailable`, never an invented number), computes breach probability & risk bands (`moderate >= 0.35`, `high >= 0.65`, `critical >= 0.85`), and tracks feature drift (`GET /api/v1/analytics/drift`).
   * `RecurrencePredictionService` detects chronic area/category recurrence and backlog spikes during background worker sweeps.
 
 ---
@@ -322,6 +373,7 @@ flowchart LR
 ### Background Worker ([`backend/app/worker.py`](backend/app/worker.py))
 * Runs an infinite async loop every `75.0s` (default) recording liveness to `worker_heartbeats` (Docker healthcheck + `/api/v1/ops/status` flag stale > `120s`).
 * Each sweep: (1) retries due failed notifications (`retry_due_notifications`), (2) refreshes SLA predictions & proactive recurrence/backlog recommendations (`refresh_proactive_recommendations`), and (3) flushes queued Langfuse spans (`flush_async`).
+* Beside the sweep, `run_agent_jobs_until` polls the agent queue every 5 seconds.
 
 ### Cross-Process Realtime Synchronization
 ```mermaid
@@ -351,17 +403,18 @@ sequenceDiagram
 
 ---
 
-## 18. API Architecture (`97` OpenAPI Endpoints)
+## 18. API Architecture (`145` OpenAPI Endpoints)
 
 | Domain Group | Key Endpoints | Auth / Scope |
 |---|---|---|
 | **Health & Meta** | `GET /health`, `GET /health/ready`, `GET /api/v1/health`, `GET /api/v1/health/ready`, `GET /api/v1/meta` | Public |
 | **Auth & Context** | `POST /api/v1/auth/login`, `/auth/citizen/challenge`, `/auth/citizen/session`, `/auth/dev-login`, `/auth/prototype-context`, `GET /auth/context` | Public / JWT |
 | **Intake & AI** | `POST /api/v1/ai/triage`, `/intake/web/chat`, `GET /intake/web/session/{id}`, `POST /intake/voice/transcribe` | Authenticated |
-| **Complaints & Citizen** | `GET/POST /api/v1/complaints`, `GET /complaints/{id}`, `GET /citizen/complaints`, `GET /citizen/complaints/{id}`, `POST .../clarify`, `.../resolution/confirm`, `.../resolution/dispute`, `GET/POST .../feedback` | Citizen owner / Staff |
+| **Complaints & Citizen** | `GET/POST /api/v1/complaints`, `GET /complaints/{id}`, `GET /citizen/complaints`, `GET /citizen/complaints/{id}`, `POST .../clarify`, `.../resolution/confirm`, `.../resolution/dispute`, `GET/POST .../feedback`, `GET .../escalations` (no staff names) | Citizen owner / Staff |
 | **Staff Workflows** | `GET /api/v1/staff/complaints`, `GET /staff/complaints/{id}`, `GET /staff/dashboard/summary`, `POST /complaints/{id}/assign`, `/status`, `/notes`, `/escalate`, `/request-clarification`, `/propose-resolution` | Officer+ (dept-scoped) |
 | **Hierarchy & Auto-Assign** | `GET /api/v1/hierarchy/units`, `/hierarchy/offices`, `/staff/officers/eligible`, `POST /staff/complaints/{id}/auto-assign` | Staff |
-| **Work Orders & Webhooks** | `GET/POST /api/v1/staff/complaints/{id}/work-orders`, `POST .../ai-resolution-draft`, `GET .../priority`, `GET /staff/webhooks/deliveries`, `POST .../retry`, `POST /webhooks/mock-sink` | Staff / Local sink |
+| **Work Orders & Webhooks** | `GET/POST /api/v1/staff/complaints/{id}/work-orders`, `PATCH /staff/work-orders/{task_id}`, `POST .../ai-resolution-draft`, `GET .../priority`, `GET /staff/webhooks/deliveries`, `POST .../retry`, `POST /webhooks/mock-sink` | Staff / Local sink |
+| **Community & Citizen App** | `POST /auth/citizen/login`, `GET /community/area-feed`, `PUT /community/posts/{id}/vote`, `GET /community/feed`, `POST /community/incidents/{id}/interactions`, `GET .../timeline`, `GET /community/my-follows` | Citizen / Moderator |
 | **Master Data & Policy** | `GET /api/v1/categories`, `/{code}`, `GET /departments`, `/{code}`, `POST /admin/master-data/import`, `/validate`, `GET/POST /policy/versions`, `POST /policy/evaluate`, `GET /policy/decisions/{id}` | Citizen read / Admin write |
 | **RAG, Duplicates & Incidents** | `POST /api/v1/complaints/{id}/duplicate-check`, `GET /complaints/{id}/related`, `GET/POST /incidents`, `/{id}/complaints`, `/{id}/risk`, `POST /historical/search`, `/compare`, `GET /historical/cases`, `POST /admin/historical/*`, `/admin/embeddings/*` | Staff / Admin |
 | **Analytics & Predictions** | `GET /api/v1/analytics/sla`, `/departments`, `/trends`, `/drift`, `/fair-workload`, `GET /complaints/{id}/prediction`, `GET/POST /recommendations*` | Staff / Supervisor+ |
@@ -430,14 +483,14 @@ flowchart LR
 
 | Integration | Active Setting | Available Modes | Notes |
 |---|---|---|---|
-| PostgreSQL + `pgvector` | `postgres` (Supabase pooler) | `postgres`, `memory` | Live DB (`35` tables, `1,600` historical cases) |
-| AI LLM Triage | `mock` | `mock`, `disabled`, `openai_compatible` | `OpenAICompatibleAIProvider` implemented (`IMPLEMENTED BUT NOT ACTIVE`) |
-| Embeddings | `mock` | `mock`, `disabled`, `openai_compatible` | `OpenAICompatibleEmbeddingProvider` implemented (`IMPLEMENTED BUT NOT ACTIVE`) |
-| Speech-to-Text | `mock` | `mock`, `openai`, `disabled` | `OpenAIWhisperSTTProvider` implemented (`IMPLEMENTED BUT NOT ACTIVE`) |
+| PostgreSQL + `pgvector` | `postgres` (Supabase pooler) | `postgres`, `memory` | Live DB (`49` tables, `1,600` historical cases) |
+| AI LLM Triage | `mock` | `mock`, `disabled`, `openai_compatible` | `OpenAICompatibleAIProvider` (Gemini, `SIX_AGENT_CONTRACTS`) (`IMPLEMENTED BUT NOT ACTIVE`) |
+| Embeddings | `mock` | `mock`, `disabled`, `openai_compatible`, `local_e5`, `local_disk` | `LocalE5EmbeddingProvider` and `OpenAICompatibleEmbeddingProvider` (`IMPLEMENTED BUT NOT ACTIVE`) |
+| Speech-to-Text | `mock` | `mock`, `openai`, `local_whisper`, `disabled` | Local faster-whisper `small` and `OpenAIWhisperSTTProvider` (`IMPLEMENTED BUT NOT ACTIVE`); Marathi and Hindi speech not yet verified |
 | Telegram Bot | Token configured | Long polling + signed webhook | **Active** live bot polling |
 | WhatsApp Cloud API | `mock` | `mock`, `disabled`, `cloud_api` | Meta HMAC webhook & client implemented (`MOCK` active) |
 | Langfuse Observability | `langfuse_enabled=False` | Local spans + `/api/public/ingestion` | `LangfuseCompatibleTracer` (`IMPLEMENTED BUT NOT ACTIVE`) |
-| Department Webhooks | Local `/api/v1/webhooks/mock-sink` | HTTP POST + retry queue | Placeholder webhook URLs in `department_directory.csv` |
+| Department Webhooks | Simulated (`mock://`) | Simulated only; any other address fails with `live_dispatch_not_configured` | Placeholder webhook IDs in `department_directory.csv` are never contacted |
 
 ---
 
@@ -446,10 +499,11 @@ flowchart LR
 1. **Mock Providers Active by Default (`High`):** `ai_provider`, `embedding_provider`, `stt_provider`, and `whatsapp_provider` all default to `mock`, and `langfuse_enabled` defaults to `false`. Unseen metaphorical/inflected Marathi complaints fail keyword extraction (`cat=None`).
 2. **Unused Placeholder Package (`Low`):** [`backend/app/agents/__init__.py`](backend/app/agents/__init__.py) exists as an empty directory while live agents reside in `backend/app/ai/`.
 3. **Remote WAN DB Latency (`Medium`):** Current `.env` targets Tokyo Supabase (`aws-0-ap-northeast-1`), adding ~`400–650 ms` WAN RTT per SQL statement on multi-query routes.
-4. **Manual Duplicate Triggering (`Medium`):** `incidents=0` in live DB because `DuplicateDetectionService` is invoked via `POST /api/v1/complaints/{id}/duplicate-check` rather than automatically post-registration or in `worker.py`.
-5. **Telegram Intake Missing Classification Confidence (`Low-Medium`):** Live Telegram complaint `HF-2026-FEBJJUFV` recorded `confidence_missing` in `policy_decisions`, forcing human review even on routine categories.
+4. **Latest Migrations Required (`High`):** complaints can no longer be saved on a database without the tables up to `0026_citizen_incident_proofs`. Run `alembic upgrade head` before starting this version.
+5. **Backlog Feature Always Zero (`Medium`):** SLA `active_backlog` maps categories through `SYNTHETIC_CATEGORY_DEPARTMENT`, which does not contain the official codes. Left unchanged because a fix changes predictions.
 6. **Master-Data CSV Format Mismatch (`Low`):** Raw `datasets/official/*.csv` files require `app/master_data/official_dataset.py` conversion (`scripts/load_official_data.py`) before passing `POST /api/v1/admin/master-data/import`.
 7. **Docker Compose Missing Telegram Polling Service (`Low`):** `docker-compose.yml` runs `postgres`, `backend`, `worker`, and `frontend`, but omits a `telegram` polling container (relying on webhook mode or manual process).
+8. **No Production Sign-In for First-Time Web Citizens (`High`):** one-time codes go only to Telegram and WhatsApp, for an existing complaint. A citizen who starts on the website can sign in only through the developer shortcut. The phone and password accounts are used by the mobile app only.
 
 ---
 
@@ -458,8 +512,8 @@ flowchart LR
 * **Core & Server:** `APP_NAME`, `APP_VERSION`, `ENVIRONMENT` (`APP_ENV`), `DEBUG`, `API_V1_PREFIX`, `HOST`, `PORT`, `LOG_LEVEL`, `LOG_FORMAT`, `CORS_ALLOWED_ORIGINS`
 * **Database:** `PERSISTENCE_BACKEND`, `DATABASE_URL`, `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_CONNECT_TIMEOUT`, `DATABASE_SSL_MODE`
 * **Auth & Hardening:** `AUTH_SIGNING_SECRET`, `AUTH_TOKEN_TTL_SECONDS`, `AUTH_ISSUER`, `AUTH_DEMO_ACCOUNTS_ENABLED`, `AUTH_DEMO_PASSWORD`, `AUTH_DEV_LOGIN_ENABLED`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_IPS`, `CITIZEN_CHALLENGE_TTL_SECONDS`, `CITIZEN_CHALLENGE_MAX_ATTEMPTS`, `RATE_LIMIT_ENABLED`, `RATE_LIMIT_REQUESTS_PER_MINUTE`, `RATE_LIMIT_AUTH_REQUESTS_PER_MINUTE`
-* **AI, Embeddings, STT & Sentiment:** `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL`, `AI_REQUEST_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_CLARIFICATIONS`, `AI_TRIAGE_ENABLED`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_BATCH_SIZE`, `EMBEDDING_REQUEST_TIMEOUT_SECONDS`, `EMBEDDING_API_KEY`, `EMBEDDING_BASE_URL`, `STT_PROVIDER`, `STT_API_KEY`, `STT_BASE_URL`, `STT_MODEL`, `STT_MAX_FILE_BYTES`, `STT_MAX_DURATION_SECONDS`, `SENTIMENT_ENABLED`, `SENTIMENT_PROVIDER`
-* **Policy, RAG & Duplicates:** `POLICY_CONFIDENCE_THRESHOLD`, `POLICY_DEFAULT_HUMAN_REVIEW`, `POLICY_VERSION`, `MASTER_DATA_IMPORT_MAX_ROWS`, `MASTER_DATA_IMPORT_MAX_FILE_SIZE`, `MASTER_DATA_SOURCE_VERSION`, `HISTORICAL_RAG_ENABLED`, `HISTORICAL_RAG_TOP_K`, `HISTORICAL_RAG_MIN_SIMILARITY`, `DUPLICATE_DETECTION_ENABLED`, `DUPLICATE_LIKELY_THRESHOLD`, `DUPLICATE_RELATED_THRESHOLD`, `DUPLICATE_TEMPORAL_WINDOW_HOURS`, `DUPLICATE_WEIGHT_SEMANTIC`, `DUPLICATE_WEIGHT_GEOGRAPHIC`, `DUPLICATE_WEIGHT_TEMPORAL`, `DUPLICATE_WEIGHT_CATEGORY`, `HISTORICAL_IMPORT_MAX_ROWS`, `HISTORICAL_IMPORT_MAX_FILE_SIZE`
+* **AI, Embeddings, STT & Sentiment:** `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL`, `AI_REQUEST_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_CLARIFICATIONS`, `AI_MAX_CONCURRENCY`, `AI_MAX_QUEUE`, `AI_MAX_OUTPUT_TOKENS`, `AI_TRIAGE_ENABLED`, `AGENT_ACTIONS_ENABLED`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_BATCH_SIZE`, `EMBEDDING_REQUEST_TIMEOUT_SECONDS`, `EMBEDDING_API_KEY`, `EMBEDDING_BASE_URL`, `STT_PROVIDER`, `STT_LOCAL_MODEL`, `STT_API_KEY`, `STT_BASE_URL`, `STT_MODEL`, `STT_MAX_FILE_BYTES`, `STT_MAX_DURATION_SECONDS`, `SENTIMENT_ENABLED`, `SENTIMENT_PROVIDER`
+* **Policy, RAG & Duplicates:** `POLICY_CONFIDENCE_THRESHOLD`, `POLICY_DEFAULT_HUMAN_REVIEW`, `POLICY_VERSION`, `MASTER_DATA_IMPORT_MAX_ROWS`, `MASTER_DATA_IMPORT_MAX_FILE_SIZE`, `MASTER_DATA_SOURCE_VERSION`, `HISTORICAL_RAG_ENABLED`, `HISTORICAL_RAG_TOP_K`, `HISTORICAL_RAG_MIN_SIMILARITY`, `DUPLICATE_DETECTION_ENABLED`, `DUPLICATE_LIKELY_THRESHOLD`, `DUPLICATE_RELATED_THRESHOLD`, `DUPLICATE_AUTO_GROUP_MIN_SEMANTIC`, `DUPLICATE_TEMPORAL_WINDOW_HOURS`, `DUPLICATE_WEIGHT_SEMANTIC`, `DUPLICATE_WEIGHT_GEOGRAPHIC`, `DUPLICATE_WEIGHT_TEMPORAL`, `DUPLICATE_WEIGHT_CATEGORY`, `HISTORICAL_IMPORT_MAX_ROWS`, `HISTORICAL_IMPORT_MAX_FILE_SIZE`
 * **Predictive ML:** `PREDICTION_ENABLED`, `SLA_RISK_MODERATE_THRESHOLD`, `SLA_RISK_HIGH_THRESHOLD`, `SLA_RISK_CRITICAL_THRESHOLD`, `PREDICTION_MIN_HISTORICAL_SAMPLES`, `PREDICTION_MIN_DEPARTMENT_SAMPLES`, `PREDICTION_TREND_WINDOW_DAYS`, `PREDICTION_APPROACHING_SLA_HOURS`, `PREDICTION_DEPARTMENT_BACKLOG_ALERT_COUNT`, `PREDICTION_INCIDENT_SPIKE_THRESHOLD`, `PREDICTION_DEFAULT_SLA_DAYS`, `PREDICTION_MODEL_ARTIFACTS_DIR`, `PREDICTION_ACTIVE_MODEL_VERSION`, `PREDICTION_PINNED_MODEL_CHECKSUM`
 * **Channels, Notifications & Observability:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CONVERSATION_TTL_SECONDS`, `TELEGRAM_WEBHOOK_MAX_BYTES`, `WHATSAPP_ENABLED`, `WHATSAPP_PROVIDER`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_API_VERSION`, `WHATSAPP_API_BASE_URL`, `WHATSAPP_REQUEST_TIMEOUT_SECONDS`, `WHATSAPP_MAX_RETRIES`, `WHATSAPP_CONVERSATION_TTL_SECONDS`, `WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED`, `WHATSAPP_WEBHOOK_MAX_AGE_SECONDS`, `NOTIFICATIONS_ENABLED`, `NOTIFICATION_MAX_RETRIES`, `OBSERVABILITY_ENABLED`, `LANGFUSE_ENABLED`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`
 * **Frontend:** `NEXT_PUBLIC_API_BASE_URL`

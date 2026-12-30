@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from app.core.errors import AppError
 
@@ -93,4 +93,20 @@ class EmbeddingProvider(Protocol):
 
     async def generate_embeddings(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """Generate dense embeddings for a sequence of texts in input order."""
+        ...
+
+
+@runtime_checkable
+class SemanticEmbeddingProvider(EmbeddingProvider, Protocol):
+    """A trained retrieval model that embeds queries and stored texts differently."""
+
+    @property
+    def similarity_floor(self) -> float:
+        """Cosine value at which two texts count as unrelated for this model."""
+        ...
+
+    async def generate_query_embeddings(
+        self, texts: Sequence[str]
+    ) -> tuple[tuple[float, ...], ...]:
+        """Embed search queries in input order."""
         ...

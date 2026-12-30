@@ -9,6 +9,7 @@ from app.embeddings.providers.base import (
     EmbeddingProvider,
     EmbeddingProviderUnavailableError,
 )
+from app.embeddings.providers.local_e5 import LocalE5EmbeddingProvider
 from app.embeddings.providers.mock import MockEmbeddingProvider
 from app.embeddings.providers.openai_compatible import OpenAICompatibleEmbeddingProvider
 
@@ -73,6 +74,9 @@ def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
             model_name=settings.embedding_model,
             dimensions=settings.embedding_dimensions,
         )
+
+    if settings.embedding_provider == "local_e5":
+        return LocalE5EmbeddingProvider()
 
     if settings.embedding_provider == "local_disk":
         from app.embeddings.providers.local_disk import LocalDiskEmbeddingProvider

@@ -9,15 +9,17 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from app.core.config import Settings
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
 from app.embeddings.models import compute_content_hash
 from app.embeddings.services.embedding_service import EmbeddingService
+from app.historical.services.embedding_index import EmbeddingIndex, describe_category
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
-from app.interfaces.historical import HistoricalRepository, VectorEmbeddingUpsert
+from app.interfaces.historical import HistoricalRepository
+from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.observability import ObservabilityTracer
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
@@ -34,6 +36,8 @@ from app.schemas.historical import DuplicateCandidateResponse, DuplicateCheckRes
 _dup_logger = logging.getLogger(f"{APP_LOGGER_NAME}.historical.duplicate")
 
 DUPLICATE_COMPONENT_ID = "duplicate_detection_service"
+# How alike an unsent draft must be to an open incident in the same area to be shown.
+_DRAFT_MIN_SIMILARITY = 0.65
 
 _GENERIC_LOCATION_TOKENS = frozenset(
     {
@@ -51,6 +55,20 @@ _GENERIC_LOCATION_TOKENS = frozenset(
         "somewhere",
         "here",
         "there",
+        "our",
+        "my",
+        "locality",
+        "neighbourhood",
+        "आमच्या",
+        "आपल्या",
+        "भाग",
+        "भागात",
+        "परिसर",
+        "परिसरात",
+        "हमारे",
+        "इलाका",
+        "इलाके",
+        "में",
     }
 )
 _UNIT_MARKER_REGEX = re.compile(
@@ -145,9 +163,7 @@ def combine_image_and_text_score(
         reasons.append("exact_image_hash_match")
         score = min(1.0, max(score, 0.92))
     elif draft_visual_hash and candidate_visual_hash:
-        distance = (
-            int(draft_visual_hash, 16) ^ int(candidate_visual_hash, 16)
-        ).bit_count()
+        distance = (int(draft_visual_hash, 16) ^ int(candidate_visual_hash, 16)).bit_count()
         if distance <= 6:
             reasons.append(f"near_image_visual_match_d{distance}")
             score = min(1.0, score + 0.15)
@@ -249,6 +265,7 @@ class DuplicateDetectionService:
         clock: Clock,
         settings: Settings,
         tracer: ObservabilityTracer | None = None,
+        master_repo: MasterDataRepository | None = None,
     ) -> None:
         self._complaint_repo = complaint_repo
         self._hist_repo = historical_repo
@@ -257,51 +274,18 @@ class DuplicateDetectionService:
         self._clock = clock
         self._settings = settings
         self._tracer = tracer
-
-    @staticmethod
-    def _complaint_embedding_input(rec: ComplaintRecord) -> str:
-        return f"{rec.category_code} {rec.description} {rec.location}"
-
-    async def _ensure_complaint_embedding(
-        self,
-        comp: ComplaintRecord,
-        *,
-        actor_id: str,
-        request_id: str | None,
-    ) -> tuple[float, ...]:
-        text_in = self._complaint_embedding_input(comp)
-        c_hash = compute_content_hash(text_in)
-        expected_model = self._embedding_service.model_name
-        existing = await self._hist_repo.get_complaint_embedding(comp.complaint_id)
-        if existing is not None and existing[1] == expected_model and existing[2] == c_hash:
-            return existing[0]
-
-        gen = await self._embedding_service.generate_single(
-            text_in,
-            actor_id=actor_id,
-            request_id=request_id,
-            record_audit=False,
+        self._master_repo = master_repo
+        self._index = EmbeddingIndex(
+            historical_repo=historical_repo,
+            embedding_service=embedding_service,
+            clock=clock,
+            master_repo=master_repo,
         )
-        await self._hist_repo.upsert_complaint_embeddings(
-            [
-                VectorEmbeddingUpsert(
-                    target_id=comp.complaint_id,
-                    vector=gen.vector,
-                    embedding_model=gen.model,
-                    embedding_dimensions=gen.dimensions,
-                    content_hash=c_hash,
-                    updated_at=self._clock.now_utc(),
-                )
-            ]
-        )
-        return gen.vector
 
     async def index_complaint(self, complaint: ComplaintRecord) -> None:
         if self._settings.duplicate_detection_enabled:
-            await self._ensure_complaint_embedding(
-                complaint,
-                actor_id="system:complaint_index",
-                request_id=None,
+            await self._index.ensure_complaint(
+                complaint, actor_id="system:complaint_index", request_id=None
             )
 
     async def preview_draft(
@@ -337,23 +321,29 @@ class DuplicateDetectionService:
                 "exact_text_match": bool(exact),
             }
         known = {record.complaint_id: (incident, reference) for record, incident, reference in rows}
+        category = await describe_category(
+            self._embedding_service, self._master_repo, category_code.strip().lower()
+        )
         generated = await self._embedding_service.generate_single(
-            description,
+            f"{category} {description}",
             actor_id="system:draft_duplicate_preview",
             record_audit=False,
+            as_query=True,
         )
         matches = await self._hist_repo.search_similar_complaints(
             generated.vector,
-            min_similarity=0.65,
+            embedding_model=self._embedding_service.model_name,
+            min_similarity=0.0,
             limit=50,
         )
         semantic: dict[str, dict[str, object]] = {}
         for match in matches:
             candidate = known.get(match.complaint.complaint_id)
-            if candidate is not None:
+            similarity = round(self._embedding_service.calibrate(match.similarity_score), 4)
+            if candidate is not None and similarity >= _DRAFT_MIN_SIMILARITY:
                 incident, reference = candidate
                 combined, img_reasons = combine_image_and_text_score(
-                    text_score=match.similarity_score,
+                    text_score=similarity,
                     compatible_location=True,
                     compatible_category=True,
                     within_time_window=True,
@@ -378,50 +368,13 @@ class DuplicateDetectionService:
         }
 
     async def index_backlog(self, *, actor_id: str, request_id: str | None = None) -> None:
+        """Index what the configured model has not covered yet; cheap when nothing is missing."""
         loader = getattr(self._hist_repo, "list_unindexed_complaints", None)
-        batch = (
-            await loader(model_name=self._embedding_service.model_name, limit=50)
-            if loader is not None
-            else await self._hist_repo.list_complaints_for_indexing(limit=50)
-        )
-        if not batch:
-            return
-        expected_model = self._embedding_service.model_name
-        existing_versions = await self._hist_repo.list_complaint_embedding_versions(
-            [rec.complaint_id for rec in batch]
-        )
-        to_upsert: list[tuple[ComplaintRecord, str, str]] = []
-        for rec in batch:
-            text_in = self._complaint_embedding_input(rec)
-            c_hash = compute_content_hash(text_in)
-            existing_ver = existing_versions.get(rec.complaint_id)
-            if (
-                existing_ver is None
-                or existing_ver[0] != expected_model
-                or existing_ver[1] != c_hash
-            ):
-                to_upsert.append((rec, text_in, c_hash))
-        if not to_upsert:
-            return
-        gen = await self._embedding_service.generate_batch(
-            [item[1] for item in to_upsert],
-            actor_id=actor_id,
-            request_id=request_id,
-            record_audit=False,
-        )
-        now = self._clock.now_utc()
-        upserts = [
-            VectorEmbeddingUpsert(
-                target_id=to_upsert[idx][0].complaint_id,
-                vector=gen.vectors[idx],
-                embedding_model=gen.model,
-                embedding_dimensions=gen.dimensions,
-                content_hash=to_upsert[idx][2],
-                updated_at=now,
+        model = self._embedding_service.model_name
+        if loader is None or await loader(model_name=model, limit=1):
+            await self._index.sync(
+                "complaint", actor_id=actor_id, request_id=request_id, record_audit=False
             )
-            for idx in range(len(to_upsert))
-        ]
-        await self._hist_repo.upsert_complaint_embeddings(upserts)
 
     async def evaluate_complaint_duplicates(
         self,
@@ -453,17 +406,20 @@ class DuplicateDetectionService:
                 checked_at=now,
             )
 
-        if getattr(self._hist_repo, "list_unindexed_complaints", None) is None:
-            await self.index_backlog(actor_id=actor_id, request_id=request_id)
-        target_vec = await self._ensure_complaint_embedding(
-            target,
-            actor_id=actor_id,
-            request_id=request_id,
-        )
+        await self.index_backlog(actor_id=actor_id, request_id=request_id)
+        await self._index.ensure_complaint(target, actor_id=actor_id, request_id=request_id)
+        stored = await self._hist_repo.get_complaint_embedding(cleaned_id)
+        if stored is None or stored[1] != self._embedding_service.model_name:
+            raise ConflictError(
+                f"Complaint '{cleaned_id}' could not be indexed for comparison.",
+                code="complaint_not_indexed",
+            )
+        target_vec = stored[0]
 
         vector_hits = await self._hist_repo.search_similar_complaints(
             target_vec,
             exclude_complaint_id=cleaned_id,
+            embedding_model=self._embedding_service.model_name,
             limit=max(top_k * 2, 20),
             min_similarity=0.0,
         )
@@ -483,7 +439,7 @@ class DuplicateDetectionService:
         candidates: list[DuplicateCandidateRecord] = []
         for hit in vector_hits:
             other = hit.complaint
-            sem_score = round(max(0.0, min(1.0, hit.similarity_score)), 4)
+            sem_score = round(self._embedding_service.calibrate(hit.similarity_score), 4)
             geo_score, geo_basis, missing_geo, geo_mismatch = _score_geography(
                 loc_a=locality or target.location,
                 loc_b=other.location,

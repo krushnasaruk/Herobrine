@@ -2,6 +2,8 @@
 
 ## Current state
 
+**Update, 2026-12-30:** the full backend suite, mypy, lint and the website build were run after PR #5 was merged with the six-agent work. The bugs they found are fixed locally and not committed. The Alembic head is now `0025_merge_agent_heads`. See [progress.md](../../progress.md). Where the text below says something is unverified or names another head, this note is newer.
+
 Final implementation & readiness report written to [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md). Branch `main` (`8886b6b`), all changes preserved uncommitted (`git diff --check` clean; `.env` untouched; single Alembic head `0023_incident_community`).
 
 ## Chunk 3 of 3 complete — ALL 35/35 TASKS VERIFIED (2026-12-30)

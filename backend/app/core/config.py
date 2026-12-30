@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     persistence_backend: Literal["postgres", "memory"] | None = None
     database_url: SecretStr | None = None
     database_pool_size: int = Field(default=5, ge=1, le=50)
-    database_max_overflow: int = Field(default=5, ge=0, le=50)
+    # API 7, worker 3 and bot 3 stay under the 15 connections of the Supabase session pooler.
+    database_max_overflow: int = Field(default=2, ge=0, le=50)
     database_connect_timeout: float = Field(default=10.0, gt=0.0, le=120.0)
     database_ssl_mode: (
         Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] | None
@@ -92,9 +93,15 @@ class Settings(BaseSettings):
     ai_max_retries: int = Field(default=2, ge=0, le=5)
     ai_max_clarifications: int = Field(default=2, ge=0, le=5)
     ai_triage_enabled: bool = True
+    # Off: agents still analyse new complaints, but every action waits for an officer.
+    agent_actions_enabled: bool = True
 
     # Phase 6: Embeddings, pgvector RAG, Duplicate Detection & Incident Grouping.
-    embedding_provider: Literal["mock", "disabled", "openai_compatible", "local_disk"] = "mock"
+    # Both run on this machine. local_e5 is multilingual-e5-small and ignores embedding_model;
+    # local_disk loads any sentence-transformers model from embedding_local_model_dir.
+    embedding_provider: Literal[
+        "mock", "disabled", "openai_compatible", "local_e5", "local_disk"
+    ] = "mock"
     embedding_local_model_dir: str | None = Field(default=None, max_length=512)
     embedding_model: str = Field(
         default="mock-grievance-embedding",
@@ -112,6 +119,9 @@ class Settings(BaseSettings):
     duplicate_detection_enabled: bool = True
     duplicate_likely_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
     duplicate_related_threshold: float = Field(default=0.60, gt=0.0, le=1.0)
+    # Text similarity needed to link a complaint without an officer. Place and category alone
+    # already reach the likely threshold, so they must not decide it by themselves.
+    duplicate_auto_group_min_semantic: float = Field(default=0.84, gt=0.0, le=1.0)
     duplicate_temporal_window_hours: int = Field(default=168, ge=1, le=8760)
     duplicate_weight_semantic: float = Field(default=0.45, ge=0.0, le=1.0)
     duplicate_weight_geographic: float = Field(default=0.30, ge=0.0, le=1.0)
@@ -193,7 +203,9 @@ class Settings(BaseSettings):
     langfuse_host: str | None = Field(default=None, max_length=255)
 
     # Speech-to-Text (Voice intake)
-    stt_provider: Literal["mock", "openai", "disabled"] = "mock"
+    stt_provider: Literal["mock", "openai", "local_whisper", "disabled"] = "mock"
+    # Local Whisper size (or folder) for stt_provider=local_whisper; fetched ahead of time.
+    stt_local_model: str = Field(default="small", min_length=1, max_length=255)
     stt_api_key: SecretStr | None = None
     stt_base_url: str = Field(default="https://api.openai.com/v1", max_length=255)
     stt_model: str = Field(default="whisper-1", min_length=1, max_length=64)
@@ -247,6 +259,7 @@ class Settings(BaseSettings):
         "embedding_provider",
         "whatsapp_provider",
         "voice_provider",
+        "stt_provider",
         mode="before",
     )
     @classmethod
@@ -615,10 +628,26 @@ class Settings(BaseSettings):
             self.telegram_bot_token.get_secret_value().strip()
         )
 
+    def for_background_process(self) -> Settings:
+        """Return settings for the worker or the bot, which need few database connections."""
+        return self.model_copy(
+            update={
+                "database_pool_size": min(self.database_pool_size, 2),
+                "database_max_overflow": min(self.database_max_overflow, 1),
+            }
+        )
+
     @property
     def is_ai_triage_active(self) -> bool:
         """Return True when AI triage is enabled and provider is not disabled."""
         return self.ai_triage_enabled and self.ai_provider != "disabled"
+
+    @property
+    def resolved_ai_base_url(self) -> str | None:
+        """Return the configured AI base URL without a trailing slash."""
+        if self.ai_base_url:
+            return self.ai_base_url.rstrip("/")
+        return None
 
     @property
     def is_development(self) -> bool:

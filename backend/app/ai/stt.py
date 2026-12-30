@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import io
 import logging
 import os
 import tempfile
+from functools import lru_cache
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -18,6 +21,9 @@ from app.core.logging import APP_LOGGER_NAME
 from app.models.enums import Language
 
 _stt_logger = logging.getLogger(f"{APP_LOGGER_NAME}.stt")
+
+WHISPER_REPOSITORY = "Systran/faster-whisper-small"
+WHISPER_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
 
 ALLOWED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
     {
@@ -257,8 +263,124 @@ class OpenAICompatibleSTTProvider:
                     os.unlink(tmp_path)
 
 
+@lru_cache(maxsize=2)
+def _load_whisper(model: str) -> Any:
+    """Load a local Whisper model once per process, never downloading at request time."""
+    from faster_whisper import WhisperModel  # type: ignore[import-untyped]
+
+    return WhisperModel(
+        WHISPER_REPOSITORY if model == "small" else model,
+        device="cpu",
+        compute_type="int8",
+        local_files_only=True,
+        revision=WHISPER_REVISION if model == "small" else None,
+    )
+
+
+class LocalWhisperSTTProvider:
+    """Offline speech recognition on this machine's CPU; audio never leaves the server."""
+
+    # One transcription at a time: Whisper and the language model share the same few cores.
+    _slot: ClassVar[asyncio.Semaphore | None] = None
+
+    def __init__(self, *, model: str, max_duration_seconds: int) -> None:
+        self._model = model
+        self._max_duration = max_duration_seconds
+
+    def _transcribe_sync(
+        self, audio_bytes: bytes, language_hint: Language | None
+    ) -> tuple[str, str, float]:
+        segments, info = _load_whisper(self._model).transcribe(
+            io.BytesIO(audio_bytes),
+            language=language_hint.value if language_hint else None,
+            vad_filter=True,
+            condition_on_previous_text=False,
+        )
+        if info.duration > self._max_duration:
+            raise ValidationAppError(
+                f"Audio duration exceeds maximum allowed {self._max_duration} seconds.",
+                code="audio_too_long",
+            )
+        return " ".join(s.text.strip() for s in segments).strip(), info.language, info.duration
+
+    async def transcribe(
+        self,
+        *,
+        audio_bytes: bytes,
+        filename: str,
+        content_type: str,
+        language_hint: Language | None = None,
+        duration_seconds: float | None = None,
+    ) -> SpeechTranscriptionResult:
+        del filename, content_type, duration_seconds
+        cls = type(self)
+        if cls._slot is None:
+            cls._slot = asyncio.Semaphore(1)
+        try:
+            async with cls._slot:
+                text, spoken, duration = await asyncio.to_thread(
+                    self._transcribe_sync, audio_bytes, language_hint
+                )
+        except ValidationAppError:
+            raise
+        except ImportError as exc:
+            raise ServiceUnavailableError(
+                "Local speech recognition is not installed.", code="stt_not_configured"
+            ) from exc
+        except Exception as exc:
+            # Undecodable audio and a missing model both surface here from native code.
+            _stt_logger.warning(
+                "Local speech recognition failed",
+                extra={"context": {"error_type": type(exc).__name__}},
+            )
+            if type(exc).__module__.startswith("av") or isinstance(exc, IndexError):
+                raise ValidationAppError(
+                    "The audio file could not be decoded.", code="unsupported_audio_format"
+                ) from exc
+            raise ServiceUnavailableError(
+                "Speech-to-text service is temporarily unavailable.", code="stt_unavailable"
+            ) from exc
+        if not text:
+            raise ValidationAppError(
+                "No speech was recognised in the recording.", code="empty_transcript"
+            )
+        return SpeechTranscriptionResult(
+            transcript=text,
+            detected_language=Language(spoken) if spoken in set(Language) else None,
+            provider_name=f"local_whisper:{self._model}",
+            is_mock=False,
+            duration_seconds=round(duration, 2),
+        )
+
+
+class UnavailableSTTProvider:
+    """Refuses honestly when speech recognition is off or not fully configured."""
+
+    def __init__(self, code: str) -> None:
+        self._code = code
+
+    async def transcribe(
+        self,
+        *,
+        audio_bytes: bytes,
+        filename: str,
+        content_type: str,
+        language_hint: Language | None = None,
+        duration_seconds: float | None = None,
+    ) -> SpeechTranscriptionResult:
+        del audio_bytes, filename, content_type, language_hint, duration_seconds
+        raise ServiceUnavailableError("Speech-to-text is not available.", code=self._code)
+
+
 def build_stt_provider(settings: Settings) -> SpeechToTextProvider:
-    """Select configured STT provider or safe mock provider when credentials are absent."""
+    """Select the configured STT provider; canned text is only ever used when asked for by name."""
+    if settings.stt_provider == "mock":
+        return MockSpeechToTextProvider()
+    if settings.stt_provider == "local_whisper":
+        return LocalWhisperSTTProvider(
+            model=settings.stt_local_model,
+            max_duration_seconds=settings.stt_max_duration_seconds,
+        )
     if (
         settings.stt_provider == "openai"
         and settings.stt_api_key is not None
@@ -269,4 +391,6 @@ def build_stt_provider(settings: Settings) -> SpeechToTextProvider:
             base_url=settings.stt_base_url,
             model=settings.stt_model,
         )
-    return MockSpeechToTextProvider()
+    return UnavailableSTTProvider(
+        "stt_disabled" if settings.stt_provider == "disabled" else "stt_not_configured"
+    )

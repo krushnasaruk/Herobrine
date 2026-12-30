@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
@@ -31,6 +31,7 @@ from app.ai.providers.base import (
     AIProviderInvalidOutputError,
     AIProviderTimeoutError,
     AIProviderUnavailableError,
+    AITask,
     CategoryCandidateContext,
     ProviderStructuredResult,
 )
@@ -46,7 +47,15 @@ _node_logger = logging.getLogger(f"{APP_LOGGER_NAME}.ai.nodes")
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
-_NON_RETRYABLE_CODES = frozenset({"ai_triage_disabled", "ai_provider_not_configured"})
+_NON_RETRYABLE_CODES = frozenset(
+    {
+        "ai_triage_disabled",
+        "ai_provider_not_configured",
+        "ai_provider_busy",
+    }
+)
+
+_ASKABLE_FIELDS = frozenset({"location", "reported_duration", "description", "language"})
 
 
 def _append_trace(
@@ -69,16 +78,17 @@ def _append_trace(
     return [*state.get("traces", []), span]
 
 
-async def _call_provider_bounded(
+async def call_provider_bounded(
     *,
     provider: AIModelProvider,
     settings: Settings,
-    task: Literal["extract", "classify"],
+    task: AITask,
     prompt_version: str,
     system_prompt: str,
     input_payload: dict[str, Any],
     output_schema: type[TModel],
 ) -> tuple[ProviderStructuredResult[TModel], int]:
+    """Call the shared model with the configured timeout and retry limits."""
     max_retries = settings.ai_max_retries
     attempt = 0
     retries_used = 0
@@ -178,7 +188,7 @@ class TriageWorkflowNodes:
         }
 
         try:
-            result, retries = await _call_provider_bounded(
+            result, retries = await call_provider_bounded(
                 provider=self._provider,
                 settings=self._settings,
                 task="extract",
@@ -247,12 +257,15 @@ class TriageWorkflowNodes:
             for c in categories
         ]
         payload = {
-            "extraction": extraction.model_dump(mode="json"),
+            # The first guess is withheld so that agreement between the two steps means something.
+            "extraction": extraction.model_dump(
+                mode="json", exclude={"category_candidate", "subcategory_candidate"}
+            ),
             "categories": serialized_categories,
         }
 
         try:
-            result, retries = await _call_provider_bounded(
+            result, retries = await call_provider_bounded(
                 provider=self._provider,
                 settings=self._settings,
                 task="classify",
@@ -291,7 +304,8 @@ class TriageWorkflowNodes:
         validated = _validate_classification_against_master_data(
             suggestion=result.parsed,
             categories=categories,
-            fallback_source=result.confidence_source,
+            provider_source=result.confidence_source,
+            first_step_category=extraction.category_candidate,
         )
         usage = result.token_usage
         traces = _append_trace(
@@ -353,11 +367,12 @@ class TriageWorkflowNodes:
                 else ("reported_duration" if "duration" in lowered else lowered)
             )
             if norm_key not in missing:
-                missing.append(norm_key)
+                missing.append(norm_key[:64])
 
+        # A model may name anything as missing, but the citizen is only asked approved questions.
         next_field: str | None = None
         for candidate in missing:
-            if candidate.lower() not in asked_fields:
+            if candidate in _ASKABLE_FIELDS and candidate not in asked_fields:
                 next_field = candidate
                 break
 
@@ -523,7 +538,8 @@ def _validate_classification_against_master_data(
     *,
     suggestion: CategoryClassificationSuggestion,
     categories: tuple[CategoryCandidateContext, ...],
-    fallback_source: ConfidenceSource,
+    provider_source: ConfidenceSource,
+    first_step_category: str | None = None,
 ) -> CategoryClassificationSuggestion:
     """Ensure AI suggested categories actually exist in active master data (no invented codes)."""
     if suggestion.category_code is None:
@@ -573,28 +589,40 @@ def _validate_classification_against_master_data(
         else None
     )
 
+    # The provider adapter states where a score came from; the model cannot label its own.
+    source = provider_source if suggestion.confidence is not None else ConfidenceSource.MISSING
+
     if matched.is_temporary:
         return CategoryClassificationSuggestion(
             category_code=matched.category_code,
             subcategory_code=None,
             confidence=suggestion.confidence,
-            confidence_source=(
-                suggestion.confidence_source
-                if suggestion.confidence is not None
-                else fallback_source
-            ),
+            confidence_source=source,
             explanation=suggestion.explanation,
             validated_against_master_data=False,
             requires_human_review_reason="temporary_catalogue_requires_human_review",
+        )
+
+    # A language model scores itself near 1.0 even when wrong, so its score only counts when the
+    # extraction step, whose answer the classifier never sees, picked the same category.
+    # Extraction may echo a whole 'code | subcode | name' catalogue line, so compare its code.
+    first_code = (first_step_category or "").split("|", 1)[0].strip().lower()
+    if source == ConfidenceSource.MODEL_REPORTED and first_code != matched.category_code.lower():
+        return CategoryClassificationSuggestion(
+            category_code=matched.category_code,
+            subcategory_code=resolved_sub,
+            confidence=None,
+            confidence_source=ConfidenceSource.MISSING,
+            explanation=suggestion.explanation,
+            validated_against_master_data=True,
+            requires_human_review_reason="ai_steps_disagree_on_category",
         )
 
     return CategoryClassificationSuggestion(
         category_code=matched.category_code,
         subcategory_code=resolved_sub,
         confidence=suggestion.confidence,
-        confidence_source=(
-            suggestion.confidence_source if suggestion.confidence is not None else fallback_source
-        ),
+        confidence_source=source,
         explanation=suggestion.explanation,
         validated_against_master_data=True,
         requires_human_review_reason=None,

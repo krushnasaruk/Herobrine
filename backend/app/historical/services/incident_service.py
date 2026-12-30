@@ -62,6 +62,7 @@ class IncidentService:
         payload: IncidentCreateRequest,
         *,
         actor_id: str,
+        actor_type: ActorType = ActorType.USER,
         request_id: str | None = None,
     ) -> IncidentResponse:
         """Create a new incident record and optionally link an initial complaint."""
@@ -124,7 +125,7 @@ class IncidentService:
             await self._audit_sink.record(
                 AuditEntry(
                     complaint_id=initial_comp_id,
-                    actor_type=ActorType.USER,
+                    actor_type=actor_type,
                     actor_id=actor_id,
                     action="incident_created",
                     timestamp=now,
@@ -148,6 +149,7 @@ class IncidentService:
         incident_id: UUID,
         payload: IncidentLinkComplaintRequest,
         actor_id: str,
+        actor_type: ActorType = ActorType.USER,
         request_id: str | None = None,
     ) -> IncidentComplaintItem:
         """Explicitly link an existing complaint to an incident without altering the complaint."""
@@ -188,7 +190,7 @@ class IncidentService:
             await self._audit_sink.record(
                 AuditEntry(
                     complaint_id=cleaned_comp_id,
-                    actor_type=ActorType.USER,
+                    actor_type=actor_type,
                     actor_id=actor_id,
                     action="incident_complaint_linked",
                     timestamp=now,

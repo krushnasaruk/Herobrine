@@ -99,6 +99,10 @@ class ComplaintRepository(Protocol):
         """Persist assignment metadata and status update atomically."""
         ...
 
+    async def set_ai_summary(self, *, complaint_id: str, summary: str) -> None:
+        """Store the model's summary of a saved complaint."""
+        ...
+
     async def set_initial_routing(
         self,
         *,

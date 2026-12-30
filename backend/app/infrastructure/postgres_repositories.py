@@ -190,6 +190,7 @@ def _row_to_complaint(row: RowMapping) -> ComplaintRecord:
             if row.get("sentiment_analyzed_at") is not None
             else None
         ),
+        ai_summary=row.get("ai_summary"),
         created_at=_to_utc(row["created_at"]),
         updated_at=_to_utc(row["updated_at"]),
     )
@@ -243,6 +244,8 @@ def _row_to_session(row: RowMapping) -> ConversationSession:
         missing_fields=missing_fields,
         pending_clarification_field=payload.get("pending_clarification_field"),
         clarification_count=int(payload.get("clarification_count", 0)),
+        asked_fields=tuple(str(item) for item in payload.get("asked_fields") or ()),
+        triage_token=payload.get("triage_token"),
         reported_duration=payload.get("reported_duration"),
         category_code=payload.get("category_code"),
         category_label=payload.get("category_label"),
@@ -256,6 +259,10 @@ def _row_to_session(row: RowMapping) -> ConversationSession:
         completed_complaint_id=payload.get("completed_complaint_id"),
         return_to_confirmation=bool(payload.get("return_to_confirmation", False)),
         pending_triage_token=payload.get("pending_triage_token"),
+        staged_proof_summaries=tuple(
+            str(item) for item in (payload.get("staged_proof_summaries") or ())
+        ),
+        pending_proof_complaint_id=payload.get("pending_proof_complaint_id"),
         created_at=_to_utc(row["created_at"]),
         updated_at=_to_utc(row["updated_at"]),
     )
@@ -373,6 +380,7 @@ class PostgreSQLComplaintRepository:
                         sentiment_confidence=record.sentiment_confidence,
                         sentiment_provider=record.sentiment_provider,
                         sentiment_analyzed_at=record.sentiment_analyzed_at,
+                        ai_summary=record.ai_summary,
                         created_at=record.created_at,
                         updated_at=record.updated_at,
                     )
@@ -624,6 +632,20 @@ class PostgreSQLComplaintRepository:
             raise ServiceUnavailableError(
                 "Database service is temporarily unavailable.",
                 code="database_unavailable",
+            ) from exc
+
+    async def set_ai_summary(self, *, complaint_id: str, summary: str) -> None:
+        """Store the model's summary without touching anything the citizen or staff wrote."""
+        try:
+            async with self._db.session_scope() as (session, _):
+                await session.execute(
+                    update(complaints_table)
+                    .where(complaints_table.c.complaint_id == complaint_id)
+                    .values(ai_summary=summary)
+                )
+        except (SQLAlchemyError, OSError) as exc:
+            raise ServiceUnavailableError(
+                "The complaint could not be updated.", code="database_unavailable"
             ) from exc
 
     async def set_initial_routing(
@@ -968,6 +990,8 @@ class PostgreSQLConversationStore:
             "missing_fields": list(session_model.missing_fields),
             "pending_clarification_field": session_model.pending_clarification_field,
             "clarification_count": session_model.clarification_count,
+            "asked_fields": list(session_model.asked_fields),
+            "triage_token": session_model.triage_token,
             "reported_duration": session_model.reported_duration,
             "category_code": session_model.category_code,
             "category_label": session_model.category_label,
@@ -976,6 +1000,8 @@ class PostgreSQLConversationStore:
             "completed_complaint_id": session_model.completed_complaint_id,
             "return_to_confirmation": session_model.return_to_confirmation,
             "pending_triage_token": session_model.pending_triage_token,
+            "staged_proof_summaries": list(session_model.staged_proof_summaries),
+            "pending_proof_complaint_id": session_model.pending_proof_complaint_id,
         }
         selected_language = session_model.language.value if session_model.language else None
 

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
 from app.ai.providers.base import (
     AIModelProvider,
     AIProviderUnavailableError,
+    AITask,
     ProviderStructuredResult,
 )
 from app.ai.providers.mock import MockAIModelProvider
@@ -41,7 +42,7 @@ class UnavailableAIProvider:
     async def generate_structured(
         self,
         *,
-        task: Literal["extract", "classify"],
+        task: AITask,
         prompt_version: str,
         system_prompt: str,
         input_payload: Mapping[str, Any],

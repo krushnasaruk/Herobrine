@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
+import { ComplaintSummaryReportPanel } from "@/components/ComplaintSummaryReport";
+import { IncidentProofsPanel } from "@/components/IncidentProofsPanel";
 import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
 import { CommunityPanel } from "@/components/CommunityPanel";
 import ExecutionReview, { type ExecutionWorkspace } from "@/components/ExecutionReview";
@@ -28,6 +30,8 @@ import { useMasterLists } from "@/lib/masterLists";
 import {
   AIResolutionDraft,
   ComplaintStatus,
+  ComplaintSummaryReport,
+  IncidentProofRecord,
   PriorityBreakdownResponse,
   StaffComplaintDetail,
   WebhookDeliveryItem,
@@ -81,6 +85,10 @@ export default function ComplaintDetailWorkspacePage() {
   const [woTitle, setWoTitle] = useState("");
   const [woInstructions, setWoInstructions] = useState("");
   const [aiDrafting, setAiDrafting] = useState(false);
+  const [summaryReport, setSummaryReport] = useState<ComplaintSummaryReport | null>(null);
+  const [proofs, setProofs] = useState<IncidentProofRecord[]>([]);
+  const [viewTab, setViewTab] = useState<"combined" | "report" | "workspace">("combined");
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   const loadDetail = useCallback(async () => {
     if (!session?.accessToken || !complaintId) return;
@@ -103,12 +111,29 @@ export default function ComplaintDetailWorkspacePage() {
       `/staff/webhooks/deliveries?complaint_id=${encodeURIComponent(complaintId)}&limit=10`,
       { token },
     ).catch(() => []);
+    const reportPromise = apiFetch<ComplaintSummaryReport>(
+      `/staff/complaints/${encodeURIComponent(complaintId)}/summary-report`,
+      { token },
+    ).catch(() => null);
+    const proofsPromise = apiFetch<IncidentProofRecord[]>(
+      `/staff/complaints/${encodeURIComponent(complaintId)}/proofs`,
+      { token },
+    ).catch(() => []);
 
     void prioPromise.then((prio) => {
       if (prio) setPriorityData(prio);
     });
     void wosPromise.then((wos) => setWorkOrders(wos));
     void whsPromise.then((whs) => setWebhookDeliveries(whs));
+    void reportPromise.then((rep) => {
+      if (rep) {
+        setSummaryReport(rep);
+        setProofs(rep.proofs);
+      }
+    });
+    void proofsPromise.then((items) => {
+      if (items.length > 0) setProofs(items);
+    });
 
     try {
       const [res, verificationResult] = await Promise.all([detailPromise, verificationPromise]);
@@ -238,8 +263,63 @@ export default function ComplaintDetailWorkspacePage() {
       {!detail ? (
         !error && <ListSkeleton rows={6} label="Loading the complaint" />
       ) : (
-        <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-          <div className="space-y-12 text-[17px] leading-7">
+        <div className="space-y-10">
+          <div
+            role="tablist"
+            aria-label="Complaint workspace views"
+            className="flex flex-wrap items-center gap-2 border-b border-brand-200 pb-3 print:hidden"
+          >
+            {(
+              [
+                ["combined", "Full View (Summary Report + Resolution Workspace)"],
+                ["report", "Summary Report & Decoded Proofs"],
+                ["workspace", "Officer Resolution Workspace"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={viewTab === key}
+                onClick={() => setViewTab(key)}
+                className={`btn text-[15px] ${
+                  viewTab === key ? "btn-primary" : "btn-ghost"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {summaryReport && viewTab !== "workspace" && (
+            <ComplaintSummaryReportPanel
+              report={summaryReport}
+              departmentLabel={
+                detail.assigned_department_code
+                  ? (departmentName(detail.assigned_department_code) ??
+                    detail.assigned_department_code)
+                  : suggestedDepartment
+                    ? `${departmentName(suggestedDepartment) ?? suggestedDepartment} (rule-routed)`
+                    : "Unassigned"
+              }
+              onJumpToWorkspace={() => {
+                if (viewTab === "report") {
+                  setViewTab("workspace");
+                } else {
+                  workspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+              }}
+            />
+          )}
+
+        <div
+          className={
+            viewTab === "combined"
+              ? "grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]"
+              : "space-y-12"
+          }
+        >
+          <div className={viewTab === "workspace" ? "hidden" : "space-y-12 text-[17px] leading-7"}>
             <section>
               <SectionTitle>What the citizen wrote</SectionTitle>
               <p className="mt-4 max-w-[65ch] text-[20px] leading-8 whitespace-pre-wrap" lang={detail.language}>
@@ -249,6 +329,13 @@ export default function ComplaintDetailWorkspacePage() {
                 Sent from {CHANNEL_LABEL[detail.originating_channel] ?? detail.originating_channel} in{" "}
                 {LANGUAGE_LABEL[detail.language]}, {formatDateTime(detail.created_at)}
               </p>
+              {detail.ai_summary && (
+                <div className="mt-6 rounded-[4px] bg-brand-100 p-5">
+                  <h3 className="font-semibold">AI summary</h3>
+                  <p className="mt-1">{detail.ai_summary}</p>
+                  <p className="mt-1 text-[15px] text-iron">It can be wrong. The text above counts.</p>
+                </div>
+              )}
               {detail.resolution_summary && (
                 <div className="mt-6 rounded-[4px] bg-brand-100 p-5">
                   <h3 className="font-semibold">Proposed fix</h3>
@@ -264,6 +351,17 @@ export default function ComplaintDetailWorkspacePage() {
                 </div>
               )}
             </section>
+
+            {session?.accessToken && (
+              <IncidentProofsPanel
+                complaintId={complaintId}
+                proofs={proofs}
+                token={session.accessToken}
+                canUpload={!finished}
+                onChanged={loadDetail}
+                onUnauthorized={logout}
+              />
+            )}
 
             <CommunityPanel complaintId={complaintId} />
 
@@ -432,7 +530,48 @@ export default function ComplaintDetailWorkspacePage() {
             </section>
           </div>
 
-          <div className="space-y-10">
+          <div
+            ref={workspaceRef}
+            id="officer-resolution-workspace"
+            className={viewTab === "report" ? "hidden" : "scroll-mt-24 space-y-10"}
+          >
+            <div className="rounded-[4px] border border-brand-200 bg-brand-50/60 p-4">
+              <div className="text-[13px] font-bold tracking-wide text-iron uppercase">
+                Officer Resolution Workspace
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-[13px] font-semibold">
+                <div
+                  className={`rounded px-2.5 py-1.5 text-center ${
+                    ["awaiting_review", "reopened"].includes(detail.status)
+                      ? "bg-brand-ink text-white"
+                      : "bg-white text-iron border border-brand-100"
+                  }`}
+                >
+                  1. Claim &amp; Assign
+                </div>
+                <div
+                  className={`rounded px-2.5 py-1.5 text-center ${
+                    ["under_review", "in_progress", "clarification_requested"].includes(
+                      detail.status,
+                    )
+                      ? "bg-brand-ink text-white"
+                      : "bg-white text-iron border border-brand-100"
+                  }`}
+                >
+                  2. Work Orders &amp; Proof
+                </div>
+                <div
+                  className={`rounded px-2.5 py-1.5 text-center ${
+                    ["resolution_proposed", "resolved", "closed"].includes(detail.status)
+                      ? "bg-brand-ink text-white"
+                      : "bg-white text-iron border border-brand-100"
+                  }`}
+                >
+                  3. Propose &amp; Confirm
+                </div>
+              </div>
+            </div>
+
             <section className="rounded-[4px] bg-brand-ink p-6 text-white md:p-7">
               <h2 className="text-[26px] leading-8 font-bold tracking-tight">
                 {finished
@@ -679,7 +818,7 @@ export default function ComplaintDetailWorkspacePage() {
                       });
                       setWoTitle("");
                       setWoInstructions("");
-                      setFeedback("Work order dispatched & mock webhook recorded.");
+                      setFeedback("Work order created. Its delivery status is shown below.");
                       await loadDetail();
                     } catch (err) {
                       setError(err instanceof ApiError ? err.message : "Work order failed.");
@@ -803,8 +942,9 @@ export default function ComplaintDetailWorkspacePage() {
               )}
               {webhookDeliveries.length > 0 && (
                 <div className="mt-3 text-[14px] text-iron">
-                  Mock webhooks delivered: {webhookDeliveries.length} (latest:{" "}
-                  {webhookDeliveries[0].event_type}, HTTP {webhookDeliveries[0].http_status ?? 200})
+                  Latest message to the department: {humanize(webhookDeliveries[0].delivery_status)}
+                  {webhookDeliveries[0].is_simulated && " (simulated, no real system was contacted)"}
+                  {webhookDeliveries[0].error_code && `: ${humanize(webhookDeliveries[0].error_code)}`}
                 </div>
               )}
               <div className="mt-4">
@@ -1089,6 +1229,7 @@ export default function ComplaintDetailWorkspacePage() {
               </div>
             </section>
           </div>
+        </div>
         </div>
       )}
     </AppShell>

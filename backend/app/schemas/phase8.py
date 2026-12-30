@@ -267,6 +267,8 @@ class AuditEntryResponse(BaseModel):
 class StaffComplaintDetailResponse(BaseModel):
     """Full authorized officer workspace view of a grievance."""
 
+    ai_summary: str | None = None
+
     complaint_id: str
     originating_channel: Channel
     masked_reporter_ref: str
@@ -315,6 +317,7 @@ class StaffComplaintDetailResponse(BaseModel):
             category_code=rec.category_code,
             category_label=rec.category_label,
             description="Protected complaint details." if protected else rec.description,
+            ai_summary=None if protected else rec.ai_summary,
             location="Restricted location" if protected else rec.location,
             urgency=rec.urgency,
             status=rec.status,

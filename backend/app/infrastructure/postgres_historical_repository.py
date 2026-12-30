@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, desc, func, or_, select, update
+from sqlalchemy import and_, delete, desc, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -26,6 +26,7 @@ from app.database.tables import (
     complaint_embeddings_table,
     complaints_table,
     duplicate_candidates_table,
+    embedding_staging_table,
     historical_case_embeddings_table,
     historical_cases_table,
     historical_imports_table,
@@ -36,6 +37,7 @@ from app.database.tables import (
 from app.infrastructure.postgres_repositories import _row_to_complaint
 from app.interfaces.historical import (
     ComplaintVectorSearchHit,
+    EmbeddingTarget,
     HistoricalImportApplyResult,
     VectorEmbeddingUpsert,
 )
@@ -434,7 +436,15 @@ class PostgreSQLHistoricalRepository:
         stmt = select(historical_cases_table)
         if conditions:
             stmt = stmt.where(and_(*conditions))
-        stmt = stmt.order_by(desc(historical_cases_table.c.reported_at)).limit(limit).offset(offset)
+        # Many cases share a date, so the ID keeps pages from skipping or repeating rows.
+        stmt = (
+            stmt.order_by(
+                desc(historical_cases_table.c.reported_at),
+                historical_cases_table.c.historical_case_id,
+            )
+            .limit(limit)
+            .offset(offset)
+        )
         try:
             async with self._db.session_scope() as (session, _):
                 rows = (await session.execute(stmt)).mappings().all()
@@ -530,6 +540,7 @@ class PostgreSQLHistoricalRepository:
         jurisdiction: str | None = None,
         resolution_status: ResolutionStatus | None = None,
         department_code: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 10,
         min_similarity: float = 0.0,
     ) -> Sequence[HistoricalVectorMatch]:
@@ -550,6 +561,10 @@ class PostgreSQLHistoricalRepository:
             conditions.append(
                 func.lower(historical_cases_table.c.department_code)
                 == department_code.strip().lower()
+            )
+        if embedding_model is not None:
+            conditions.append(
+                historical_case_embeddings_table.c.embedding_model == embedding_model
             )
 
         stmt = select(
@@ -683,6 +698,7 @@ class PostgreSQLHistoricalRepository:
         query_vector: tuple[float, ...],
         *,
         exclude_complaint_id: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 20,
         min_similarity: float = 0.0,
     ) -> Sequence[ComplaintVectorSearchHit]:
@@ -700,6 +716,8 @@ class PostgreSQLHistoricalRepository:
         )
         if exclude_complaint_id is not None:
             stmt = stmt.where(complaints_table.c.complaint_id != exclude_complaint_id)
+        if embedding_model is not None:
+            stmt = stmt.where(complaint_embeddings_table.c.embedding_model == embedding_model)
         stmt = stmt.order_by(distance_expr.asc()).limit(limit)
 
         try:
@@ -828,12 +846,137 @@ class PostgreSQLHistoricalRepository:
                 for row in rows
             ]
 
+    async def stage_embeddings(
+        self, kind: EmbeddingTarget, items: Sequence[VectorEmbeddingUpsert]
+    ) -> int:
+        if not items:
+            return 0
+        rows = [
+            {
+                "id": uuid4(),
+                "target_kind": kind,
+                "target_id": item.target_id,
+                "embedding": self._validate_vector_dim(item.vector),
+                "embedding_model": item.embedding_model,
+                "embedding_dimensions": item.embedding_dimensions,
+                "content_hash": item.content_hash,
+                "updated_at": item.updated_at,
+            }
+            for item in items
+        ]
+        try:
+            async with self._db.session_scope() as (session, _):
+                await session.execute(self._staging_upsert(rows))
+            return len(rows)
+        except SQLAlchemyError as exc:
+            raise ServiceUnavailableError(
+                "Failed to stage pgvector embeddings.", code="database_unavailable"
+            ) from exc
+
+    @staticmethod
+    def _staging_upsert(source: Any) -> Any:
+        """Insert rows or a select into staging, replacing the same record and model."""
+        columns = (
+            "id",
+            "target_kind",
+            "target_id",
+            "embedding",
+            "embedding_model",
+            "embedding_dimensions",
+            "content_hash",
+            "updated_at",
+        )
+        stmt = pg_insert(embedding_staging_table)
+        if isinstance(source, list):
+            stmt = stmt.values(source)
+        else:
+            stmt = stmt.from_select(columns, source)
+        return stmt.on_conflict_do_update(
+            constraint="uq_embedding_staging_target_model",
+            set_={
+                name: stmt.excluded[name]
+                for name in ("embedding", "content_hash", "updated_at")
+            },
+        )
+
+    async def list_staged_versions(self, kind: EmbeddingTarget, model: str) -> dict[str, str]:
+        staging = embedding_staging_table.c
+        stmt = select(staging.target_id, staging.content_hash).where(
+            staging.target_kind == kind, staging.embedding_model == model
+        )
+        try:
+            async with self._db.session_scope() as (session, _):
+                return {str(r[0]): str(r[1]) for r in (await session.execute(stmt)).all()}
+        except SQLAlchemyError as exc:
+            raise ServiceUnavailableError(
+                "Failed to list staged embeddings.", code="database_unavailable"
+            ) from exc
+
+    async def activate_staged_embeddings(
+        self, kind: EmbeddingTarget, model: str, target_ids: Sequence[str], *, now: datetime
+    ) -> int:
+        if not target_ids:
+            return 0
+        if kind == "historical":
+            active, key = historical_case_embeddings_table, "historical_case_id"
+        else:
+            active, key = complaint_embeddings_table, "complaint_id"
+        staging = embedding_staging_table.c
+        ids = list(target_ids)
+        fields = ("embedding", "embedding_model", "embedding_dimensions", "content_hash")
+        chosen = and_(
+            staging.target_kind == kind,
+            staging.embedding_model == model,
+            staging.target_id.in_(ids),
+        )
+        replaced = select(
+            func.gen_random_uuid(),
+            literal(kind),
+            active.c[key],
+            active.c.embedding,
+            active.c.embedding_model,
+            active.c.embedding_dimensions,
+            active.c.content_hash,
+            active.c.updated_at,
+        ).where(
+            active.c.embedding_model != model,
+            active.c[key].in_(select(staging.target_id).where(chosen)),
+        )
+        incoming = pg_insert(active).from_select(
+            ["id", key, *fields, "created_at", "updated_at"],
+            select(
+                func.gen_random_uuid(),
+                staging.target_id,
+                *(staging[name] for name in fields),
+                literal(now),
+                literal(now),
+            ).where(chosen),
+        )
+        incoming = incoming.on_conflict_do_update(
+            index_elements=[active.c[key]],
+            set_={name: incoming.excluded[name] for name in (*fields, "updated_at")},
+        )
+        try:
+            # One transaction: searches see either the whole old set or the whole new one.
+            async with self._db.transaction(), self._db.session_scope() as (session, _):
+                await session.execute(self._staging_upsert(replaced))
+                await session.execute(incoming)
+                removed = await session.execute(
+                    delete(embedding_staging_table).where(chosen).returning(staging.id)
+                )
+                return len(removed.all())
+        except SQLAlchemyError as exc:
+            raise ServiceUnavailableError(
+                "Failed to switch in staged embeddings; the previous index is still in use.",
+                code="database_unavailable",
+            ) from exc
+
     async def list_complaints_for_indexing(
         self, *, limit: int = 500, offset: int = 0
     ) -> Sequence[ComplaintRecord]:
         stmt = (
             select(complaints_table)
-            .order_by(complaints_table.c.created_at.asc())
+            .order_by(complaints_table.c.created_at.asc(), complaints_table.c.complaint_id)
             .limit(limit)
             .offset(offset)
         )

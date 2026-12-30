@@ -122,6 +122,10 @@ def ensure_actor_authorized(
     return actor
 
 
+_EMAIL_IN_TEXT = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+_LONG_NUMBER_IN_TEXT = re.compile(r"(?<!\w)\+?\d(?:[\s-]?\d){7,}(?!\w)")
+
+
 def mask_email(email: str) -> str:
     """Mask the local part of an email address while preserving domain context."""
     stripped = email.strip()
@@ -157,6 +161,12 @@ _EMAIL_OR_UPI = re.compile(r"[^\s@]+@[^\s@]+")
 def mask_public_text(value: str) -> str:
     """Hide phone, Aadhaar and account numbers, emails and UPI IDs in text neighbours will read."""
     return _LONG_NUMBER.sub("[number hidden]", _EMAIL_OR_UPI.sub("[contact hidden]", value))
+
+
+def redact_contact_details(text: str) -> str:
+    """Remove e-mail addresses and phone or ID numbers from free text, in any script."""
+    without_email = _EMAIL_IN_TEXT.sub("[contact removed]", text)
+    return _LONG_NUMBER_IN_TEXT.sub("[number removed]", without_email)
 
 
 def mask_identifier(value: str, *, visible_tail: int = 4) -> str:

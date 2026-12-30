@@ -394,6 +394,7 @@ class VoiceCallHandler:
             urgency=session.urgency,
             idempotency_key=session.submission_idempotency_key,
             ai_decision_id=session.ai_decision_id,
+            ai_summary=session.ai_summary,
             original_message=session.original_message,
             request_id=turn.request_id,
         )

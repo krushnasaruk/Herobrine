@@ -146,6 +146,20 @@ _REAL_TOPOLOGY_NODES: tuple[_NodeBlueprint, ...] = (
         purpose="Delivers channel-bound notifications across In-App and Telegram.",
         layer=8,
     ),
+    _NodeBlueprint(
+        component_id="duplicate_detection",
+        label="Duplicate Detection & Grouping",
+        component_type="retrieval",
+        purpose="Links clear repeats into one incident and leaves unclear ones to an officer.",
+        layer=8,
+    ),
+    _NodeBlueprint(
+        component_id="agent_tool_registry",
+        label="Action Tool Registry",
+        component_type="backend_service",
+        purpose="Checks policy, scope and arguments before the action agent may do anything.",
+        layer=9,
+    ),
 )
 
 _REAL_TOPOLOGY_EDGES: tuple[ObservatoryEdgeResponse, ...] = (
@@ -267,6 +281,69 @@ _REAL_TOPOLOGY_EDGES: tuple[ObservatoryEdgeResponse, ...] = (
         target="notification_service",
         relation_type="notification",
         label="dispatch alert",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_complaint_duplicates",
+        source="complaint_service",
+        target="duplicate_detection",
+        relation_type="workflow_transition",
+        label="after commit",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_duplicates_embed",
+        source="duplicate_detection",
+        target="embedding_service",
+        relation_type="model_invocation",
+        label="embed 384d",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_duplicates_sla",
+        source="duplicate_detection",
+        target="sla_prediction",
+        relation_type="workflow_transition",
+        label="forecast",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_sla_retrieval",
+        source="sla_prediction",
+        target="historical_retrieval",
+        relation_type="workflow_transition",
+        label="past cases",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_retrieval_policy",
+        source="historical_retrieval",
+        target="deterministic_policy_engine",
+        relation_type="policy_evaluation",
+        label="final gate",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_policy_tools",
+        source="deterministic_policy_engine",
+        target="agent_tool_registry",
+        relation_type="workflow_transition",
+        label="automation permitted",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_policy_review",
+        source="deterministic_policy_engine",
+        target="langgraph:human_review_check",
+        relation_type="human_checkpoint",
+        label="needs a person",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_tools_llm",
+        source="agent_tool_registry",
+        target="ai_provider",
+        relation_type="model_invocation",
+        label="propose wording",
+    ),
+    ObservatoryEdgeResponse(
+        edge_id="e_tools_notify",
+        source="agent_tool_registry",
+        target="notification_service",
+        relation_type="notification",
+        label="after delivery",
     ),
 )
 

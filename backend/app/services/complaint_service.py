@@ -17,17 +17,23 @@ from app.core.errors import (
     ValidationAppError,
 )
 from app.core.logging import APP_LOGGER_NAME
-from app.core.security import mask_identifier
+from app.core.security import mask_identifier, redact_contact_details
 from app.core.untrusted_report import advisory_report_text
 from app.database.engine import NoOpTransactionManager, TransactionManager
 from app.embeddings.providers.base import EmbeddingProviderError
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.infrastructure.complaint_repository import InMemoryCategoryRepository
+from app.interfaces.agent_jobs import AgentJobRepository
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import CategoryRepository, ComplaintRepository
 from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.master_data import MasterDataRepository
+from app.models.agent_jobs import (
+    POST_SUBMISSION_JOB,
+    AgentJobRecord,
+    post_submission_key,
+)
 from app.models.audit import AuditEntry
 from app.models.category_labels import category_labels
 from app.models.complaint import (
@@ -93,6 +99,7 @@ class ComplaintService:
         realtime_broker: RealtimeEventBroker | None = None,
         observability_service: ObservabilityService | None = None,
         duplicate_service: DuplicateDetectionService | None = None,
+        agent_jobs: AgentJobRepository | None = None,
     ) -> None:
         self._repository = repository
         self._audit_sink = audit_sink
@@ -117,6 +124,7 @@ class ComplaintService:
         self._realtime_broker = realtime_broker
         self._observability = observability_service
         self._duplicates = duplicate_service
+        self._agent_jobs = agent_jobs
 
     def get_categories(self) -> tuple[CategoryOption, ...]:
         """Return configured fallback categories synchronously."""
@@ -331,6 +339,7 @@ class ComplaintService:
         self,
         payload: ComplaintCreateRequest,
         *,
+        ai_summary: str | None = None,
         request_id: str | None = None,
         before_commit: Callable[[ComplaintRecord, PolicyDecision | None], Awaitable[None]]
         | None = None,
@@ -340,6 +349,7 @@ class ComplaintService:
 
         before_commit runs in the same transaction, for a new complaint only. An error in it
         cancels the submission.
+        The summary comes from our own intake, never from the client's request.
         """
         if not payload.confirmed_by_submitter:
             raise ValidationAppError(
@@ -436,6 +446,7 @@ class ComplaintService:
             sentiment_analyzed_at=(
                 sentiment_res.analyzed_at if sentiment_res is not None else None
             ),
+            ai_summary=redact_contact_details(ai_summary) if ai_summary else None,
             created_at=now,
             updated_at=now,
         )
@@ -540,7 +551,12 @@ class ComplaintService:
                     )
                 if before_commit is not None:
                     await before_commit(persisted, decision)
-            if persisted.complaint_id == complaint_id and self._duplicates is not None:
+            if (
+                persisted.complaint_id == complaint_id
+                and self._duplicates is not None
+                and self._agent_jobs is None
+            ):
+                # The queued agents index the complaint themselves.
                 duplicate_service = self._duplicates
 
                 async def refresh_case_index() -> None:
@@ -551,6 +567,19 @@ class ComplaintService:
 
                 self._tx.after_commit(refresh_case_index)
 
+            if persisted.complaint_id == complaint_id and self._agent_jobs is not None:
+                # Saved with the complaint, so the agents can never miss or precede it.
+                await self._agent_jobs.enqueue(
+                    AgentJobRecord(
+                        job_type=POST_SUBMISSION_JOB,
+                        complaint_id=complaint_id,
+                        idempotency_key=post_submission_key(complaint_id),
+                        run_after=now,
+                        correlation_id=request_id,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
             if persisted.complaint_id == complaint_id and self._realtime_broker is not None:
                 broker = self._realtime_broker
                 comp_ref = persisted

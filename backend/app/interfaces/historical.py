@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from app.interfaces.master_data import UpdateStrategy
@@ -20,6 +20,8 @@ from app.models.historical import (
     IncidentStatus,
     ResolutionStatus,
 )
+
+EmbeddingTarget = Literal["historical", "complaint"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,10 +124,11 @@ class HistoricalRepository(Protocol):
         jurisdiction: str | None = None,
         resolution_status: ResolutionStatus | None = None,
         department_code: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 10,
         min_similarity: float = 0.0,
     ) -> Sequence[HistoricalVectorMatch]:
-        """Search stored historical embeddings using cosine similarity."""
+        """Search historical vectors by cosine similarity, within one model's vectors if named."""
         ...
 
     async def get_complaint_embedding(
@@ -156,10 +159,27 @@ class HistoricalRepository(Protocol):
         query_vector: tuple[float, ...],
         *,
         exclude_complaint_id: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 20,
         min_similarity: float = 0.0,
     ) -> Sequence[ComplaintVectorSearchHit]:
-        """Search stored complaint embeddings using cosine similarity."""
+        """Search complaint vectors by cosine similarity, within one model's vectors if named."""
+        ...
+
+    async def stage_embeddings(
+        self, kind: EmbeddingTarget, items: Sequence[VectorEmbeddingUpsert]
+    ) -> int:
+        """Store vectors beside the searchable index without affecting any search."""
+        ...
+
+    async def list_staged_versions(self, kind: EmbeddingTarget, model: str) -> dict[str, str]:
+        """Map target_id -> content_hash for the staged vectors of one model."""
+        ...
+
+    async def activate_staged_embeddings(
+        self, kind: EmbeddingTarget, model: str, target_ids: Sequence[str], *, now: datetime
+    ) -> int:
+        """Switch staged vectors in atomically, keeping the replaced models' vectors staged."""
         ...
 
     async def list_complaints_for_indexing(

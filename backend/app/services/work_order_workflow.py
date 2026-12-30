@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import RowMapping, and_, insert, or_, select, update
 
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
@@ -14,6 +11,7 @@ from app.core.security import ActorContext
 from app.database.engine import DatabaseManager
 from app.database.tables import (
     complaint_execution_evidence_table,
+    complaints_table,
     department_officers_table,
     departments_table,
     incident_complaints_table,
@@ -23,34 +21,31 @@ from app.database.tables import work_order_events_table as events
 from app.database.tables import work_orders_table as orders
 from app.interfaces.clock import Clock
 from app.models.enums import CanonicalRole
+from app.schemas.work_orders import ChangeWorkTask, TaskState
 
+_PLAN_LOCK = 811_263_592
 _SUPERVISORS = {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.SYSTEM_ADMIN}
-
-
-class ChangeWorkTask(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    action: Literal["progress", "verify", "transfer", "add_prerequisite"]
-    reason: str = Field(min_length=3, max_length=1000)
-    department_code: str | None = None
-    prerequisite_id: UUID | None = None
-    evidence_id: UUID | None = None
-
-
-class TaskState(BaseModel):
-    status: str
-    blocked_by: list[UUID]
-    mandatory: bool
-    due_at: datetime | None
-    transfer_frozen: bool
-    department_code: str
-    assigned_officer_id: str | None
 
 
 class WorkOrderWorkflow:
     def __init__(self, db: DatabaseManager, clock: Clock) -> None:
         self._db = db
         self._clock = clock
+
+    async def open_plan(
+        self, complaint_id: str, *, incident_id: UUID | None, mandatory: bool
+    ) -> None:
+        """Lock the complaint's task plan inside the caller's transaction and check it."""
+        async with self._db.advisory_lock(_PLAN_LOCK), self._db.session_scope() as (session, _):
+            if incident_id is not None:
+                await self.validate_incident(complaint_id, incident_id)
+            status_now = await session.scalar(
+                select(complaints_table.c.status)
+                .where(complaints_table.c.complaint_id == complaint_id)
+                .with_for_update()
+            )
+            if mandatory and status_now in {"resolved", "closed", "resolution_proposed"}:
+                raise ConflictError("Reopen the complaint before adding mandatory work.")
 
     async def validate_incident(self, complaint_id: str, incident_id: UUID) -> None:
         table = incident_complaints_table
@@ -142,7 +137,7 @@ class WorkOrderWorkflow:
     async def add_dependencies(self, task_id: UUID, prerequisites: list[UUID]) -> None:
         if not prerequisites:
             return
-        async with self._db.transaction(), self._db.advisory_lock(811_263_592):
+        async with self._db.transaction(), self._db.advisory_lock(_PLAN_LOCK):
             task = await self._get(task_id)
             if task["status"] in {"completed", "cancelled"}:
                 raise ConflictError("Finished tasks cannot gain prerequisites.")
@@ -192,7 +187,7 @@ class WorkOrderWorkflow:
     async def change(
         self, task_id: UUID, actor: ActorContext, payload: ChangeWorkTask
     ) -> TaskState:
-        async with self._db.transaction(), self._db.advisory_lock(811_263_592):
+        async with self._db.transaction(), self._db.advisory_lock(_PLAN_LOCK):
             task = await self._get(task_id, lock=True)
             self._authorize(actor, task)
             if task["status"] in {"completed", "cancelled"}:
