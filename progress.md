@@ -17,12 +17,13 @@ Run the six-agent workflow on one shared model for Telegram and the web, with th
 - **PRs #5 to #8**: merged. #8 adds task owners, loop alerts, photo checks, automatic resend, dated hotspots, area from text, demo staff (`scripts/seed_demo_staff.py`), Marathi and Hindi in the app.
 - **Extension gaps closed** (branch `feat/community-photos-follows`): same-issue choice, reviewed incident photos, follow messages, recurrence explanations, one demo for all seven. Migration `0028_community_photos_follows`.
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
+- **Audit fixes**: status locking, department scope, sends, worker.
 - **Database connections**: limited to 13; Supabase allows 15.
 - **Owner's database**: at `0027_proof_constraint_names`, with e5 index, offices and demo staff; needs `alembic upgrade head`. Policy V2 is not loaded; afterwards rerun the staff script.
 
 ## Verified
 
-- Backend, with #8 and the local work: 458 unit and 103 integration tests and `ruff` pass. One unit test fails, one is skipped and `mypy` reports 9 errors, because this machine lacks `av`, `huggingface_hub` and `faster_whisper`.
+- Backend: 459 unit, 114 integration tests, `ruff` pass. One unit test fails, one is skipped and `mypy` reports 9 errors, because this machine lacks `av`, `huggingface_hub` and `faster_whisper`.
 - Frontend: types, lint, 14 tests and production build pass.
 - App: `flutter analyze`, 14 tests and the debug APK build pass.
 - Before this merge, live with Gemini: all seven demos, offline resend, photo comparison, intake, proofs.

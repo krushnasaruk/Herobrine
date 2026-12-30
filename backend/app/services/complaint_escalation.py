@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import DateTime, Integer, RowMapping, Select, cast, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.core.logging import APP_LOGGER_NAME
 from app.core.security import ActorContext
 from app.database.engine import DatabaseManager
 from app.database.tables import complaint_escalations_table as events
@@ -31,6 +33,8 @@ from app.services.authorization_service import (
 from app.services.citizen_reminders import waiting_for_citizen
 from app.services.policy_service import PolicyService
 from app.services.routing_service import JurisdictionRoutingService
+
+_logger = logging.getLogger(f"{APP_LOGGER_NAME}.escalation")
 
 _URGENT_SILENCE = "urgent_citizen_silence"
 _OPEN = (
@@ -256,8 +260,27 @@ class ComplaintEscalation:
                 )
             ).all()
         advanced = 0
+        failures: list[Exception] = []
+
+        async def try_advance(complaint_id: str, trigger: str, trigger_key: str) -> None:
+            """One broken complaint must not stop the ones behind it."""
+            nonlocal advanced
+            try:
+                advanced += await self.advance(complaint_id, trigger, trigger_key)
+            except Exception as exc:
+                failures.append(exc)
+                _logger.error(
+                    "Complaint escalation failed",
+                    extra={
+                        "context": {
+                            "complaint_id": complaint_id,
+                            "error_type": type(exc).__name__,
+                        }
+                    },
+                )
+
         for complaint_id in urgent_ids:
-            advanced += await self.advance(complaint_id, _URGENT_SILENCE, _URGENT_SILENCE)
+            await try_advance(complaint_id, _URGENT_SILENCE, _URGENT_SILENCE)
 
         policy = complaint_runtime_policies_table
         complaint = complaints_table
@@ -298,10 +321,10 @@ class ComplaintEscalation:
                 )
             ).all()
         for complaint_id, deadline in candidates:
-            advanced += await self.advance(
-                complaint_id, "deadline_missed", f"due:{deadline.isoformat()}"
-            )
+            await try_advance(complaint_id, "deadline_missed", f"due:{deadline.isoformat()}")
         await self.deliver_pending()
+        if failures:
+            raise failures[0]
         return advanced
 
     async def deliver_pending(self) -> None:

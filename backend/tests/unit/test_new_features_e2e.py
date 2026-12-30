@@ -55,6 +55,21 @@ def test_new_features_end_to_end() -> None:
         assert elig.status_code == 200
         assert elig.json() == []
 
+        # Nobody chose a department yet, so the button must not guess one.
+        no_dept = client.post(
+            f"/api/v1/staff/complaints/{cid}/auto-assign",
+            headers=sup_headers,
+        )
+        assert no_dept.status_code == 409
+        assert no_dept.json()["code"] == "department_required"
+        assert (
+            client.post(
+                f"/api/v1/complaints/{cid}/assign",
+                headers=sup_headers,
+                json={"department_code": "d001"},
+            ).status_code
+            == 200
+        )
         auto = client.post(
             f"/api/v1/staff/complaints/{cid}/auto-assign",
             headers=sup_headers,

@@ -14,6 +14,7 @@ from app.api.dependencies import (
     get_audit_sink,
     get_clock,
     get_complaint_repository,
+    get_complaint_workflow_service,
     get_container,
     require_roles,
 )
@@ -33,26 +34,11 @@ from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType, ComplaintStatus, Role
+from app.services.complaint_workflow_service import ComplaintWorkflowService
 
 router = APIRouter(tags=["hierarchy_assignment_feedback_public"])
 
 _IN_MEMORY_FEEDBACK: dict[str, dict[str, Any]] = {}
-
-
-def _enforce_dept_scope(actor: ActorContext, dept_code: str | None) -> None:
-    if (
-        actor.role == Role.OFFICER
-        and actor.department_code
-        and dept_code
-        and dept_code.lower() != actor.department_code.lower()
-    ):
-        raise AuthorizationError(
-            "Cannot access complaints outside your assigned department scope.",
-            code="department_scope_violation",
-        )
-
-
-# --- Phase 3: Officer Eligibility & Deterministic Workload-Aware Assignment ---
 
 
 class EligibleOfficerItem(BaseModel):
@@ -163,131 +149,107 @@ async def deterministic_auto_assign(
         ActorContext,
         Depends(require_roles(Role.SUPERVISOR, Role.ADMIN)),
     ],
-    complaint_repo: Annotated[ComplaintRepository, Depends(get_complaint_repository)],
+    workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
     clock: Annotated[Clock, Depends(get_clock)],
 ) -> DeterministicAssignResponse:
     """Deterministically assign complaint to lowest-utilization eligible officer."""
-    cid = complaint_id.strip().upper()
-    record = await complaint_repo.get_by_id(cid)
-    if record is None:
-        raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
-    _enforce_dept_scope(actor, record.assigned_department_code)
+    container = get_container(request)
+    db = container.database_manager
+    async with container.transaction_manager.transaction():
+        record = await workflow.enforce_complaint_department_scope(actor, complaint_id, lock=True)
+        cid = record.complaint_id
+        if record.status == ComplaintStatus.CLOSED:
+            raise ConflictError("Closed complaints cannot be reassigned without reopening.")
+        if not record.assigned_department_code:
+            raise ConflictError(
+                "Assign this complaint to a department before choosing an officer.",
+                code="department_required",
+            )
+        dept_code = record.assigned_department_code.lower()
+        now = clock.now_utc()
+        candidates = await list_eligible_officers(
+            request=request,
+            actor=actor,
+            department_code=dept_code,
+            category_code=record.category_code,
+        )
+        eligible = [c for c in candidates if c.eligible]
 
-    dept_code = (record.assigned_department_code or actor.department_code or "d001").lower()
-    now = clock.now_utc()
-    candidates = await list_eligible_officers(
-        request=request,
-        actor=actor,
-        department_code=dept_code,
-        category_code=record.category_code,
-    )
-    eligible = [c for c in candidates if c.eligible]
+        if not eligible:
+            reason = f"No eligible officer available in department '{dept_code}'."
+            if db is not None:
+                async with db.session_scope() as (session, _):
+                    await session.execute(
+                        update(complaints_table)
+                        .where(complaints_table.c.complaint_id == cid)
+                        .values(
+                            routing_status="awaiting_officer",
+                            routing_failure_reason=reason,
+                            updated_at=now,
+                        )
+                    )
+            await audit_sink.record(
+                AuditEntry(
+                    complaint_id=cid,
+                    actor_type=ActorType.SYSTEM,
+                    actor_id=actor.actor_id,
+                    action="auto_assign_no_eligible_officer",
+                    timestamp=now,
+                    reason=reason,
+                    request_id=request_id_var.get(),
+                    metadata={"department_code": dept_code, "candidate_count": len(candidates)},
+                )
+            )
+            return DeterministicAssignResponse(
+                complaint_id=cid,
+                assigned=False,
+                department_code=dept_code,
+                assigned_officer_id=None,
+                routing_status="awaiting_officer",
+                explanation=reason,
+                eligible_count=0,
+                candidates=candidates,
+            )
 
-    db = get_container(request).database_manager
-    if not eligible:
-        reason = f"No eligible officer available in department '{dept_code}'."
+        chosen = eligible[0]
+        explanation = (
+            f"Selected {chosen.officer_id} ({chosen.display_name}) from {len(eligible)} eligible "
+            f"officers in {dept_code} (workload "
+            f"{chosen.active_workload}/{chosen.max_active_workload}, "
+            f"ratio {chosen.utilization_ratio:.2f})."
+        )
+        await workflow.assign_complaint(
+            actor,
+            complaint_id=cid,
+            department_code=dept_code,
+            officer_id=chosen.officer_id,
+            reason=explanation,
+            request_id=request_id_var.get(),
+        )
         if db is not None:
             async with db.session_scope() as (session, _):
                 await session.execute(
                     update(complaints_table)
                     .where(complaints_table.c.complaint_id == cid)
-                    .values(
-                        routing_status="awaiting_officer",
-                        routing_failure_reason=reason,
-                        updated_at=now,
+                    .values(routing_status="assigned", routing_failure_reason=None)
+                )
+                await session.execute(
+                    complaint_assignments_table.insert().values(
+                        assignment_id=uuid4(),
+                        complaint_id=cid,
+                        previous_department_code=record.assigned_department_code,
+                        new_department_code=dept_code,
+                        previous_officer_id=record.assigned_officer_id,
+                        new_officer_id=chosen.officer_id,
+                        assignment_source="automatic_policy",
+                        routing_status="assigned",
+                        reason=explanation,
+                        actor_type=ActorType.SYSTEM.value,
+                        actor_id=actor.actor_id,
+                        created_at=now,
                     )
                 )
-        await audit_sink.record(
-            AuditEntry(
-                complaint_id=cid,
-                actor_type=ActorType.SYSTEM,
-                actor_id=actor.actor_id,
-                action="auto_assign_no_eligible_officer",
-                timestamp=now,
-                reason=reason,
-                request_id=request_id_var.get(),
-                metadata={"department_code": dept_code, "candidate_count": len(candidates)},
-            )
-        )
-        return DeterministicAssignResponse(
-            complaint_id=cid,
-            assigned=False,
-            department_code=dept_code,
-            assigned_officer_id=None,
-            routing_status="awaiting_officer",
-            explanation=reason,
-            eligible_count=0,
-            candidates=candidates,
-        )
-
-    chosen = eligible[0]
-    explanation = (
-        f"Selected {chosen.officer_id} ({chosen.display_name}) from {len(eligible)} eligible "
-        f"officers in {dept_code} (workload {chosen.active_workload}/{chosen.max_active_workload}, "
-        f"ratio {chosen.utilization_ratio:.2f})."
-    )
-    if db is not None:
-        async with db.session_scope() as (session, _):
-            await session.execute(
-                update(complaints_table)
-                .where(complaints_table.c.complaint_id == cid)
-                .values(
-                    assigned_department_code=dept_code,
-                    assigned_officer_id=chosen.officer_id,
-                    assigned_at=now,
-                    routing_status="assigned",
-                    routing_failure_reason=None,
-                    status=ComplaintStatus.UNDER_REVIEW.value,
-                    updated_at=now,
-                )
-            )
-            await session.execute(
-                complaint_assignments_table.insert().values(
-                    assignment_id=uuid4(),
-                    complaint_id=cid,
-                    previous_department_code=record.assigned_department_code,
-                    new_department_code=dept_code,
-                    previous_officer_id=record.assigned_officer_id,
-                    new_officer_id=chosen.officer_id,
-                    assignment_source="automatic_policy",
-                    routing_status="assigned",
-                    reason=explanation,
-                    actor_type=ActorType.SYSTEM.value,
-                    actor_id=actor.actor_id,
-                    created_at=now,
-                )
-            )
-    await audit_sink.record(
-        AuditEntry(
-            complaint_id=cid,
-            actor_type=ActorType.SYSTEM,
-            actor_id=actor.actor_id,
-            action="complaint_auto_assigned",
-            timestamp=now,
-            reason=explanation,
-            request_id=request_id_var.get(),
-            metadata={
-                "department_code": dept_code,
-                "assigned_officer_id": chosen.officer_id,
-                "eligible_count": len(eligible),
-            },
-        )
-    )
-    await get_container(request).realtime_broker.publish(
-        event_type="complaint.assigned",
-        complaint_id=cid,
-        department_code=dept_code,
-        originating_channel=record.originating_channel,
-        target_roles=(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN, Role.STUDENT),
-        target_actor_ids=(record.channel_user_ref,),
-        payload={
-            "complaint_id": cid,
-            "department_code": dept_code,
-            "officer_id": chosen.officer_id,
-            "status": ComplaintStatus.UNDER_REVIEW.value,
-        },
-    )
     return DeterministicAssignResponse(
         complaint_id=cid,
         assigned=True,
@@ -531,13 +493,11 @@ async def get_citizen_feedback(
         ActorContext,
         Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
     ],
-    complaint_repo: Annotated[ComplaintRepository, Depends(get_complaint_repository)],
+    workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> FeedbackResponse | None:
     """Retrieve citizen feedback for an authorized caller."""
-    cid = complaint_id.strip().upper()
-    record = await complaint_repo.get_by_id(cid)
-    if record is None:
-        raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
+    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    cid = record.complaint_id
     if actor.role == Role.STUDENT and record.channel_user_ref != actor.actor_id:
         raise AuthorizationError("Cannot access another citizen's feedback.", code="forbidden")
 

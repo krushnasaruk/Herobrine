@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, desc, func, select, update
+from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -31,7 +31,11 @@ from app.infrastructure.postgres_historical_repository import (
     _row_to_incident,
 )
 from app.infrastructure.postgres_repositories import _row_to_complaint
-from app.interfaces.prediction import ComplaintPolicyContext, HistoricalWorkloadSummary
+from app.interfaces.prediction import (
+    IN_REVIEW,
+    ComplaintPolicyContext,
+    HistoricalWorkloadSummary,
+)
 from app.models.complaint import ComplaintRecord
 from app.models.historical import HistoricalCaseRecord, IncidentRecord, ResolutionStatus
 from app.models.prediction import (
@@ -398,19 +402,26 @@ class PostgreSQLPredictionRepository:
                 code="database_unavailable",
             ) from exc
 
-    async def find_pending_recommendation(
+    async def find_standing_recommendation(
         self,
         *,
         recommendation_type: str,
         target_type: RecommendationTargetType,
         target_id: str,
+        reviewed_since: datetime | None = None,
     ) -> ProactiveRecommendationRecord | None:
+        standing = (
+            proactive_recommendations_table.c.status == RecommendationStatus.PENDING_REVIEW.value
+        )
+        if reviewed_since is not None:
+            standing = or_(
+                standing, proactive_recommendations_table.c.reviewed_at >= reviewed_since
+            )
         stmt = (
             select(proactive_recommendations_table)
             .where(
                 and_(
-                    proactive_recommendations_table.c.status
-                    == RecommendationStatus.PENDING_REVIEW.value,
+                    standing,
                     proactive_recommendations_table.c.recommendation_type == recommendation_type,
                     proactive_recommendations_table.c.target_type == target_type.value,
                     proactive_recommendations_table.c.target_id == target_id,
@@ -424,7 +435,7 @@ class PostgreSQLPredictionRepository:
                 return _row_to_recommendation(row) if row is not None else None
         except (SQLAlchemyError, OSError, TimeoutError) as exc:
             raise ServiceUnavailableError(
-                "Failed querying pending recommendation.",
+                "Failed querying standing recommendation.",
                 code="database_unavailable",
             ) from exc
 
@@ -533,6 +544,23 @@ class PostgreSQLPredictionRepository:
         except (SQLAlchemyError, OSError, TimeoutError) as exc:
             raise ServiceUnavailableError(
                 "Failed querying complaints for prediction analytics.",
+                code="database_unavailable",
+            ) from exc
+
+    async def list_complaints_in_review(self, *, limit: int) -> Sequence[ComplaintRecord]:
+        stmt = (
+            select(complaints_table)
+            .where(complaints_table.c.status.in_([status.value for status in IN_REVIEW]))
+            .order_by(complaints_table.c.created_at, complaints_table.c.id)
+            .limit(limit)
+        )
+        try:
+            async with self._db.session_scope() as (session, _):
+                rows = (await session.execute(stmt)).mappings().all()
+                return tuple(_row_to_complaint(r) for r in rows)
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            raise ServiceUnavailableError(
+                "Failed querying complaints in review.",
                 code="database_unavailable",
             ) from exc
 
