@@ -7,24 +7,29 @@ import 'language.dart';
 import 'models.dart';
 import 'state.dart';
 
-const ink = Color(0xff1c3049);
-const brand = Color(0xff2b5597);
-const deep = Color(0xff244873);
-const tint = Color(0xfff1f7fc);
-const iron = Color(0xff4d5155);
-const lineColor = Color(0xffcfd8e7);
-const border = Color(0xff7f8ea6);
-const danger = Color(0xffa32a1e);
+// The website's tokens, see docs/DESIGN-TOKENS.md.
+const ink = Color(0xff17191d);
+const brand = Color(0xff2457c5);
+const tint = Color(0xffeaf0ff);
+const page = Color(0xfff0f1f3);
+const iron = Color(0xff686e78);
+const lineColor = Color(0xffe5e7eb);
+const border = Color(0xff8c929c);
+const danger = Color(0xffb42318);
+const good = Color(0xff1f7a4d);
 const sky = Color(0xff8fd0ec);
-const night = Color(0xff0f1722);
+const night = Color(0xff0f1114);
 
-const t32 = TextStyle(fontSize: 32, height: 38 / 32, fontWeight: FontWeight.bold, color: ink);
+const radius = BorderRadius.all(Radius.circular(12));
+
+const t40 = TextStyle(fontSize: 32, height: 40 / 32, fontWeight: FontWeight.bold, color: ink);
+const t32 = TextStyle(fontSize: 28, height: 36 / 28, fontWeight: FontWeight.bold, color: ink);
 const t20 = TextStyle(fontSize: 20, height: 26 / 20, fontWeight: FontWeight.bold, color: ink);
 const t16 = TextStyle(fontSize: 16, height: 1.5, color: ink);
 const t16b = TextStyle(fontSize: 16, height: 1.5, color: ink, fontWeight: FontWeight.bold);
 const t14 = TextStyle(fontSize: 14, height: 20 / 14, color: iron);
 
-const _square = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(4)));
+const _rounded = RoundedRectangleBorder(borderRadius: radius);
 
 ThemeData appTheme() => ThemeData(
   fontFamily: 'InstrumentSans',
@@ -54,7 +59,7 @@ ThemeData appTheme() => ThemeData(
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(
       minimumSize: const Size(0, 56),
-      shape: _square,
+      shape: _rounded,
       disabledBackgroundColor: lineColor,
       disabledForegroundColor: iron,
       textStyle: const TextStyle(
@@ -69,7 +74,7 @@ ThemeData appTheme() => ThemeData(
       minimumSize: const Size(0, 56),
       foregroundColor: brand,
       side: const BorderSide(color: brand, width: 1.5),
-      shape: _square,
+      shape: _rounded,
       textStyle: const TextStyle(
         fontFamily: 'InstrumentSans',
         fontSize: 16,
@@ -81,7 +86,7 @@ ThemeData appTheme() => ThemeData(
     style: TextButton.styleFrom(
       minimumSize: const Size(48, 48),
       foregroundColor: brand,
-      shape: _square,
+      shape: _rounded,
       textStyle: const TextStyle(
         fontFamily: 'InstrumentSans',
         fontSize: 16,
@@ -95,22 +100,22 @@ ThemeData appTheme() => ThemeData(
     prefixStyle: TextStyle(color: iron, fontSize: 16),
     errorMaxLines: 3,
     helperStyle: t14,
-    border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(4))),
+    border: OutlineInputBorder(borderRadius: radius),
     enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.all(Radius.circular(4)),
+      borderRadius: radius,
       borderSide: BorderSide(color: border),
     ),
   ),
   snackBarTheme: const SnackBarThemeData(
     backgroundColor: ink,
-    shape: _square,
+    shape: _rounded,
     behavior: SnackBarBehavior.floating,
     contentTextStyle: TextStyle(fontFamily: 'InstrumentSans', fontSize: 16, color: Colors.white),
   ),
   bottomSheetTheme: const BottomSheetThemeData(
     backgroundColor: Colors.white,
     surfaceTintColor: Colors.transparent,
-    shape: RoundedRectangleBorder(),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     showDragHandle: true,
   ),
 );
@@ -141,6 +146,7 @@ enum Glyph {
   out('M14 4H5V20H14M10 12H21M17 8L21 12L17 16'),
   camera('M3 7H8L10 4H14L16 7H21V20H3ZM12 10A3.5 3.5 0 1 0 12 17A3.5 3.5 0 1 0 12 10Z'),
   close('M5 5L19 19M19 5L5 19'),
+  share('M12 15V3M7.5 7.5L12 3L16.5 7.5M5 11V21H19V11'),
   warn('M12 3.5L22 20.5H2ZM12 10V14.5M12 17V17.5'),
   up('M12 3.5L20.5 12.5H15.5V20.5H8.5V12.5H3.5Z'),
   downvote('M12 20.5L3.5 11.5H8.5V3.5H15.5V11.5H20.5Z');
@@ -472,35 +478,234 @@ class Fact extends StatelessWidget {
   }
 }
 
-/// A photo from the server, which needs the sign-in token.
+/// Stands in for a photo that does not exist. A stock picture would look like the real place.
+class NoPhoto extends StatelessWidget {
+  const NoPhoto(this.title, {super.key, this.ratio = 2});
+
+  final String title;
+  final double ratio;
+
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: ratio,
+    child: Container(
+      alignment: Alignment.bottomLeft,
+      padding: const EdgeInsets.all(12),
+      decoration: const BoxDecoration(color: ink, borderRadius: radius),
+      child: Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: t14.copyWith(color: Colors.white, fontWeight: FontWeight.bold),
+      ),
+    ),
+  );
+}
+
+/// A photo from the server, which needs the sign-in token. The server draws the geotag on it.
 class ServerPhoto extends StatelessWidget {
-  const ServerPhoto(this.path, {super.key, this.ratio = 2});
+  const ServerPhoto(
+    this.path, {
+    super.key,
+    this.ratio = 4 / 3,
+    this.small = true,
+    this.rounded = true,
+    this.showTag = true,
+    this.missing,
+  });
 
   final String path;
-  final double ratio;
+
+  /// Null fills the top of a [PhotoPage].
+  final double? ratio;
+  final bool small, rounded;
+
+  /// Thumbnails are too small to read a tag.
+  final bool showTag;
+  final Widget? missing;
 
   @override
   Widget build(BuildContext context) {
     final api = AppScope.of(context).api;
-    return AspectRatio(
-      aspectRatio: ratio,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(4),
-        child: ColoredBox(
-          color: tint,
-          child: Image.network(
-            api.uri(path).toString(),
-            headers: api.authHeaders,
-            fit: BoxFit.cover,
-            cacheWidth: 1080,
-            semanticLabel: context.t('Photo of the problem'),
-            errorBuilder: (_, _, _) =>
-                Center(child: Text(context.t('Photo not available'), style: t14)),
+    // The server cuts the photo before it draws the tag, so the tag is always complete.
+    final image = Image.network(
+      api.uri(path, {
+        'crop': (ratio ?? PhotoPage.ratio).toStringAsFixed(2),
+        if (small) 'small': 'true',
+        if (!showTag) 'tag': 'false',
+      }).toString(),
+      headers: api.authHeaders,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      cacheWidth: small ? 800 : 1080,
+      semanticLabel: context.t('Photo of the problem'),
+      errorBuilder: (_, _, _) =>
+          missing ?? Center(child: Text(context.t('Photo not available'), style: t14)),
+    );
+    final framed = ClipRRect(
+      borderRadius: rounded ? radius : BorderRadius.zero,
+      child: ColoredBox(color: page, child: image),
+    );
+    return ratio == null ? framed : AspectRatio(aspectRatio: ratio!, child: framed);
+  }
+}
+
+/// Darkens a photo where words stand on it.
+class Fade extends StatelessWidget {
+  const Fade({super.key, this.top = false, this.height = 130});
+
+  final bool top;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    right: 0,
+    top: top ? 0 : null,
+    bottom: top ? null : 0,
+    height: height,
+    child: IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+            end: top ? Alignment.bottomCenter : Alignment.topCenter,
+            colors: const [Color(0xd917191d), Color(0x0017191d)],
           ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// A page with a photo on top and its content on a white sheet below.
+class PhotoPage extends StatelessWidget {
+  const PhotoPage({
+    super.key,
+    required this.photo,
+    required this.children,
+    this.title = '',
+    this.action,
+    this.bottom,
+    this.onRefresh,
+  });
+
+  static const ratio = 1.15;
+
+  final Widget photo;
+  final List<Widget> children;
+  final String title;
+  final Widget? action, bottom;
+  final Future<void> Function()? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      children: [
+        AspectRatio(
+          aspectRatio: ratio,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              photo,
+              const Fade(top: true),
+              Align(
+                alignment: Alignment.topCenter,
+                child: SafeArea(
+                  bottom: false,
+                  child: SizedBox(
+                    height: 64,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 4),
+                        const BackIcon(color: Colors.white),
+                        Expanded(
+                          child: Text(title, style: t16b.copyWith(color: Colors.white)),
+                        ),
+                        ?action,
+                        const SizedBox(width: 12),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        ),
+      ],
+    );
+    return AnnotatedRegion(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        body: Column(
+          children: [
+            Expanded(
+              child: onRefresh == null
+                  ? list
+                  : RefreshIndicator(onRefresh: onRefresh!, child: list),
+            ),
+            if (bottom != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                decoration: const BoxDecoration(
+                  border: Border(top: BorderSide(color: lineColor)),
+                ),
+                child: SafeArea(top: false, child: bottom!),
+              ),
+          ],
         ),
       ),
     );
   }
+}
+
+/// The tag as the server will draw it, for a photo that is still on this phone.
+class Geotag extends StatelessWidget {
+  const Geotag(this.lines, {super.key});
+
+  final List<String> lines;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: const Color(0xe017191d),
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, line) in lines.indexed)
+          Text(
+            line,
+            style: t14.copyWith(color: Colors.white, fontWeight: i == 0 ? FontWeight.bold : null),
+          ),
+      ],
+    ),
+  );
+}
+
+/// Quiet grey block for a note or a group of facts.
+class Panel extends StatelessWidget {
+  const Panel({super.key, required this.child, this.color = page});
+
+  final Widget child;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(color: color, borderRadius: radius),
+    child: child,
+  );
 }
 
 /// A message in the middle of an empty screen, with one way forward.

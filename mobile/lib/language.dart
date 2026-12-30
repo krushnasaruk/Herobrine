@@ -3,6 +3,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const languages = {'mr': 'मराठी', 'hi': 'हिन्दी', 'en': 'English'};
 
+/// The phone's language if the app speaks it, until the user chooses one.
+String phoneLanguage() {
+  final code = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+  return languages.containsKey(code) ? code : 'en';
+}
+
 class LanguagePreference extends ValueNotifier<String?> {
   LanguagePreference() : super(null);
 
@@ -654,4 +660,249 @@ const _translations = <String, ({String mr, String hi})>{
     mr: 'जिल्हा महिला सहाय्य कक्ष',
     hi: 'ज़िला महिला सहायता प्रकोष्ठ',
   ),
+  'A supervisor checks it': (mr: 'पर्यवेक्षक तपासतात', hi: 'पर्यवेक्षक जाँचते हैं'),
+  'A supervisor checks it, then the citizen confirms. The case stays open until then.': (
+    mr: 'पर्यवेक्षक तपासतात, मग नागरिक खात्री करतात. तोपर्यंत तक्रार उघडी राहते.',
+    hi: 'पर्यवेक्षक जाँचते हैं, फिर नागरिक पुष्टि करते हैं। तब तक शिकायत खुली रहती है।',
+  ),
+  'A supervisor compares it with the photo of the citizen.': (
+    mr: 'पर्यवेक्षक तो नागरिकाच्या फोटोशी ताडून पाहतात.',
+    hi: 'पर्यवेक्षक इसकी तुलना नागरिक की फ़ोटो से करते हैं।',
+  ),
+  'Administrator': (mr: 'प्रशासक', hi: 'प्रशासक'),
+  'All departments': (mr: 'सर्व विभाग', hi: 'सभी विभाग'),
+  'All open': (mr: 'सर्व उघड्या', hi: 'सभी खुली'),
+  'Already decided': (mr: 'आधीच निर्णय झाला', hi: 'निर्णय हो चुका है'),
+  'Another supervisor was faster, or the work was sent again.': (
+    mr: 'दुसऱ्या पर्यवेक्षकाने आधी निर्णय दिला, किंवा काम पुन्हा पाठवले गेले.',
+    hi: 'किसी और पर्यवेक्षक ने पहले निर्णय दिया, या काम दोबारा भेजा गया।',
+  ),
+  'Approve, ask the citizen': (
+    mr: 'मंजूर करा, नागरिकाला विचारा',
+    hi: 'मंज़ूर करें, नागरिक से पूछें',
+  ),
+  'Ask the citizen a question': (mr: 'नागरिकाला प्रश्न विचारा', hi: 'नागरिक से सवाल पूछें'),
+  'Automatic check, only a hint': (
+    mr: 'आपोआप तपासणी, फक्त संकेत',
+    hi: 'स्वचालित जाँच, सिर्फ़ एक संकेत',
+  ),
+  'Back to my work': (mr: 'माझ्या कामाकडे परत', hi: 'मेरे काम पर वापस'),
+  'Check the work': (mr: 'काम तपासा', hi: 'काम जाँचें'),
+  'Choose another place': (mr: 'दुसरे ठिकाण निवडा', hi: 'दूसरी जगह चुनें'),
+  'Choose it below. Only places in Nanded district are listed.': (
+    mr: 'खाली निवडा. यादीत फक्त नांदेड जिल्ह्यातील ठिकाणे आहेत.',
+    hi: 'नीचे से चुनें। सूची में सिर्फ़ नांदेड़ ज़िले की जगहें हैं।',
+  ),
+  'Completed': (mr: 'पूर्ण झाले', hi: 'पूरा हुआ'),
+  'Confidential. Do not talk about this case with neighbours.': (
+    mr: 'गोपनीय. या तक्रारीबद्दल शेजाऱ्यांशी बोलू नका.',
+    hi: 'गोपनीय। इस शिकायत के बारे में पड़ोसियों से बात न करें।',
+  ),
+  'Confirmed by the person who reported it': (
+    mr: 'तक्रारदाराने खात्री केली',
+    hi: 'शिकायत करने वाले ने पुष्टि की',
+  ),
+  'Confirmed by the person who reported it. Prototype with sample data.': (
+    mr: 'तक्रारदाराने खात्री केली. नमुना माहितीसह प्रारूप.',
+    hi: 'शिकायत करने वाले ने पुष्टि की। नमूना डेटा वाला प्रोटोटाइप।',
+  ),
+  'Could not share. Try again.': (
+    mr: 'शेअर करता आले नाही. पुन्हा प्रयत्न करा.',
+    hi: 'साझा नहीं हो सका। फिर कोशिश करें।',
+  ),
+  'Department sign in': (mr: 'विभाग साइन इन', hi: 'विभाग साइन इन'),
+  'Directions to the reported place': (
+    mr: 'तक्रारीच्या ठिकाणाचा रस्ता',
+    hi: 'शिकायत की जगह का रास्ता',
+  ),
+  'Distance': (mr: 'अंतर', hi: 'दूरी'),
+  'Do these first': (mr: 'ही आधी करा', hi: 'पहले ये करें'),
+  'Due this week': (mr: 'या आठवड्यात मुदत', hi: 'इस हफ़्ते की समय-सीमा'),
+  'Due today': (mr: 'मुदत आज', hi: 'समय-सीमा आज'),
+  'Due tomorrow': (mr: 'मुदत उद्या', hi: 'समय-सीमा कल'),
+  'Due {}': (mr: 'मुदत {}', hi: 'समय-सीमा {}'),
+  'Enter your username and password.': (
+    mr: 'वापरकर्तानाव आणि पासवर्ड लिहा.',
+    hi: 'यूज़रनेम और पासवर्ड लिखें।',
+  ),
+  'Finding your village…': (mr: 'तुमचे गाव शोधत आहे…', hi: 'आपका गाँव खोज रहे हैं…'),
+  'Fixed in {}': (mr: '{} दुरुस्त', hi: '{} में ठीक हुआ'),
+  'Fixed near you': (mr: 'तुमच्या जवळ दुरुस्त', hi: 'आपके पास ठीक हुआ'),
+  'Fixed this month': (mr: 'या महिन्यात दुरुस्त', hi: 'इस महीने ठीक हुईं'),
+  "For officers and supervisors. You see only your own department's cases.": (
+    mr: 'अधिकारी आणि पर्यवेक्षकांसाठी. तुम्हाला फक्त तुमच्या विभागाच्या तक्रारी दिसतात.',
+    hi: 'अधिकारियों और पर्यवेक्षकों के लिए। आपको सिर्फ़ अपने विभाग की शिकायतें दिखती हैं।',
+  ),
+  'Go and look first. Your answer helps the officer.': (
+    mr: 'आधी जाऊन पहा. तुमच्या उत्तराची अधिकाऱ्यांना मदत होते.',
+    hi: 'पहले जाकर देखें। आपके जवाब से अधिकारी को मदद मिलती है।',
+  ),
+  'Go within {} m of the reported photo. The camera opens there.': (
+    mr: 'तक्रारीच्या फोटोपासून {} मीटरच्या आत जा. तिथे कॅमेरा उघडतो.',
+    hi: 'शिकायत की फ़ोटो से {} मीटर के अंदर जाएँ। कैमरा वहाँ खुलेगा।',
+  ),
+  'Handle complaints of my department': (
+    mr: 'माझ्या विभागाच्या तक्रारी हाताळा',
+    hi: 'अपने विभाग की शिकायतें संभालें',
+  ),
+  'I am a citizen': (mr: 'मी नागरिक आहे', hi: 'मैं नागरिक हूँ'),
+  'I am an officer': (mr: 'मी अधिकारी आहे', hi: 'मैं अधिकारी हूँ'),
+  'Is it really fixed?': (mr: 'खरंच दुरुस्त झाले का?', hi: 'क्या सच में ठीक हुआ?'),
+  'Is the finished work clear?': (
+    mr: 'पूर्ण झालेले काम स्पष्ट दिसते का?',
+    hi: 'क्या पूरा हुआ काम साफ़ दिख रहा है?',
+  ),
+  'Neighbours may see the completed photo': (
+    mr: 'शेजारी पूर्ण कामाचा फोटो पाहू शकतात',
+    hi: 'पड़ोसी पूरे काम की फ़ोटो देख सकते हैं',
+  ),
+  'It shows no faces, number plates or documents.': (
+    mr: 'त्यात चेहरे, वाहन क्रमांक किंवा कागदपत्रे दिसत नाहीत.',
+    hi: 'इसमें चेहरे, गाड़ी के नंबर या दस्तावेज़ नहीं दिखते।',
+  ),
+  'Look at both photos yourself.': (mr: 'दोन्ही फोटो स्वतः पहा.', hi: 'दोनों फ़ोटो ख़ुद देखें।'),
+  'Most supported': (mr: 'सर्वाधिक समर्थन', hi: 'सबसे ज़्यादा समर्थन'),
+  'My work': (mr: 'माझे काम', hi: 'मेरा काम'),
+  'Neighbours': (mr: 'शेजारी', hi: 'पड़ोसी'),
+  'Neighbours see the photo if you share the complaint, with the village and date only. Officers also see the exact place.':
+      (
+        mr: 'तक्रार शेअर केल्यास शेजाऱ्यांना फोटो दिसतो, त्यावर फक्त गाव आणि तारीख असते. अधिकाऱ्यांना नेमके ठिकाणही दिसते.',
+        hi: 'शिकायत साझा करने पर पड़ोसियों को फ़ोटो दिखती है, उस पर सिर्फ़ गाँव और तारीख़ होती है। अधिकारियों को सही जगह भी दिखती है।',
+      ),
+  'No open cases. Well done.': (
+    mr: 'उघड्या तक्रारी नाहीत. छान काम.',
+    hi: 'कोई खुली शिकायत नहीं। बहुत बढ़िया।',
+  ),
+  'No photo': (mr: 'फोटो नाही', hi: 'फ़ोटो नहीं'),
+  'No place to compare': (mr: 'तुलनेसाठी ठिकाण नाही', hi: 'तुलना के लिए जगह नहीं'),
+  'Not fixed': (mr: 'दुरुस्त नाही', hi: 'ठीक नहीं हुआ'),
+  'Not the same person who did the work': (
+    mr: 'काम करणारी व्यक्ती नाही',
+    hi: 'काम करने वाला व्यक्ति नहीं',
+  ),
+  'Nothing is confirmed as fixed yet.': (
+    mr: 'अजून काहीही दुरुस्त झाल्याची खात्री नाही.',
+    hi: 'अभी तक कुछ भी ठीक होने की पुष्टि नहीं हुई।',
+  ),
+  'Nothing is waiting here now.': (
+    mr: 'इथे आता काहीही बाकी नाही.',
+    hi: 'यहाँ अभी कुछ बाकी नहीं है।',
+  ),
+  'Nothing waits for your check.': (
+    mr: 'तुमच्या तपासणीसाठी काहीही बाकी नाही.',
+    hi: 'आपकी जाँच के लिए कुछ बाकी नहीं है।',
+  ),
+  'Officer': (mr: 'अधिकारी', hi: 'अधिकारी'),
+  'Officer note': (mr: 'अधिकाऱ्यांची नोंद', hi: 'अधिकारी की टिप्पणी'),
+  'Only then is the case resolved': (
+    mr: 'त्यानंतरच तक्रार निकाली निघते',
+    hi: 'उसके बाद ही शिकायत का समाधान होता है',
+  ),
+  'Open directions': (mr: 'रस्ता दाखवा', hi: 'रास्ता दिखाएँ'),
+  'Overdue': (mr: 'मुदत संपली', hi: 'समय-सीमा पार'),
+  'Overdue by {}': (mr: 'मुदत संपून {}', hi: 'समय-सीमा पार हुए {}'),
+  'Photo of the finished work': (mr: 'पूर्ण झालेल्या कामाचा फोटो', hi: 'पूरे हुए काम की फ़ोटो'),
+  'Place not stored': (mr: 'ठिकाण नोंदवलेले नाही', hi: 'जगह दर्ज नहीं है'),
+  'Question sent.': (mr: 'प्रश्न पाठवला.', hi: 'सवाल भेज दिया गया।'),
+  'Report problems and vote': (mr: 'समस्या कळवा आणि मत द्या', hi: 'समस्याएँ बताएँ और वोट दें'),
+  'Reported photo': (mr: 'तक्रारीचा फोटो', hi: 'शिकायत की फ़ोटो'),
+  'Role': (mr: 'भूमिका', hi: 'भूमिका'),
+  'See all': (mr: 'सर्व पहा', hi: 'सब देखें'),
+  'Send back to the officer': (mr: 'अधिकाऱ्यांकडे परत पाठवा', hi: 'अधिकारी को वापस भेजें'),
+  'Send question': (mr: 'प्रश्न पाठवा', hi: 'सवाल भेजें'),
+  'Sent back to the officer.': (mr: 'अधिकाऱ्यांकडे परत पाठवले.', hi: 'अधिकारी को वापस भेजा गया।'),
+  'Sent for checking': (mr: 'तपासणीसाठी पाठवले', hi: 'जाँच के लिए भेजा गया'),
+  'Share': (mr: 'शेअर करा', hi: 'साझा करें'),
+  'Staff ID': (mr: 'कर्मचारी आयडी', hi: 'कर्मचारी आईडी'),
+  'Staff sign-in is switched off on this server.': (
+    mr: 'या सर्व्हरवर कर्मचारी साइन इन बंद आहे.',
+    hi: 'इस सर्वर पर कर्मचारी साइन इन बंद है।',
+  ),
+  'Staff username': (mr: 'कर्मचारी वापरकर्तानाव', hi: 'कर्मचारी यूज़रनेम'),
+  'Stand where the reported photo was taken. No gallery photos.': (
+    mr: 'तक्रारीचा फोटो जिथे काढला तिथे उभे रहा. गॅलरीतील फोटो चालत नाहीत.',
+    hi: 'वहीं खड़े हों जहाँ शिकायत की फ़ोटो ली गई थी। गैलरी की फ़ोटो नहीं चलेगी।',
+  ),
+  'Start work': (mr: 'काम सुरू करा', hi: 'काम शुरू करें'),
+  'Still waiting': (mr: 'अजून बाकी', hi: 'अभी बाकी'),
+  'Submit as completed': (mr: 'पूर्ण झाले म्हणून पाठवा', hi: 'पूरा हुआ बताकर भेजें'),
+  'Supervisor': (mr: 'पर्यवेक्षक', hi: 'पर्यवेक्षक'),
+  'Taken {} from the reported photo': (
+    mr: 'तक्रारीच्या फोटोपासून {} वर काढला',
+    hi: 'शिकायत की फ़ोटो से {} पर ली गई',
+  ),
+  'TakrarSetu for staff': (mr: 'कर्मचाऱ्यांसाठी तक्रारसेतू', hi: 'कर्मचारियों के लिए तक्रारसेतु'),
+  'The citizen confirms the fix': (
+    mr: 'नागरिक दुरुस्तीची खात्री करतात',
+    hi: 'नागरिक मरम्मत की पुष्टि करते हैं',
+  ),
+  'The citizen is asked now.': (mr: 'आता नागरिकाला विचारले आहे.', hi: 'अब नागरिक से पूछा गया है।'),
+  'The citizen reads this. Do not write names.': (
+    mr: 'हे नागरिक वाचतात. नावे लिहू नका.',
+    hi: 'इसे नागरिक पढ़ते हैं। नाम न लिखें।',
+  ),
+  'The photo shows another place.': (
+    mr: 'फोटो दुसऱ्या ठिकाणाचा आहे.',
+    hi: 'फ़ोटो किसी और जगह की है।',
+  ),
+  'The supervisor sent it back': (mr: 'पर्यवेक्षकांनी परत पाठवले', hi: 'पर्यवेक्षक ने वापस भेजा'),
+  'The username or password is wrong.': (
+    mr: 'वापरकर्तानाव किंवा पासवर्ड चुकीचा आहे.',
+    hi: 'यूज़रनेम या पासवर्ड ग़लत है।',
+  ),
+  'This complaint has no photo with a place. The supervisor cannot compare the position.': (
+    mr: 'या तक्रारीत ठिकाणासह फोटो नाही. पर्यवेक्षक ठिकाणाची तुलना करू शकत नाहीत.',
+    hi: 'इस शिकायत में जगह वाली फ़ोटो नहीं है। पर्यवेक्षक जगह की तुलना नहीं कर सकते।',
+  ),
+  'This is a hint for the officer. Only the person who reported it can confirm the fix.': (
+    mr: 'हा अधिकाऱ्यांसाठी संकेत आहे. दुरुस्तीची खात्री फक्त तक्रारदार करू शकतात.',
+    hi: 'यह अधिकारी के लिए एक संकेत है। मरम्मत की पुष्टि सिर्फ़ शिकायत करने वाला कर सकता है।',
+  ),
+  'This week': (mr: 'या आठवड्यात', hi: 'इस हफ़्ते'),
+  'To check': (mr: 'तपासायचे', hi: 'जाँचना है'),
+  'Usual time to fix': (mr: 'दुरुस्तीचा नेहमीचा वेळ', hi: 'ठीक होने का आम समय'),
+  'Usual time: not enough data': (
+    mr: 'नेहमीचा वेळ: पुरेशी माहिती नाही',
+    hi: 'आम समय: पर्याप्त जानकारी नहीं',
+  ),
+  'We could not find your village': (mr: 'तुमचे गाव सापडले नाही', hi: 'आपका गाँव नहीं मिला'),
+  'What did you check?': (mr: 'तुम्ही काय तपासले?', hi: 'आपने क्या जाँचा?'),
+  'What must be changed?': (mr: 'काय बदलायला हवे?', hi: 'क्या बदलना चाहिए?'),
+  'What was done?': (mr: 'काय काम केले?', hi: 'क्या काम किया गया?'),
+  'Work': (mr: 'काम', hi: 'काम'),
+  'Work is finished: take photo': (mr: 'काम पूर्ण: फोटो घ्या', hi: 'काम पूरा: फ़ोटो लें'),
+  'Yes, fixed': (mr: 'होय, दुरुस्त', hi: 'हाँ, ठीक हुआ'),
+  'You and {} neighbours supported this': (
+    mr: 'तुम्ही आणि {} शेजाऱ्यांनी समर्थन दिले',
+    hi: 'आपने और {} पड़ोसियों ने समर्थन दिया',
+  ),
+  'You are at the place': (mr: 'तुम्ही ठिकाणी आहात', hi: 'आप सही जगह पर हैं'),
+  'You are too far away': (mr: 'तुम्ही खूप दूर आहात', hi: 'आप बहुत दूर हैं'),
+  'You decide. Their answers are only a hint.': (
+    mr: 'निर्णय तुमचा. त्यांची उत्तरे फक्त संकेत आहेत.',
+    hi: 'फ़ैसला आपका है। उनके जवाब सिर्फ़ संकेत हैं।',
+  ),
+  'You seem to be in': (mr: 'तुम्ही इथे आहात असे दिसते', hi: 'लगता है आप यहाँ हैं'),
+  'You sent this work, so another supervisor must check it.': (
+    mr: 'हे काम तुम्ही पाठवले, म्हणून दुसऱ्या पर्यवेक्षकांनी तपासले पाहिजे.',
+    hi: 'यह काम आपने भेजा है, इसलिए किसी और पर्यवेक्षक को जाँचना होगा।',
+  ),
+  'You submitted the photo': (mr: 'तुम्ही फोटो पाठवला', hi: 'आपने फ़ोटो भेजी'),
+  'You supported this': (mr: 'तुम्ही समर्थन दिले', hi: 'आपने समर्थन दिया'),
+  'Your phone looked up the name. We do not save your position.': (
+    mr: 'नाव तुमच्या फोनने शोधले. आम्ही तुमचे स्थान जतन करत नाही.',
+    hi: 'नाम आपके फ़ोन ने खोजा। हम आपकी लोकेशन सहेजते नहीं हैं।',
+  ),
+  '{} apart, limit 100 m': (mr: '{} अंतर, मर्यादा 100 मी', hi: '{} की दूरी, सीमा 100 मी'),
+  '{} days': (mr: '{} दिवस', hi: '{} दिन'),
+  '{} fixed': (mr: '{} दुरुस्त', hi: '{} ठीक हुईं'),
+  '{} from the reported photo': (mr: 'तक्रारीच्या फोटोपासून {}', hi: 'शिकायत की फ़ोटो से {}'),
+  '{} neighbours supported this': (
+    mr: '{} शेजाऱ्यांनी समर्थन दिले',
+    hi: '{} पड़ोसियों ने समर्थन दिया',
+  ),
+  '{} new': (mr: '{} नवीन', hi: '{} नई'),
+  '{} say fixed': (mr: '{} म्हणतात दुरुस्त', hi: '{} कहते हैं ठीक हुआ'),
+  '{} say not fixed': (mr: '{} म्हणतात दुरुस्त नाही', hi: '{} कहते हैं ठीक नहीं हुआ'),
+  '{} still waiting': (mr: '{} अजून बाकी', hi: '{} अभी बाकी'),
 };

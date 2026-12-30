@@ -35,6 +35,7 @@ from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType, CanonicalRole, ComplaintStatus, Role
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 
 router = APIRouter(tags=["hierarchy_assignment_feedback_public"])
@@ -148,7 +149,7 @@ async def deterministic_auto_assign(
     request: Request,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(Role.SUPERVISOR)),
     ],
     workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
@@ -158,7 +159,9 @@ async def deterministic_auto_assign(
     container = get_container(request)
     db = container.database_manager
     async with container.transaction_manager.transaction():
-        record = await workflow.enforce_complaint_department_scope(actor, complaint_id, lock=True)
+        record = await workflow.enforce_complaint_department_scope(
+            actor, complaint_id, lock=True, action=ComplaintAccessAction.MANAGE
+        )
         cid = record.complaint_id
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError("Closed complaints cannot be reassigned without reopening.")

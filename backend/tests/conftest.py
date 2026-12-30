@@ -58,7 +58,7 @@ from app.interfaces.auth import AuthVerifier
 from app.interfaces.database import DatabaseHealthResult, DatabaseProbe
 from app.interfaces.work_orders import WebhookDispatcher
 from app.main import create_app
-from app.models.enums import HealthStatus, NotificationChannel
+from app.models.enums import Channel, HealthStatus, NotificationChannel
 from app.notifications.channels import (
     EmailNotificationSender,
     ExternalNotificationSender,
@@ -410,12 +410,22 @@ def make_test_container(
         bot_token=settings.telegram_bot_token,
     )
     whatsapp_handler = WhatsAppUpdateHandler(
+        conversation=TelegramUpdateHandler(
+            complaint_service=complaint_service,
+            conversation_store=whatsapp_conversation_store,
+            clock=resolved_clock,
+            settings=settings,
+            ai_triage_service=ai_triage_service,
+            intake_service=intake_service,
+            channel=Channel.WHATSAPP,
+        ),
         intake_service=intake_service,
         conversation_store=whatsapp_conversation_store,
         webhook_repo=webhook_event_repository,
         notification_repo=notification_repository,
         clock=resolved_clock,
         settings=settings,
+        transport=whatsapp_transport,
     )
     whatsapp_adapter = WhatsAppCloudAdapter(
         handler=whatsapp_handler,

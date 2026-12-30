@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid5
 
-from app.ai.photo_comparison import compare_repair_photos
+from app.ai.photo_comparison import CHECKED_PHOTO_SIDE, compare_repair_photos
 from app.ai.providers.base import AIModelProvider
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationAppError
 from app.core.logging import request_id_var
-from app.core.photos import clean_photo
+from app.core.photos import clean_photo, shrink_photo
 from app.core.security import ActorContext
 from app.database.engine import DatabaseManager
 from app.infrastructure.postgres_execution_repository import PostgreSQLExecutionRepository
@@ -30,6 +30,7 @@ from app.models.execution import (
     ExecutionWorkspace,
     LocationSource,
     PendingReviewPage,
+    PhotoCapture,
     ProofState,
     ResolutionReview,
     SubmitResolutionReview,
@@ -50,6 +51,7 @@ from app.services.evidence_assessment import (
     has_detail,
     is_crop_of_other,
     is_near_copy,
+    metres_between,
 )
 from app.services.policy_service import PolicyService
 
@@ -64,6 +66,10 @@ _FILE_SIGNATURES = {
 _REVIEW_ROLES = {CanonicalRole.LOCAL_SUPERVISOR}
 _STAFF_ROLES = _REVIEW_ROLES | {CanonicalRole.LOCAL_OFFICER}
 _OPEN_FOR_WORK = {ComplaintStatus.UNDER_REVIEW, ComplaintStatus.REOPENED}
+# The completion photo must come from the place of the citizen's photo.
+MAX_COMPLETION_DISTANCE_M = 100.0
+MAX_COMPLETION_ACCURACY_M = 50.0
+_INDIA = timezone(timedelta(hours=5, minutes=30))
 _BLOCKING_METADATA_WARNINGS = frozenset(
     {
         "unclear_photo",
@@ -120,14 +126,16 @@ class ComplaintExecutionService:
         complaint_id: str,
         *,
         action: ComplaintAccessAction,
+        posted_only: bool = False,
     ) -> ComplaintRecord:
         if actor.canonical_role not in _STAFF_ROLES:
             raise AuthorizationError("Only authorized complaint staff can access evidence.")
         record = await self._workflow.enforce_complaint_department_scope(actor, complaint_id)
         located = record.administrative_unit_id is not None or record.assigned_office_id is not None
         # A posting limits its holder to that area. Department staff without one are limited by the
-        # department check above, as for every other action on the same complaint.
-        if located and await self._authorization.has_posting(actor):
+        # department check above, as for every other action on the same complaint. Work sent from
+        # the field needs a posting (`posted_only`).
+        if located and (posted_only or await self._authorization.has_posting(actor)):
             await self._authorization.enforce_complaint_access(
                 actor,
                 action=action,
@@ -213,6 +221,9 @@ class ComplaintExecutionService:
         work_performed: str | None = None,
         completion_at: datetime | None = None,
         work_order_id: UUID | None = None,
+        capture: PhotoCapture | None = None,
+        distance_m: float | None = None,
+        provenance: str | None = None,
     ) -> EvidenceItem:
         if (
             not filename
@@ -251,6 +262,22 @@ class ComplaintExecutionService:
                 "policy_version": effective_runtime.version if effective_runtime else None,
             }
         )
+        if capture is not None:
+            taken = capture.captured_at.astimezone(_INDIA)
+            verification = verification.model_copy(
+                update={
+                    "capture": capture,
+                    "distance_m": distance_m,
+                    "claimed_location": f"{capture.latitude:.5f},{capture.longitude:.5f}",
+                    "claimed_capture_time": f"{taken:%Y:%m:%d %H:%M:%S}",
+                    "provenance": provenance or verification.provenance,
+                    # The app's camera reads the phone's position while it takes the photo.
+                    "device_location": f"{capture.latitude:.5f},{capture.longitude:.5f}",
+                    "device_location_accuracy_m": capture.accuracy_m,
+                    "device_captured_at": capture.captured_at,
+                    "location_source": "device_only",
+                }
+            )
         async with self._db.transaction():
             await self._repo.lock_complaint(complaint_id)
             record = await self.authorize(actor, complaint_id, action=ComplaintAccessAction.MANAGE)
@@ -426,9 +453,16 @@ class ComplaintExecutionService:
         *,
         complaint_id: str,
         review_id: UUID,
+        safe: bool,
+        max_side: int | None = None,
     ) -> None:
-        """Publish an EXIF-stripped completion image if complaint is public and non-protected."""
-        if await self._workflow.is_protected_case(complaint_id):
+        """Show neighbours the photo of this fix, or none.
+
+        `safe` means that someone checked it for faces, number plates and documents. A photo of an
+        earlier fix never stays. `max_side` keeps it no sharper than the copy that was checked.
+        """
+        await self._repo.withdraw_completion_photo(complaint_id)
+        if not safe or await self._workflow.is_protected_case(complaint_id):
             return
         items = await self._repo.list_evidence(complaint_id)
         after = self._latest_after(items)
@@ -440,6 +474,8 @@ class ComplaintExecutionService:
         _, raw_bytes, _ = loaded
         try:
             stripped = await asyncio.to_thread(clean_photo, raw_bytes)
+            if max_side is not None:
+                stripped = await asyncio.to_thread(shrink_photo, stripped, max_side)
         except ValidationAppError:
             return
         await self._repo.publish_completion_photo(
@@ -596,11 +632,90 @@ class ComplaintExecutionService:
                     approved_review_id=review_id,
                     approved_by_id="system:deterministic_policy",
                 )
+                seen = checks.comparison if checks is not None else None
                 await self._publish_safe_completion_photo(
                     complaint_id=complaint_id,
                     review_id=review_id,
+                    safe=seen is not None and seen.private_details_visible == "no",
+                    max_side=CHECKED_PHOTO_SIDE,
                 )
             return review
+
+    async def complete(
+        self,
+        actor: ActorContext,
+        complaint_id: str,
+        operation_id: UUID,
+        photo: bytes,
+        capture: PhotoCapture,
+        payload: SubmitResolutionReview,
+    ) -> ResolutionReview:
+        """Send a photo of the finished work, taken at the place of the complaint, for checking."""
+        async with self._db.read_session():
+            record = await self.authorize(
+                actor, complaint_id, action=ComplaintAccessAction.MANAGE, posted_only=True
+            )
+            known = await self._repo.get_review(complaint_id, operation_id)
+            reported = await self._repo.app_photo(complaint_id)
+            has_before = any(
+                item.role == "repair_before"
+                for item in await self._repo.list_evidence(complaint_id)
+            )
+        # A lost answer is sent again; submit() returns the same review for it.
+        if known is None:
+            if record.status not in _OPEN_FOR_WORK:
+                raise ConflictError("Start work on the complaint before you finish it.")
+            if capture.accuracy_m > MAX_COMPLETION_ACCURACY_M:
+                raise ValidationAppError(
+                    "The location is not exact enough. Wait for a better signal.",
+                    code="location_not_exact",
+                )
+            if capture.captured_at < record.created_at:
+                raise ValidationAppError(
+                    "This photo is older than the complaint. Take a new one.",
+                    code="invalid_photo_time",
+                )
+            distance = None
+            if reported is not None:
+                origin = reported[1]
+                distance = round(
+                    metres_between(
+                        (origin.latitude, origin.longitude), (capture.latitude, capture.longitude)
+                    ),
+                    1,
+                )
+                if distance > MAX_COMPLETION_DISTANCE_M:
+                    raise ValidationAppError(
+                        f"This photo was taken {distance:.0f} m from the reported place. "
+                        f"Go within {MAX_COMPLETION_DISTANCE_M:.0f} m and take it again.",
+                        code="too_far_from_report",
+                        details={"distance_m": distance, "limit_m": MAX_COMPLETION_DISTANCE_M},
+                    )
+                if not has_before:
+                    await self.upload(
+                        actor,
+                        complaint_id,
+                        uuid5(operation_id, "reported"),
+                        "reported.jpg",
+                        "image/jpeg",
+                        reported[0],
+                        "repair_before",
+                        capture=origin,
+                        provenance="citizen_app_camera",
+                    )
+            await self.upload(
+                actor,
+                complaint_id,
+                uuid5(operation_id, "completed"),
+                "completed.jpg",
+                "image/jpeg",
+                photo,
+                "repair_after",
+                capture=capture,
+                distance_m=distance,
+                provenance="staff_app_camera",
+            )
+        return await self.submit(actor, complaint_id, operation_id, payload)
 
     async def decide(
         self,
@@ -658,6 +773,7 @@ class ComplaintExecutionService:
                 await self._publish_safe_completion_photo(
                     complaint_id=complaint_id,
                     review_id=review_id,
+                    safe=payload.photo_may_be_public,
                 )
             return updated
 

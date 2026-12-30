@@ -702,6 +702,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
     )
     work_tasks = WorkOrderWorkflow(database_manager, clock) if database_manager else None
     complaint_workflow_service = ComplaintWorkflowService(
+        legacy_department_access=settings.allows_legacy_department_access,
         complaint_repository=complaint_repository,
         communication_repository=communication_repository,
         audit_sink=audit_sink,
@@ -826,6 +827,16 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         else None
     )
     whatsapp_handler = WhatsAppUpdateHandler(
+        conversation=TelegramUpdateHandler(
+            complaint_service=complaint_service,
+            conversation_store=whatsapp_conversation_store,
+            clock=clock,
+            settings=settings,
+            ai_triage_service=ai_triage_service,
+            intake_service=intake_service,
+            proof_service=incident_proof_service,
+            channel=Channel.WHATSAPP,
+        ),
         intake_service=intake_service,
         conversation_store=whatsapp_conversation_store,
         webhook_repo=webhook_event_repository,
@@ -833,6 +844,8 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         clock=clock,
         settings=settings,
         verified_drafts=verified_whatsapp_drafts,
+        transport=whatsapp_transport,
+        stt_provider=stt_provider,
     )
     whatsapp_adapter = WhatsAppCloudAdapter(
         handler=whatsapp_handler,

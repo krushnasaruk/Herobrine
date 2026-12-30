@@ -866,7 +866,7 @@ export default function ComplaintDetailWorkspacePage() {
                 path={executionPath}
                 token={session.accessToken}
                 actorId={session.actorId}
-                canReview={session.role === "supervisor" || session.role === "admin"}
+                canReview={session.role === "supervisor"}
                 canUpload={["awaiting_review", "under_review", "reopened"].includes(detail.status)}
                 onChange={loadDetail}
                 onUnauthorized={logout}
@@ -888,7 +888,7 @@ export default function ComplaintDetailWorkspacePage() {
 
             <section className="text-[14px] leading-6">
               <SectionTitle>Assignment and work orders</SectionTitle>
-              <form
+              {session?.role !== "admin" && <form
                 className="mt-3 space-y-3 rounded-control border border-brand-100 p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -939,7 +939,7 @@ export default function ComplaintDetailWorkspacePage() {
                   placeholder="Field instructions"
                   className="input text-[13px]"
                 />
-                {(session?.role === "supervisor" || session?.role === "admin") && (
+                {session?.role === "supervisor" && (
                   <label className="block">
                     Task department
                     <select className="input" value={woDepartment}
@@ -967,7 +967,7 @@ export default function ComplaintDetailWorkspacePage() {
                 <button type="submit" disabled={submitting} className="btn btn-primary w-full">
                   {submitting ? "Dispatching…" : "Dispatch work order"}
                 </button>
-              </form>
+              </form>}
               {workOrders.length > 0 && (
                 <ul className="mt-3 space-y-2 text-[14px]">
                   {workOrders.map((wo) => (
@@ -984,7 +984,7 @@ export default function ComplaintDetailWorkspacePage() {
                         {wo.task_state?.transfer_frozen && " · Senior intervention required (transfer frozen)"}
                       </div>
                       {wo.task_state && !["blocked", "completed", "cancelled"].includes(wo.task_state.status)
-                        && (session?.role === "supervisor" || session?.role === "admin") && (
+                        && session?.role === "supervisor" && (
                           <form className="mt-2 space-y-2" onSubmit={(event) => {
                             event.preventDefault();
                             const form = new FormData(event.currentTarget);
@@ -1003,7 +1003,7 @@ export default function ComplaintDetailWorkspacePage() {
                         )}
                       {wo.task_state && !wo.task_state.transfer_frozen
                         && !["completed", "cancelled"].includes(wo.task_state.status)
-                        && (session?.role === "supervisor" || session?.role === "admin") && (
+                        && session?.role === "supervisor" && (
                           <form className="mt-2 space-y-2 border-t border-brand-100 pt-2" onSubmit={(event) => {
                             event.preventDefault();
                             const form = new FormData(event.currentTarget);
@@ -1058,9 +1058,10 @@ export default function ComplaintDetailWorkspacePage() {
               )}
             </section>
 
-            <section>
+            {/* An administrator may look at a case. Only its officers and supervisors act on it. */}
+            {session?.role !== "admin" && (<section>
               <SectionTitle>Other actions</SectionTitle>
-              {(session?.role === "supervisor" || session?.role === "admin") && (
+              {session?.role === "supervisor" && (
                 <div className="mt-3 mb-4">
                   <button
                     type="button"
@@ -1320,7 +1321,7 @@ export default function ComplaintDetailWorkspacePage() {
                   </form>
                 </Disclosure>
               </div>
-            </section>
+            </section>)}
           </div>
         </div>
         </div>

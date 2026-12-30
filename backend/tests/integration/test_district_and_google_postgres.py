@@ -217,4 +217,4 @@ async def test_whatsapp_setup_names_settings_but_never_values(pg_uri: str) -> No
 
 def test_there_is_one_migration_head(pg_uri: str) -> None:
     heads = ScriptDirectory.from_config(_alembic(pg_uri)).get_heads()
-    assert heads == ["0031_completion_public_photos"]
+    assert heads == ["0032_merge_fix_checks"]

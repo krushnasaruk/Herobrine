@@ -26,6 +26,15 @@ CompletionPolicyDecision = Literal["auto_accepted", "supervisor_review_required"
 BaselineSource = Literal["repair_before", "citizen_original", "none"]
 
 
+class PhotoCapture(BaseModel):
+    """Where and when the app took a photo, as the phone reported it."""
+
+    latitude: float
+    longitude: float
+    accuracy_m: float
+    captured_at: datetime
+
+
 class EvidenceFingerprint(BaseModel):
     schema_version: int = 1
     sha256: str
@@ -47,6 +56,10 @@ class EvidenceFingerprint(BaseModel):
     # Too dark, too bright or too blurred to compare.
     unclear: bool = False
     provenance: str = "authorized_staff_upload"
+    # Set only for photos taken with the app's camera.
+    capture: PhotoCapture | None = None
+    # From the citizen's photo to this one. Empty when the complaint has no photo place.
+    distance_m: float | None = None
 
 
 class EvidenceAssessment(BaseModel):
@@ -130,3 +143,5 @@ class DecideResolutionReview(BaseModel):
 
     decision: ReviewDecision
     remarks: str = Field(min_length=3, max_length=1500)
+    # The supervisor looked: no face, number plate or document. Only then do neighbours see it.
+    photo_may_be_public: bool = False

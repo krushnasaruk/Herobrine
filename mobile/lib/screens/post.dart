@@ -6,12 +6,14 @@ import '../language.dart';
 import '../models.dart';
 import '../state.dart';
 import '../style.dart';
-import 'home.dart';
+import 'fixed.dart';
+import 'share.dart';
+import 'votes.dart';
 
 Future<void> openPost(BuildContext context, String id) =>
     Navigator.push(context, MaterialPageRoute<void>(builder: (_) => PostScreen(id)));
 
-/// One shared complaint with its full text and larger vote buttons.
+/// One shared complaint: its photo, its progress, and what a neighbour can do now.
 class PostScreen extends StatelessWidget {
   const PostScreen(this.id, {super.key});
 
@@ -19,57 +21,101 @@ class PostScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final feed = AppScope.of(context).feed;
+    final app = AppScope.of(context), feed = app.feed;
     return ListenableBuilder(
       listenable: feed,
       builder: (context, _) {
         final post = feed.posts[id];
         if (post == null) return Scaffold(appBar: pageBar(''));
-        return Scaffold(
-          appBar: pageBar(
-            post.areaName,
-            actions: [
-              if (post.hasPhoto && !post.isOwn)
-                TextButton(
+        final children = [
+          Text(context.t(post.title), style: t32),
+          const SizedBox(height: 8),
+          if (post.fixedAt != null) ...[
+            Text(fixedIn(context, post), style: t16b.copyWith(color: good)),
+            Text(supporters(context, post), style: t14),
+            const SizedBox(height: 8),
+          ],
+          SelectableText(post.text, style: t16),
+          const SizedBox(height: 8),
+          Text(context.t('The reporter and the exact place are hidden.'), style: t14),
+          const SizedBox(height: 20),
+          BridgeProgress(post.status, showNames: true),
+          const SizedBox(height: 12),
+          if (post.canCheckFix) ...[
+            const SizedBox(height: 12),
+            _FixCheck(post),
+            const SizedBox(height: 12),
+          ],
+          Fact(context.t('Reported'), day(post.createdAt, locale: context.language)),
+          Fact(
+            context.t('Department'),
+            context.t(post.departmentName ?? 'Not chosen yet'),
+            last: true,
+          ),
+          if (post.fixedAt != null) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => shareCard(
+                context,
+                ShareCard(
+                  intro: context.t('Fixed in {}', '').trim(),
+                  number: days(context, daysBetween(post.createdAt, post.fixedAt!)),
+                  title: context.t(post.title),
+                  area: post.areaName,
+                  note: context.t(
+                    'Confirmed by the person who reported it. Prototype with sample data.',
+                  ),
+                ),
+              ),
+              icon: const AppIcon(Glyph.share, color: brand),
+              label: Text(context.t('Share')),
+            ),
+          ],
+        ];
+        final votes = _VotePanel(post);
+        if (!post.hasPhoto) {
+          return Scaffold(
+            appBar: pageBar(post.areaName),
+            body: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                      children: children,
+                    ),
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                    decoration: const BoxDecoration(
+                      border: Border(top: BorderSide(color: lineColor)),
+                    ),
+                    child: votes,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return PhotoPage(
+          photo: ServerPhoto(
+            '/community/posts/$id/photo',
+            ratio: null,
+            small: false,
+            rounded: false,
+          ),
+          title: post.areaName,
+          action: post.isOwn
+              ? null
+              : TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
                   onPressed: () => _flag(context, post),
                   child: Text(context.t('Flag photo')),
                 ),
-              const SizedBox(width: 8),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: Column(
-              children: [
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                    children: [
-                      Text(context.t(post.title), style: t32),
-                      const SizedBox(height: 12),
-                      if (post.hasPhoto) ...[
-                        ServerPhoto('/community/posts/$id/photo', ratio: 4 / 3),
-                        const SizedBox(height: 16),
-                      ],
-                      SelectableText(post.text, style: t16),
-                      const SizedBox(height: 12),
-                      Text(context.t('The reporter and the exact place are hidden.'), style: t14),
-                      const SizedBox(height: 16),
-                      BridgeProgress(post.status, showNames: true),
-                      const SizedBox(height: 16),
-                      Fact(context.t('Reported'), day(post.createdAt, locale: context.language)),
-                      Fact(
-                        context.t('Department'),
-                        context.t(post.departmentName ?? 'Not chosen yet'),
-                        last: true,
-                      ),
-                    ],
-                  ),
-                ),
-                _VotePanel(post),
-              ],
-            ),
-          ),
+          bottom: votes,
+          children: children,
         );
       },
     );
@@ -105,77 +151,114 @@ class PostScreen extends StatelessWidget {
   }
 }
 
-class _VotePanel extends StatelessWidget {
-  const _VotePanel(this.post);
+/// Asks a neighbour who has seen the place. The answers are a hint and close nothing.
+class _FixCheck extends StatefulWidget {
+  const _FixCheck(this.post);
 
   final Post post;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-    decoration: const BoxDecoration(
-      border: Border(top: BorderSide(color: lineColor)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
-      children: post.canVote
-          ? [
-              Text(context.t('Is this a real problem here?'), style: t20),
-              Row(spacing: 12, children: [_button(context, 1), _button(context, -1)]),
-              Text(
-                context.t(
-                  'Votes help officers choose what to fix first. They never close a complaint.',
-                ),
-                style: t14,
-              ),
-            ]
-          : [
-              Text(
-                '${voteCount(context, post.upvotes, 'upvote')}, ${voteCount(context, post.downvotes, 'downvote')}',
-                style: t20,
-              ),
-              Text(
-                post.isOwn
-                    ? context.t('This is your complaint, so you cannot vote on it.')
-                    : context.t('Voting has ended because the complaint is finished.'),
-                style: t14,
-              ),
-            ],
-    ),
-  );
+  State<_FixCheck> createState() => _FixCheckState();
+}
 
-  Widget _button(BuildContext context, int value) {
-    final chosen = post.myVote == value, up = value == 1;
-    final name = up
-        ? context.t(chosen ? 'Upvoted' : 'Upvote')
-        : context.t(chosen ? 'Downvoted' : 'Downvote');
-    final votes = up ? post.upvotes : post.downvotes;
+class _FixCheckState extends State<_FixCheck> {
+  bool _busy = false;
+
+  Future<void> _answer(bool fixed) async {
+    final post = widget.post;
+    setState(() => _busy = true);
+    final problem = await AppScope.of(context).feed
+        .checkFix(post, post.myFixCheck == fixed ? null : fixed);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (problem != null) showMessage(context, problem);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final post = widget.post;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Text(context.t('Is it really fixed?'), style: t20),
+          Text(context.t('Go and look first. Your answer helps the officer.')),
+          Row(
+            spacing: 12,
+            children: [
+              _button(true, Glyph.check, 'Yes, fixed'),
+              _button(false, Glyph.close, 'Not fixed'),
+            ],
+          ),
+          if (post.fixYes + post.fixNo > 0)
+            Text(fixAnswers(context, post.fixYes, post.fixNo), style: t16b),
+          Text(
+            context.t(
+              'This is a hint for the officer. Only the person who reported it can confirm the fix.',
+            ),
+            style: t14,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _button(bool fixed, Glyph glyph, String name) {
+    final chosen = widget.post.myFixCheck == fixed;
     return Expanded(
       child: Semantics(
         selected: chosen,
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 84),
+            padding: const EdgeInsets.all(8),
             backgroundColor: chosen ? brand : Colors.white,
             foregroundColor: chosen ? Colors.white : ink,
             side: BorderSide(color: chosen ? brand : border),
           ),
-          onPressed: () => castVote(context, post, value),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 8,
+          onPressed: _busy ? null : () => _answer(fixed),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
             children: [
-              AppIcon(
-                up ? Glyph.up : Glyph.downvote,
-                color: chosen ? Colors.white : ink,
-                filled: chosen,
-              ),
-              Flexible(child: OneLine('$name · $votes')),
+              AppIcon(glyph, color: chosen ? Colors.white : ink),
+              OneLine(context.t(name)),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// The neighbours' answers in one line.
+String fixAnswers(BuildContext context, int yes, int no) =>
+    '${context.t('Neighbours')}: ${context.t('{} say fixed', yes)}, ${context.t('{} say not fixed', no)}';
+
+class _VotePanel extends StatelessWidget {
+  const _VotePanel(this.post);
+
+  final Post post;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    spacing: 12,
+    children: [
+      if (post.canVote) Text(context.t('Is this a real problem here?'), style: t20),
+      VoteButtons(post),
+      Text(
+        context.t(
+          post.canVote
+              ? 'Votes help officers choose what to fix first. They never close a complaint.'
+              : post.isOwn
+              ? 'This is your complaint, so you cannot vote on it.'
+              : 'Voting has ended because the complaint is finished.',
+        ),
+        style: t14,
+      ),
+    ],
+  );
 }

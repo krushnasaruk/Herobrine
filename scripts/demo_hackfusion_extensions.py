@@ -318,7 +318,8 @@ class Demo:
                 "prerequisites": prerequisites,
                 "idempotency_key": str(uuid4()),
             }
-            return str(ok(self.client.post(orders, headers=self.admin, json=body))["work_order_id"])
+            created = ok(self.client.post(orders, headers=self.supervisor, json=body))
+            return str(created["work_order_id"])
 
         def act(task: str, headers: dict[str, str], **action: str) -> Response:
             body = {"reason": "Synthetic field decision.", **action}
@@ -326,10 +327,11 @@ class Demo:
                 f"/api/v1/staff/work-orders/{task}", headers=headers, json=body
             )
 
+        reviewer_road = self.auth("demo-reviewer-d001", Role.SUPERVISOR, "d001")
         pipe = create("Repair the pipe under the road", [])
         road = create("Fill the road", [pipe])
         check(
-            act(road, self.supervisor, action="verify").status_code == 409,
+            act(road, reviewer_road, action="verify").status_code == 409,
             "road waits for the pipe",
         )
         receiver = self.auth("demo-supervisor-d002", Role.SUPERVISOR, "d002")
@@ -339,7 +341,6 @@ class Demo:
         check(looped["transfer_frozen"] is True, "sending it back freezes it for a supervisor")
         check(act(pipe, receiver, action="verify").status_code == 403, "nobody verifies own work")
         reviewer_pipe = self.auth("demo-reviewer-d002", Role.SUPERVISOR, "d002")
-        reviewer_road = self.auth("demo-reviewer-d001", Role.SUPERVISOR, "d001")
         ok(act(pipe, reviewer_pipe, action="verify"))
         ok(act(road, reviewer_road, action="verify"))
         check(True, "a separate reviewer verified both tasks in order")

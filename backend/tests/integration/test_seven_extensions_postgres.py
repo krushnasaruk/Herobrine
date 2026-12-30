@@ -116,14 +116,15 @@ def test_demo_staff_own_tasks_loops_and_escalations(
     assert applied.is_success, applied.text
     first, again = _seed(client)
     assert first["staff"] == 2 * first["departments"] >= 4
-    assert first["assignments"] == 19
+    assert first["assignments"] == 83
     assert (again["staff"], again["assignments"]) == (0, 0)
 
     case = _submit(client, "extension-citizen", "Station road, Loha")
     cid = case["complaint_id"]
+    sup_d001 = _headers("DEMO-SUPERVISOR-D001", Role.SUPERVISOR, "d001")
     created = client.post(
         f"/api/v1/staff/complaints/{cid}/work-orders",
-        headers=admin,
+        headers=sup_d001,
         json={
             "title": "Fill the pothole",
             "instructions": "Fill the pothole and level it with the road.",
@@ -133,7 +134,6 @@ def test_demo_staff_own_tasks_loops_and_escalations(
     assert created.status_code == 201, created.text
     assert created.json()["assigned_officer_id"] == "DEMO-OFFICER-D001"
     task = f"/api/v1/staff/work-orders/{created.json()['work_order_id']}"
-    sup_d001 = _headers("DEMO-SUPERVISOR-D001", Role.SUPERVISOR, "d001")
     sup_d002 = _headers("DEMO-SUPERVISOR-D002", Role.SUPERVISOR, "d002")
     move = {"action": "transfer", "department_code": "d002", "reason": "Water comes first."}
     handed = client.patch(task, headers=sup_d001, json=move)

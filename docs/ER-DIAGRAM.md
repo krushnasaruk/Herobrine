@@ -2,7 +2,7 @@
 
 Made from `backend/app/database/tables.py` by `scripts/generate_er_diagram.py`. Do not edit it by hand.
 
-All 51 tables. Each box shows the keys only; the purpose of each table is in [DB-SCHEMA.md](DB-SCHEMA.md). A box without columns belongs to another diagram. Audit records and AI traces name a complaint without a foreign key, so they stay when anything else changes.
+All 52 tables. Each box shows the keys only; the purpose of each table is in [DB-SCHEMA.md](DB-SCHEMA.md). A box without columns belongs to another diagram. Audit records and AI traces name a complaint without a foreign key, so they stay when anything else changes.
 
 ## District, departments and posts
 
@@ -157,6 +157,10 @@ erDiagram
     complaint_completion_photos {
         uuid complaint_id PK, FK
     }
+    complaint_fix_checks {
+        uuid complaint_id PK, FK
+        uuid citizen_id PK, FK
+    }
     complaint_feedback {
         uuid feedback_id PK
         string complaint_id FK, UK
@@ -165,9 +169,11 @@ erDiagram
         biginteger sequence PK
         string complaint_id FK
     }
+    citizen_accounts ||--o{ complaint_fix_checks : citizen_id
     complaints ||--o{ complaint_assignments : complaint_id
     complaints ||--o{ complaint_escalations : complaint_id
     complaints ||--o{ complaint_execution_evidence : complaint_id
+    complaints ||--o{ complaint_fix_checks : complaint_id
     complaints ||--o{ complaint_resolution_reviews : complaint_id
     complaints ||--o{ work_orders : complaint_id
     complaints ||--o| complaint_completion_photos : complaint_id

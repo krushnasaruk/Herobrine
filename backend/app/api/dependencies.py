@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Query, Request
 
 from app.ai.providers.base import AIModelProvider
 from app.ai.services.ai_triage_service import AITriageService
@@ -16,6 +16,7 @@ from app.channels.telegram.conversation import ConversationStore
 from app.channels.telegram.handlers import TelegramUpdateHandler
 from app.core.config import Settings
 from app.core.errors import AuthenticationError, AuthorizationError, ServiceUnavailableError
+from app.core.photos import PhotoView
 from app.core.security import ActorContext, ensure_actor_authorized
 from app.embeddings.providers.base import EmbeddingProvider
 from app.embeddings.services.embedding_service import EmbeddingService
@@ -424,3 +425,12 @@ def require_canonical_roles(*allowed_roles: CanonicalRole) -> Callable[..., Acto
         return actor
 
     return _enforce_canonical_role
+
+
+def get_photo_view(
+    small: Annotated[bool, Query(description="At most 800 px, for lists.")] = False,
+    crop: Annotated[float | None, Query(ge=0.3, le=4, description="Width by height.")] = None,
+    tag: Annotated[bool, Query(description="Draw the geotag on the photo.")] = True,
+) -> PhotoView:
+    """Read how the caller wants to show a photo."""
+    return PhotoView(small=small, crop=crop, tag=tag)

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from alembic import command
 from app.api.container import build_default_container
 from app.core.config import Settings
+from app.core.errors import AuthorizationError
 from app.core.security import ActorContext
 from app.database.url import build_asyncpg_engine_config
 from app.master_data.official_dataset import convert_categories, convert_departments
@@ -405,7 +406,10 @@ async def test_postgres_department_queue_uses_intake_decision_then_assignment(
 
         admin = ActorContext(actor_id="ADM-1", role=Role.ADMIN)
         workflow = container.complaint_workflow_service
-        await workflow.assign_complaint(admin, complaint_id=road, department_code="d002")
+        with pytest.raises(AuthorizationError):
+            await workflow.assign_complaint(admin, complaint_id=road, department_code="d002")
+        supervisor = ActorContext(actor_id="SUP-1", role=Role.SUPERVISOR, department_code="d001")
+        await workflow.assign_complaint(supervisor, complaint_id=road, department_code="d002")
         assert await queue("d002") == {water, road}
         officer = ActorContext(actor_id="OFF-W", role=Role.OFFICER, department_code="d002")
         assert len(await workflow.list_staff_complaints(officer)) == 2

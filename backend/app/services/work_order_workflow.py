@@ -24,7 +24,7 @@ from app.models.enums import CanonicalRole
 from app.schemas.work_orders import ChangeWorkTask, TaskState
 
 _PLAN_LOCK = 811_263_592
-_SUPERVISORS = {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.SYSTEM_ADMIN}
+_SUPERVISORS = {CanonicalRole.LOCAL_SUPERVISOR}
 
 
 class WorkOrderWorkflow:

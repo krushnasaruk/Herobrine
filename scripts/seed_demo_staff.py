@@ -55,6 +55,11 @@ _POSTS = {
         "Synthetic demo area supervisor",
     ),
 }
+# The department accounts of the staff sign-in, for the officers' app. The permission rules know no
+# officer for a whole taluka, so these made-up people hold the supervisor's posting there. Their
+# sign-in still says officer, so they cannot approve work. Escalations take the first name in
+# alphabetical order, which stays AREA_SUPERVISOR.
+FIELD_STAFF = ("OFF-ROADS-01", "OFF-WATER-01", "SUP-ROADS-01", "SUP-WATER-01")
 
 
 async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, int]:
@@ -120,6 +125,20 @@ async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, in
                     "is_primary": kind in {"collectorate", "zilla_parishad"},
                 }
             )
+        duties += [
+            {
+                "user_actor_id": actor,
+                "canonical_role": CanonicalRole.LOCAL_SUPERVISOR.value,
+                "designation": "Synthetic demo field staff",
+                "office_id": office_id,
+                "jurisdiction_unit_id": unit_id,
+                "is_primary": False,
+            }
+            for office_id, kind, unit_id in posts
+            if kind == "bdo_office"
+            for actor in FIELD_STAFF
+            if (actor, office_id) not in held
+        ]
         if not dry_run:
             if people:
                 await session.execute(insert(officers).on_conflict_do_nothing(), people)

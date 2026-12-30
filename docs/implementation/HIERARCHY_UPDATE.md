@@ -1,5 +1,7 @@
 # TakrarSetu grievance hierarchy update
 
+> Older than the merge of 2026-12-31. The current state is at the top of [STATUS.md](STATUS.md).
+
 2026-12-30 (Asia/Kolkata) · `feat/complete-seven-extensions` · HEAD `83e4d45`
 
 The local verification checkpoint is complete. All 629 collected backend cases passed across two batches and targeted reruns. The worktree contains uncommitted changes and untracked hierarchy source, tests, and migrations. The code audit in [HIERARCHY_PLAN.md](HIERARCHY_PLAN.md) lists open acceptance questions for the next agent. The second test batch described there has finished.
@@ -14,7 +16,7 @@ The local verification checkpoint is complete. All 629 collected backend cases p
 | HIER-04 Oversight | Tests exercised Authority Head access, redacted Collector views, and escalation retries. The updated workspace fixture verifies Collector denial for a routine case and access when the same case becomes overdue. The plan flags district boundaries and escalation ownership for follow-up. |
 | HIER-05 Citizen confirmation | Dispute, re-proposal, repeated confirmation, and silence without closure were exercised. Verify repeated-dispute behavior against the brief. |
 | HIER-06 Frontend roles | The incoming checkpoint reported lint and TypeScript passing, 22 frontend tests passing, and 29 production routes built. Browser journeys and Flutter checks remain follow-up work. |
-| HIER-07 Regression and docs | The requested verification pass is complete. Full acceptance against all scenarios in [the hierarchy brief](../../something.txt) remains a separate deliverable. |
+| HIER-07 Regression and docs | The requested verification pass is complete. Full acceptance against all scenarios in the hierarchy brief (`something.txt`, outside Git) remains a separate deliverable. |
 
 ## Observed results
 

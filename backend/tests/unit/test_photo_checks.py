@@ -208,3 +208,10 @@ async def test_a_failed_comparison_is_reported_not_hidden() -> None:
     result = _assess(before, after, checks=checks)
     assert "visual_comparison_unavailable" in result.metadata_warnings
     assert result.verdict == "uncertain"
+
+
+def test_a_comparison_without_a_privacy_answer_keeps_the_photo_private() -> None:
+    seen = PhotoComparison(
+        same_place="yes", problem_still_visible="no", what_changed="The hole is filled."
+    )
+    assert seen.private_details_visible == "uncertain"

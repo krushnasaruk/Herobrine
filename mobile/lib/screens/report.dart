@@ -199,7 +199,7 @@ class _ReportScreenState extends State<ReportScreen> {
               selectedBackgroundColor: brand,
               selectedForegroundColor: Colors.white,
               side: const BorderSide(color: border),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              shape: const RoundedRectangleBorder(borderRadius: radius),
               textStyle: const TextStyle(fontFamily: 'InstrumentSans', fontSize: 16),
             ),
           ),
@@ -257,44 +257,20 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
               ],
             )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Image.memory(
-                    photo.bytes,
-                    width: 104,
-                    height: 104,
-                    cacheWidth: 312,
-                    fit: BoxFit.cover,
-                    semanticLabel: context.t('Your photo'),
-                  ),
+                  borderRadius: radius,
+                  child: AspectRatio(aspectRatio: 4 / 3, child: PhotoWithTag(photo)),
                 ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        spacing: 8,
-                        children: [
-                          const AppIcon(Glyph.pin, color: brand, size: 20),
-                          Flexible(child: Text(context.t('Location saved'), style: t16b)),
-                        ],
-                      ),
-                      Text(
-                        '${dayAndTime(photo.takenAt, locale: context.language)}  ·  ${context.t('Within {} m', photo.accuracy.ceil())}',
-                        style: t14,
-                      ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        onPressed: _takePhoto,
-                        icon: const AppIcon(Glyph.camera, color: brand, size: 20),
-                        label: Text(context.t('Take it again')),
-                      ),
-                    ],
-                  ),
+                Row(
+                  spacing: 8,
+                  children: [
+                    const AppIcon(Glyph.pin, color: brand, size: 20),
+                    Expanded(child: Text(context.t('Location saved'), style: t16b)),
+                    TextButton(onPressed: _takePhoto, child: Text(context.t('Take it again'))),
+                  ],
                 ),
               ],
             ),
@@ -308,7 +284,7 @@ class _Confidential extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(4)),
+    decoration: BoxDecoration(color: ink, borderRadius: radius),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
@@ -530,11 +506,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 else
                   Container(
                     padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: tint,
-                      border: Border.all(color: brand),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+                    decoration: const BoxDecoration(color: page, borderRadius: radius),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: 8,
@@ -542,15 +514,28 @@ class _PreviewScreenState extends State<PreviewScreen> {
                         Text(context.t(shortLabel(draft.category.name)), style: t16b),
                         if (photo != null)
                           AspectRatio(
-                            aspectRatio: 2,
+                            aspectRatio: 4 / 3,
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: Image.memory(
-                                photo.bytes,
-                                fit: BoxFit.cover,
-                                cacheWidth: 1080,
-                                semanticLabel: context.t('Your photo'),
-                              ),
+                              borderRadius: radius,
+                              child: draft.isPublic
+                                  ? Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.memory(
+                                          photo.bytes,
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 1080,
+                                          semanticLabel: context.t('Your photo'),
+                                        ),
+                                        Align(
+                                          alignment: Alignment.bottomCenter,
+                                          child: Geotag([
+                                            '$areaName  ·  ${day(photo.takenAt, locale: context.language)}',
+                                          ]),
+                                        ),
+                                      ],
+                                    )
+                                  : PhotoWithTag(photo),
                             ),
                           ),
                         Text(publicText ?? draft.text),
@@ -623,7 +608,7 @@ class _SentScreenState extends State<SentScreen> {
     } on ApiException {
       // The complaint is saved. The receipt then shows only its number.
     }
-    await app.feed.refresh(FeedSort.newest);
+    await app.feed.refreshHome();
   }
 
   @override
@@ -632,7 +617,7 @@ class _SentScreenState extends State<SentScreen> {
     return AnnotatedRegion(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
-        backgroundColor: brand,
+        backgroundColor: ink,
         body: SafeArea(
           child: CustomScrollView(
             slivers: [
@@ -666,10 +651,7 @@ class _SentScreenState extends State<SentScreen> {
                       const SizedBox(height: 24),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: radius),
                         child: Column(
                           children: [
                             Fact(context.t('Number'), widget.id, last: complaint == null),

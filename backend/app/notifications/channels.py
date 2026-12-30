@@ -13,7 +13,7 @@ from app.channels.whatsapp.client import (
     WhatsAppCloudTransport,
     WhatsAppTransportError,
 )
-from app.channels.whatsapp.templates import APPROVED_WHATSAPP_TEMPLATES
+from app.channels.whatsapp.templates import APPROVED_WHATSAPP_TEMPLATES, SIGN_IN_CODE_TEMPLATE
 from app.models.enums import Language, NotificationChannel, NotificationEventType
 from app.models.phase8 import NotificationRecord
 
@@ -138,13 +138,25 @@ class WhatsAppNotificationSender:
             if isinstance(raw_params, list | tuple)
             else (record.complaint_id or "update", record.delivery_status.value)
         )
+        is_sign_in_code = tmpl_name == SIGN_IN_CODE_TEMPLATE
         try:
-            result = await self._transport.send_template(
-                to_wa_id=record.recipient_user_ref,
-                template_name=tmpl_name,
-                language_code=lang_code,
-                body_parameters=params,
-            )
+            try:
+                result = await self._transport.send_template(
+                    to_wa_id=record.recipient_user_ref,
+                    template_name=tmpl_name,
+                    language_code=lang_code,
+                    body_parameters=params,
+                    copy_code=params[0] if is_sign_in_code else None,
+                )
+            except WhatsAppTransportError as exc:
+                # Meta approves code templates only for verified businesses.
+                # shortcut: plain text arrives only within 24 hours of the citizen's last message;
+                # remove this once the template is approved.
+                if not is_sign_in_code or exc.error_code != "whatsapp_provider_4xx":
+                    raise
+                result = await self._transport.send_text(
+                    to_wa_id=record.recipient_user_ref, text=record.body
+                )
             return ChannelDeliveryOutcome(
                 accepted=result.accepted,
                 provider_message_id=result.provider_message_id,

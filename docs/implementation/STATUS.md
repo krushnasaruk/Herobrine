@@ -1,5 +1,22 @@
 # Implementation status
 
+## Merge of `main` and access fixes · 2026-12-31
+
+PR #11 (`feat/complete-seven-extensions`) now contains `main` with PR #12 (app redesign, staff app, WhatsApp rebuild). `0032_merge_fix_checks` joins the two migration lines and is the only head. Both completion flows stay: the website's proof form and the staff app, which needs a posting.
+
+| Check | Result |
+| --- | --- |
+| Database tests (`tests/integration`) | 145 passed; 3 of them after a correction and rerun |
+| Unit tests (`tests/unit`) | 502 passed |
+| Ruff, mypy | Clean, 248 source files |
+| Website: `npm test`, `tsc`, lint, build | 22 passed, others clean |
+| App: `flutter analyze --no-fatal-infos`, `flutter test` | Clean, 30 passed |
+| `demo_runtime_policy.py`, `demo_hackfusion_extensions.py` | Exit 0 |
+
+The tests ran in parallel `pytest` processes on throwaway PostgreSQL with made-up data. Tests in which an admin assigned a case or created a work order now use a supervisor and check that the admin gets 403.
+
+Fixed on the way: the browser could not send the location of a repair photo to the API on another address (CORS), and a citizen's older repair photo stayed public after a second fix.
+
 ## Grievance hierarchy verification · 2026-12-30
 
 Branch `feat/complete-seven-extensions` at `83e4d45`, with local changes. The focused PostgreSQL race and scope suite initially reported **7 passed, 4 failed**. After the fixes, `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/integration/test_race_and_scope_fixes_postgres.py -v --tb=short --show-capture=no` reported **11 passed** from the repository root.

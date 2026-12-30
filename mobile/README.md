@@ -1,6 +1,6 @@
 # TakrarSetu app
 
-Flutter app for citizens. What it does and its limits: [docs/COMMUNITY.md](../docs/COMMUNITY.md).
+Flutter app for citizens and department staff. What it does and its limits: [docs/COMMUNITY.md](../docs/COMMUNITY.md).
 
 ## Run on Android
 
@@ -10,6 +10,8 @@ Flutter app for citizens. What it does and its limits: [docs/COMMUNITY.md](../do
 4. From `mobile/`, run `flutter pub get` and `flutter run`. The Flutter tool prepares the Android Gradle wrapper and SDK paths on first build.
 
 Debug builds show "Developer sign-in" on the first page: three test citizens, no typing. It makes the accounts when the database lacks them. Release builds leave it out.
+
+Staff sign in with a username such as `officer_roads` and the server's `AUTH_DEMO_PASSWORD`. For demo complaints, run `scripts/seed_app_demo.py` on a local database.
 
 ## Other server
 

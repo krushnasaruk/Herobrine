@@ -198,6 +198,9 @@ class Settings(BaseSettings):
     )
     # JSON: {"a@example.org": {"actor_id": "OFF-1", "role": "officer", "department_code": "d001"}}
     google_staff_accounts: dict[str, GoogleStaffAccount] = Field(default_factory=dict)
+    # Lets officers and supervisors who never had a posting work by department alone.
+    # Unset means: no in production, yes elsewhere.
+    legacy_department_access: bool | None = None
 
     whatsapp_enabled: bool = True
     whatsapp_provider: Literal["mock", "disabled", "cloud_api"] = "mock"
@@ -206,7 +209,7 @@ class Settings(BaseSettings):
     whatsapp_business_account_id: str | None = Field(default=None, max_length=64)
     whatsapp_verify_token: SecretStr | None = None
     whatsapp_app_secret: SecretStr | None = None
-    whatsapp_api_version: str = Field(default="v21.0", min_length=2, max_length=16)
+    whatsapp_api_version: str = Field(default="v27.0", min_length=2, max_length=16)
     whatsapp_api_base_url: str = Field(default="https://graph.facebook.com", max_length=255)
     whatsapp_request_timeout_seconds: float = Field(default=15.0, gt=0.0, le=120.0)
     whatsapp_max_retries: int = Field(default=2, ge=0, le=5)
@@ -701,6 +704,13 @@ class Settings(BaseSettings):
     def is_testing(self) -> bool:
         """Return True when running in isolated test mode."""
         return self.environment == Environment.TEST
+
+    @property
+    def allows_legacy_department_access(self) -> bool:
+        """Whether staff without a posting may work by department alone."""
+        if self.legacy_department_access is not None:
+            return self.legacy_department_access
+        return not self.is_production
 
     @property
     def is_production(self) -> bool:

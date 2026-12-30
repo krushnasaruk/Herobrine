@@ -6,7 +6,7 @@ import asyncio
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
@@ -32,6 +32,7 @@ from app.schemas.master_data import MasterDataImportRequest
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND_DIR.parent))
 
+from scripts.seed_demo_staff import seed_demo_staff  # type: ignore[import-not-found]  # noqa: E402
 from scripts.seed_nanded_hierarchy import (  # type: ignore[import-not-found]  # noqa: E402
     apply_official_localities,
     apply_synthetic_seed_to_repo,
@@ -90,6 +91,8 @@ async def _seed(uri: str) -> None:
         )
         assert await apply_official_localities(container.hierarchy_repository) == 50
         assert await apply_official_localities(container.hierarchy_repository) == 0
+        assert container.database_manager is not None
+        await seed_demo_staff(container.database_manager, dry_run=False)
     finally:
         await container.aclose()
 
@@ -142,9 +145,11 @@ class Api:
             assert saved.status_code == 200, saved.text
         return headers
 
-    def staff(self, department: str | None, role: Role = Role.OFFICER) -> dict[str, str]:
+    def staff(
+        self, department: str | None, role: Role = Role.OFFICER, actor: str | None = None
+    ) -> dict[str, str]:
         token = create_signed_token(
-            actor_id=f"OFF-{department}",
+            actor_id=actor or f"OFF-{department}",
             role=role,
             signing_secret=SECRET,
             department_code=department,
@@ -361,9 +366,9 @@ async def test_feed_shows_neighbours_only_what_was_shared(pg_uri: str) -> None:
         assert post["category_label"] == "Roads and Infrastructure: Potholes / damaged roads"
         assert (post["area_name"], post["department_name"]) == ("Takli", "Public Works Department")
         assert (post["is_own"], post["has_photo"], post["score"]) == (False, True, 0)
-        reporter = await api.sql("SELECT phone, id FROM citizen_accounts ORDER BY created_at")
+        reporter = await api.sql("SELECT phone, email, id FROM citizen_accounts")
         body = str(items)
-        for secret in (shared, "19.219", "77.67", *(str(v) for row in reporter for v in row)):
+        for secret in (shared, "19.219", "77.67", *(str(v) for row in reporter for v in row if v)):
             assert secret not in body
         assert (await api.feed(asha))[0]["is_own"] is True
 
@@ -407,9 +412,11 @@ async def test_sensitive_complaints_never_reach_the_feed(pg_uri: str) -> None:
             "INSERT INTO policy_decisions (decision_id, complaint_id, policy_version, "
             "confidence_threshold, requires_human_review, identity_hiding_required, sensitive, "
             "auto_resolution_allowed, requested_by_actor_id, requested_by_actor_type, "
-            "evaluated_by_component, created_at) SELECT gen_random_uuid(), complaint_id, "
-            "policy_version, confidence_threshold, true, true, true, false, "
-            "requested_by_actor_id, requested_by_actor_type, evaluated_by_component, now() "
+            "evaluated_by_component, blocked_actions, created_at) "
+            "SELECT gen_random_uuid(), complaint_id, policy_version, confidence_threshold, "
+            "true, true, true, false, "
+            "requested_by_actor_id, requested_by_actor_type, evaluated_by_component, "
+            "blocked_actions, now() "
             "FROM policy_decisions WHERE complaint_id = :id",
             id=complaint_id,
         )
@@ -589,3 +596,321 @@ def test_migration_down_and_up(tmp_path: Path) -> None:
         command.upgrade(cfg, "head")
     finally:
         server.cleanup()
+
+
+async def _complete(
+    api: Api,
+    headers: dict[str, str],
+    complaint_id: str,
+    *,
+    operation_id: str | None = None,
+    **fields: Any,
+) -> httpx.Response:
+    data = {
+        # About 18 m from the citizen's photo.
+        "latitude": "19.219152",
+        "longitude": "77.670124",
+        "accuracy_m": "6",
+        "captured_at": datetime.now(UTC).isoformat(),
+        "resolution_summary": "Filled the potholes and laid new tar.",
+        "operation_id": operation_id or str(uuid4()),
+    }
+    photo = BytesIO()
+    Image.effect_noise((1200, 1600), 90).convert("RGB").save(photo, format="JPEG")
+    return await api.http.post(
+        f"/api/v1/staff/complaints/{complaint_id}/completion",
+        headers=headers,
+        data=data | fields,
+        files={"photo": ("photo.jpg", fields.pop("photo", photo.getvalue()), "image/jpeg")},
+    )
+
+
+async def _start(api: Api, headers: dict[str, str], complaint_id: str) -> None:
+    started = await api.http.post(
+        f"/api/v1/complaints/{complaint_id}/status",
+        headers=headers,
+        json={"status": "under_review", "reason": "Work started."},
+    )
+    assert started.status_code == 200, started.text
+
+
+async def _approve(
+    api: Api, complaint_id: str, review_id: str, **decision: Any
+) -> None:
+    supervisor = api.staff("d001", Role.SUPERVISOR, "SUP-ROADS-01")
+    decided = await api.http.put(
+        f"/api/v1/staff/complaints/{complaint_id}/execution/reviews/{review_id}/decision",
+        headers=supervisor,
+        json={"decision": "approved", "remarks": "Checked both photos."} | decision,
+    )
+    assert decided.status_code == 200, decided.text
+
+
+def _strip(content: bytes) -> list[tuple[int, int, int]]:
+    """The left edge of the tag, which holds no letters."""
+    with Image.open(BytesIO(content)) as image:
+        pixels = image.convert("RGB")
+        return [
+            cast(tuple[int, int, int], pixels.getpixel((2, y))) for y in range(pixels.height - 1)
+        ]
+
+
+async def test_neighbours_get_a_shorter_geotag_without_the_place(
+    pg_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.api.v1.citizen_community as endpoints
+
+    drawn: list[list[str]] = []
+    draw = endpoints.draw_geotag
+
+    def spy(image: bytes, lines: list[str], **options: Any) -> bytes:
+        drawn.append(list(lines))
+        return draw(image, lines, **options)
+
+    monkeypatch.setattr(endpoints, "draw_geotag", spy)
+    async with running(pg_uri) as api:
+        asha, ravi = await api.citizen("loc-naigaon-narsi"), await api.citizen("loc-naigaon-narsi")
+        cid = await api.reported(asha)
+        post = (await api.feed(ravi))[0]["post_id"]
+        seen = await api.http.get(f"/api/v1/community/posts/{post}/photo", headers=ravi)
+        own = await api.http.get(f"/api/v1/citizen/complaints/{cid}/photo", headers=asha)
+        staff = await api.http.get(
+            f"/api/v1/staff/complaints/{cid}/photo",
+            headers=api.staff("d001"),
+            params={"small": 1, "crop": 1},
+        )
+        neighbour, reporter, officer = drawn
+        assert neighbour[0] == "Narsi" and len(neighbour) == 2
+        assert "19.2" not in str(neighbour) and "77.6" not in str(neighbour)
+        assert ":" not in neighbour[1]
+        assert reporter == officer
+        assert reporter[0] == "Narsi, Naigaon, Nanded"
+        assert reporter[1].startswith("19.21901° N, 77.67003° E (within 8 m)")
+        assert reporter[2].endswith("IST")
+        dark = [sum(max(pixel) < 80 for pixel in _strip(r.content)) for r in (seen, own)]
+        assert 0 < dark[0] < dark[1]
+        with Image.open(BytesIO(staff.content)) as small:
+            assert small.size == (800, 800)
+        plain = await api.http.get(
+            f"/api/v1/community/posts/{post}/photo", headers=ravi, params={"tag": 0}
+        )
+        assert not any(max(pixel) < 80 for pixel in _strip(plain.content))
+
+
+async def test_area_numbers_count_only_confirmed_shared_fixes(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        place = "loc-hadgaon-tamsa"
+        asha, ravi = await api.citizen(place), await api.citizen(place)
+
+        async def summary() -> dict[str, Any]:
+            answer = await api.http.get("/api/v1/community/area-summary", headers=ravi)
+            assert answer.status_code == 200, answer.text
+            return cast(dict[str, Any], answer.json())
+
+        async def fix(
+            cid: str, created: datetime, confirmed: datetime, disputed: datetime | None = None
+        ) -> None:
+            await api.sql(
+                "UPDATE complaints SET status = 'resolved', created_at = :created, "
+                "resolution_proposed_at = :proposed, citizen_resolution_confirmed_at = :confirmed, "
+                "last_disputed_at = :disputed WHERE complaint_id = :id",
+                id=cid,
+                created=created,
+                proposed=confirmed - timedelta(hours=1),
+                confirmed=confirmed,
+                disputed=disputed,
+            )
+
+        now = datetime.now(UTC)
+        cases = [await api.reported(asha) for _ in range(6)]
+        await api.reported(asha, is_public="false")
+        assert await summary() == {
+            "fixed_this_month": 0,
+            "usual_days": None,
+            "waiting": 6,
+            "new_this_week": 6,
+            "fixed_this_week": 0,
+        }
+        for cid, days in zip(cases[:2], (3, 5), strict=True):
+            await fix(cid, now - timedelta(days=days), now)
+        # Closed without the citizen's yes, and disputed after the yes: neither is fixed.
+        await api.sql("UPDATE complaints SET status = 'closed' WHERE complaint_id = :i", i=cases[2])
+        await fix(cases[3], now - timedelta(days=9), now, now + timedelta(minutes=1))
+        two = await summary()
+        assert (two["fixed_this_month"], two["usual_days"], two["waiting"]) == (2, None, 2)
+
+        # The month starts at midnight in India, which is still the evening before in UTC.
+        india = timezone(timedelta(hours=5, minutes=30))
+        month = now.astimezone(india).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        await fix(cases[4], month - timedelta(days=10), month - timedelta(seconds=1))
+        three = await summary()
+        assert (three["fixed_this_month"], three["usual_days"], three["waiting"]) == (2, 5, 1)
+
+        fixed = await api.feed(ravi, "fixed")
+        assert len(fixed) == 3 and all(post["fixed_at"] for post in fixed)
+        waiting = await api.feed(ravi, "waiting")
+        assert len(waiting) == 1 and waiting[0]["fixed_at"] is None
+
+
+async def test_completion_photo_must_come_from_the_reported_place(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        asha, ravi = [await api.citizen("loc-degloor-hanegaon") for _ in range(2)]
+        cid = await api.reported(asha)
+        officer = api.staff("d001", actor="OFF-ROADS-01")
+        # An officer without a posting in this taluka cannot add evidence.
+        assert (await _complete(api, api.staff("d001"), cid)).status_code == 403
+        early = await _complete(api, officer, cid)
+        assert early.status_code == 409
+        await _start(api, officer, cid)
+
+        listed = await api.http.get("/api/v1/staff/field-work", headers=officer)
+        assert listed.status_code == 200, listed.text
+        case = next(i for i in listed.json()["items"] if i["complaint_id"] == cid)
+        assert (case["latitude"], case["review_pending"]) == (19.219012, False)
+        assert listed.json()["department_name"] == "Public Works Department"
+        other = await api.http.get("/api/v1/staff/field-work", headers=api.staff("d002"))
+        assert cid not in {i["complaint_id"] for i in other.json()["items"]}
+        assert (await api.http.get("/api/v1/staff/field-work", headers=ravi)).status_code == 403
+
+        # About 130 m north is refused by the server, whatever the app shows.
+        far = await _complete(api, officer, cid, latitude="19.220182", longitude="77.670034")
+        assert (far.status_code, far.json()["code"]) == (422, "too_far_from_report")
+        vague = await _complete(api, officer, cid, accuracy_m="80")
+        assert (vague.status_code, vague.json()["code"]) == (422, "location_not_exact")
+        old = await _complete(
+            api, officer, cid, captured_at=(datetime.now(UTC) - timedelta(hours=2)).isoformat()
+        )
+        assert (old.status_code, old.json()["code"]) == (422, "invalid_photo_time")
+        assert (await _complete(api, api.staff("d002"), cid)).status_code == 403
+        workspace = f"/api/v1/staff/complaints/{cid}/execution"
+        assert (await api.http.get(workspace, headers=officer)).json()["evidence"] == []
+
+        operation = str(uuid4())
+        noise = BytesIO()
+        Image.effect_noise((900, 1200), 90).convert("RGB").save(noise, format="JPEG")
+        sent = await _complete(api, officer, cid, operation_id=operation, photo=noise.getvalue())
+        assert sent.status_code == 201, sent.text
+        assert sent.json()["decision"] is None
+        again = await _complete(api, officer, cid, operation_id=operation, photo=noise.getvalue())
+        assert again.json()["review_id"] == sent.json()["review_id"]
+
+        saved = (await api.http.get(workspace, headers=officer)).json()
+        roles = {item["role"]: item for item in saved["evidence"]}
+        assert set(roles) == {"repair_before", "repair_after"}
+        assert 15 < roles["repair_after"]["verification"]["distance_m"] < 21
+        assessment = saved["latest_review"]["assessment"]
+        assert "location_metadata_match" in assessment["matching_evidence"]
+        photo = await api.http.get(
+            f"{workspace}/evidence/{roles['repair_after']['evidence_id']}", headers=officer
+        )
+        assert max(_strip(photo.content)[-1]) < 80
+
+        # Only a supervisor's yes sends the fix to the citizen, and only the citizen ends the case.
+        status = await api.sql("SELECT status FROM complaints WHERE complaint_id = :i", i=cid)
+        assert status[0][0] == "under_review"
+        decision = f"{workspace}/reviews/{sent.json()['review_id']}/decision"
+        body = {"decision": "approved", "remarks": "Looks good."}
+        assert (await api.http.put(decision, headers=officer, json=body)).status_code == 403
+        await _approve(api, cid, sent.json()["review_id"])
+        status = await api.sql("SELECT status FROM complaints WHERE complaint_id = :i", i=cid)
+        assert status[0][0] == "resolution_proposed"
+
+
+async def test_neighbours_see_only_a_checked_photo_of_the_latest_fix(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        place = "loc-degloor-hanegaon"
+        asha, ravi = [await api.citizen(place) for _ in range(2)]
+        cid = await api.reported(asha)
+        officer = api.staff("d001", actor="OFF-ROADS-01")
+
+        async def fix(**decision: Any) -> None:
+            await _start(api, officer, cid)
+            sent = await _complete(api, officer, cid)
+            assert sent.status_code == 201, sent.text
+            await _approve(api, cid, sent.json()["review_id"], **decision)
+
+        async def seen() -> tuple[bool, int]:
+            post = next(p for p in await api.feed(ravi) if p["description"].startswith("Deep"))
+            photo = await api.http.get(
+                f"/api/v1/community/posts/{post['post_id']}/completion-photo", headers=ravi
+            )
+            return post["has_completion_photo"], photo.status_code
+
+        await fix(photo_may_be_public=True)
+        assert await seen() == (True, 200)
+        disputed = await api.http.post(
+            f"/api/v1/citizen/complaints/{cid}/resolution/dispute",
+            headers=asha,
+            json={"reason": "The hole is open again."},
+        )
+        assert disputed.status_code == 200, disputed.text
+        # The supervisor did not say that this photo is safe, and the first one is outdated.
+        await fix()
+        assert await seen() == (False, 404)
+
+
+async def test_neighbours_check_the_latest_fix_only(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        place = "loc-mukhed-jamb"
+        asha, ravi, meera = [await api.citizen(place) for _ in range(3)]
+        stranger = await api.citizen("loc-umri-sindhi")
+        cid = await api.reported(asha)
+        post = (await api.feed(ravi))[0]["post_id"]
+        url = f"/api/v1/community/posts/{post}/fix-check"
+
+        async def answer(headers: dict[str, str], fixed: bool | None) -> httpx.Response:
+            return await api.http.put(url, headers=headers, json={"fixed": fixed})
+
+        early = await answer(ravi, True)
+        assert (early.status_code, early.json()["code"]) == (409, "no_fix_to_check")
+        await api.sql(
+            "UPDATE complaints SET status = 'resolution_proposed', "
+            "resolution_proposed_at = now() - interval '1 minute' WHERE complaint_id = :i",
+            i=cid,
+        )
+        assert (await answer(stranger, True)).status_code == 404
+        own = await answer(asha, True)
+        assert (own.status_code, own.json()["code"]) == (409, "own_complaint")
+        await answer(ravi, True)
+        changed = (await answer(ravi, False)).json()
+        assert (changed["fix_yes"], changed["fix_no"], changed["my_fix_check"]) == (0, 1, False)
+        both = (await answer(meera, True)).json()
+        assert (both["fix_yes"], both["fix_no"], both["status"]) == (1, 1, "resolution_proposed")
+        for path, headers in (
+            (f"/api/v1/citizen/complaints/{cid}/community", asha),
+            (f"/api/v1/staff/complaints/{cid}/community", api.staff("d001")),
+        ):
+            seen = (await api.http.get(path, headers=headers)).json()
+            assert (seen["fix_yes"], seen["fix_no"]) == (1, 1)
+        assert (await answer(meera, None)).json()["fix_yes"] == 0
+
+        # A second repair starts with no answers.
+        await api.sql(
+            "UPDATE complaints SET resolution_proposed_at = now() + interval '1 second' "
+            "WHERE complaint_id = :i",
+            i=cid,
+        )
+        renewed = (await api.feed(ravi))[0]
+        assert (renewed["fix_no"], renewed["my_fix_check"]) == (0, None)
+
+
+async def test_the_phone_place_names_find_the_area(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        citizen = await api.citizen()
+
+        async def detect(places: list[str], district: str = "Nanded") -> dict[str, Any] | None:
+            found = await api.http.post(
+                "/api/v1/citizen/detect-area",
+                headers=citizen,
+                json={"places": places, "district": district},
+            )
+            assert found.status_code == 200, found.text
+            return cast(dict[str, Any] | None, found.json()["area"])
+
+        village = await detect(["Takli", "Umri"])
+        assert village and (village["name"], village["parent_name"]) == ("Takli", "Umri Taluka")
+        taluka = await detect(["Unknown Wadi", "Bhokar"])
+        assert taluka and (taluka["name"], taluka["unit_type"]) == ("Bhokar Taluka", "taluka")
+        # A taluka of the same name in another district, and a place that is not stored.
+        assert await detect(["Umri"], district="Nagpur") is None
+        assert await detect(["Unknown Wadi"]) is None

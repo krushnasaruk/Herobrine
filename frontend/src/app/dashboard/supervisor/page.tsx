@@ -350,7 +350,7 @@ export default function SupervisorCommandPage() {
                 )}
               </section>
 
-              <section>
+              {session?.role === "supervisor" && (<section>
                 <SectionTitle
                   action={
                     <Link href="/dashboard/complaints" className="text-link py-1 font-medium">
@@ -435,7 +435,7 @@ export default function SupervisorCommandPage() {
                     })}
                   </div>
                 )}
-              </section>
+              </section>)}
             </div>
 
             <div className="space-y-10">

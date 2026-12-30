@@ -50,7 +50,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "department_webhook_deliveries",
         "complaint_execution_evidence",
         "complaint_resolution_reviews",
-        "complaint_completion_photos",
+        "complaint_completion_photos", "complaint_fix_checks",
         "complaint_feedback",
         "complaint_escalations",
     ),

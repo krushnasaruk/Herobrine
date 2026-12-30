@@ -122,11 +122,8 @@ async def create_work_order(
     record = await container.complaint_workflow_service.enforce_complaint_department_scope(
         actor, _canonical_id(complaint_id), action=ComplaintAccessAction.MANAGE
     )
-    if payload.target_department and actor.canonical_role not in {
-        CanonicalRole.LOCAL_SUPERVISOR,
-        CanonicalRole.SYSTEM_ADMIN,
-    }:
-        raise AuthorizationError("Only a supervisor or admin can select a task department.")
+    if payload.target_department and actor.canonical_role is not CanonicalRole.LOCAL_SUPERVISOR:
+        raise AuthorizationError("Only a supervisor can select a task department.")
     result = await container.work_order_service.create_and_dispatch(
         record,
         payload,

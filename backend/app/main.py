@@ -124,6 +124,10 @@ def create_app(
             allow_headers=[
                 "Authorization", "Content-Type", "X-Request-ID", "Last-Event-ID",
                 "X-Evidence-Filename",
+                # Sent by the officer's proof form with a photo.
+                "X-Device-Latitude", "X-Device-Longitude", "X-Device-Accuracy-M",
+                "X-Device-Captured-At", "X-Location-Source", "X-Location-Consent",
+                "X-Work-Performed", "X-Completion-At",
             ],
         )
 

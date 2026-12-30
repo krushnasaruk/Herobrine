@@ -116,6 +116,15 @@ class StaffComplaintDetail:
     recommendations: tuple[Any, ...]
 
 
+# The department has to act. A proposed fix waits for the citizen instead.
+_OFFICER_STATUSES = {
+    ComplaintStatus.AWAITING_REVIEW,
+    ComplaintStatus.UNDER_REVIEW,
+    ComplaintStatus.CLARIFICATION_REQUESTED,
+    ComplaintStatus.REOPENED,
+}
+
+
 def _is_sensitive_or_review_protected(
     decisions: tuple[PolicyDecision, ...],
 ) -> tuple[bool, bool, bool]:
@@ -193,6 +202,7 @@ class ComplaintWorkflowService:
         policy_service: PolicyService | None = None,
         escalation: ComplaintEscalation | None = None,
         authorization_service: HierarchicalAuthorizationService | None = None,
+        legacy_department_access: bool = True,
     ) -> None:
         self._complaints = complaint_repository
         self._comms = communication_repository
@@ -214,6 +224,7 @@ class ComplaintWorkflowService:
         self._policy_service = policy_service
         self._escalation = escalation
         self._auth = authorization_service
+        self._legacy_department_access = legacy_department_access
 
     def _schedule_realtime_post_commit(
         self,
@@ -250,6 +261,11 @@ class ComplaintWorkflowService:
             return True
         if actor.role in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}:
             return True
+        if not self._legacy_department_access and canonical in {
+            CanonicalRole.LOCAL_OFFICER,
+            CanonicalRole.LOCAL_SUPERVISOR,
+        }:
+            return True
         return bool(
             self._auth is not None
             and canonical in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}
@@ -263,16 +279,14 @@ class ComplaintWorkflowService:
         *,
         decisions: tuple[PolicyDecision, ...] = (),
         action: ComplaintAccessAction = ComplaintAccessAction.READ,
-        allow_admin_compat: bool = True,
     ) -> bool:
         canonical = actor.canonical_role
         if canonical is None or canonical is CanonicalRole.CITIZEN:
             return False
         dept = routed_department_code_for(record, decisions)
         if canonical is CanonicalRole.SYSTEM_ADMIN:
-            if action is ComplaintAccessAction.SIGN_OFF_SENSITIVE:
-                return False
-            return allow_admin_compat
+            # Administrators may look a case up for support. They never change or decide one.
+            return action is ComplaintAccessAction.READ
 
         if await self._use_hierarchy_scope(actor):
             if self._auth is None:
@@ -300,7 +314,6 @@ class ComplaintWorkflowService:
         *,
         decisions: tuple[PolicyDecision, ...] = (),
         action: ComplaintAccessAction = ComplaintAccessAction.READ,
-        allow_admin_compat: bool = True,
     ) -> None:
         """Enforce centralized hierarchical scope, falling back only for unposted legacy staff."""
         if not await self._can_access_staff_record(
@@ -308,7 +321,6 @@ class ComplaintWorkflowService:
             record,
             decisions=decisions,
             action=action,
-            allow_admin_compat=allow_admin_compat,
         ):
             raise AuthorizationError(
                 "Complaint belongs to a jurisdiction or department outside your assigned scope."
@@ -330,7 +342,6 @@ class ComplaintWorkflowService:
         *,
         lock: bool = False,
         action: ComplaintAccessAction = ComplaintAccessAction.READ,
-        allow_admin_compat: bool = True,
     ) -> ComplaintRecord:
         """Return the complaint if the caller may see it; `lock` holds it for a transaction."""
         cleaned = complaint_id.strip().upper()
@@ -350,7 +361,6 @@ class ComplaintWorkflowService:
             record,
             decisions=decs,
             action=action,
-            allow_admin_compat=allow_admin_compat,
         )
         return record
 
@@ -394,6 +404,20 @@ class ComplaintWorkflowService:
             if len(batch) < _SCAN_BATCH_SIZE:
                 return
             offset += _SCAN_BATCH_SIZE
+
+    async def list_open_cases(
+        self, actor: ActorContext
+    ) -> list[tuple[ComplaintRecord, PolicyDecision | None, bool]]:
+        """Cases the caller's department still works on, with the latest decision and protection."""
+        scoped = actor.role in {Role.OFFICER, Role.SUPERVISOR} and actor.department_code
+        department = actor.department_code.strip().lower() if scoped else None  # type: ignore[union-attr]
+        async with self._tx.read_session():
+            return [
+                (rec, decs[0] if decs else None, sensitive or hidden)
+                async for rec, decs in self._scan_with_decisions(routed_department_code=department)
+                if rec.status in _OFFICER_STATUSES
+                for sensitive, _, hidden in (_is_sensitive_or_review_protected(decs),)
+            ]
 
     async def get_dashboard_summary(self, actor: ActorContext) -> OfficerDashboardSummary:
         """Compute live operational dashboard counts scoped to the caller."""
@@ -888,8 +912,7 @@ class ComplaintWorkflowService:
                 record,
                 decisions=decs,
                 action=ComplaintAccessAction.MANAGE,
-                allow_admin_compat=True,
-            )
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot be reassigned without reopening.")
             dept_norm = department_code.strip().lower()
@@ -1057,8 +1080,7 @@ class ComplaintWorkflowService:
                 record,
                 decisions=decs,
                 action=ComplaintAccessAction.MANAGE,
-                allow_admin_compat=False,
-            )
+                )
             allowed_transitions: dict[ComplaintStatus, set[ComplaintStatus]] = {
                 ComplaintStatus.AWAITING_REVIEW: {
                     ComplaintStatus.UNDER_REVIEW,
@@ -1224,7 +1246,6 @@ class ComplaintWorkflowService:
             record,
             decisions=decs,
             action=ComplaintAccessAction.MANAGE,
-            allow_admin_compat=False,
         )
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError(
@@ -1291,8 +1312,7 @@ class ComplaintWorkflowService:
                 record,
                 decisions=decs,
                 action=ComplaintAccessAction.MANAGE,
-                allow_admin_compat=False,
-            )
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot accept clarification requests.")
 
@@ -1536,8 +1556,7 @@ class ComplaintWorkflowService:
                 record,
                 decisions=decs,
                 action=ComplaintAccessAction.MANAGE,
-                allow_admin_compat=False,
-            )
+                )
             if record.status == ComplaintStatus.CLOSED:
                 raise ConflictError("Closed complaints cannot accept new resolution proposals.")
 
@@ -1856,7 +1875,6 @@ class ComplaintWorkflowService:
             record,
             decisions=decs,
             action=ComplaintAccessAction.MANAGE,
-            allow_admin_compat=False,
         )
         if record.status == ComplaintStatus.CLOSED:
             raise ConflictError(

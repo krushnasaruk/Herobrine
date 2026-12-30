@@ -15,6 +15,7 @@ const _testCitizens = [
   ('9000000003', 'Citizen 3', 'Another village'),
 ];
 
+/// The first page: who are you? The language can be changed here too.
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
 
@@ -41,7 +42,7 @@ class WelcomeScreen extends StatelessWidget {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: [0, 0.35, 0.5, 1],
-                  colors: [Color(0xd91c3049), Color(0x591c3049), Color(0x001c3049), ink],
+                  colors: [Color(0xd917191d), Color(0x5917191d), Color(0x0017191d), ink],
                 ),
               ),
             ),
@@ -60,19 +61,24 @@ class WelcomeScreen extends StatelessWidget {
                           spacing: 12,
                           children: [
                             const LogoMark(people: Colors.white),
-                            Flexible(
-                              child: OneLine(
-                                'TakrarSetu',
-                                style: t32.copyWith(color: Colors.white),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: OneLine(
+                                  'TakrarSetu',
+                                  style: t20.copyWith(color: Colors.white, fontSize: 24),
+                                ),
                               ),
                             ),
                           ],
                         ),
+                        const SizedBox(height: 16),
+                        const _Languages(),
                         const Spacer(),
                         const SizedBox(height: 48),
                         Text(
                           context.t('See what your village needs fixed'),
-                          style: t32.copyWith(color: Colors.white),
+                          style: t32.copyWith(color: Colors.white, fontSize: 34),
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -82,22 +88,20 @@ class WelcomeScreen extends StatelessWidget {
                           style: t16.copyWith(color: Colors.white),
                         ),
                         const SizedBox(height: 32),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: ink,
-                          ),
-                          onPressed: () => _open(context, isNew: true),
-                          child: Text(context.t('Create account')),
+                        _role(
+                          context,
+                          Glyph.user,
+                          'I am a citizen',
+                          'Report problems and vote',
+                          const SignInScreen(isNew: false),
                         ),
                         const SizedBox(height: 12),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white, width: 1.5),
-                          ),
-                          onPressed: () => _open(context, isNew: false),
-                          child: Text(context.t('Sign in')),
+                        _role(
+                          context,
+                          Glyph.mine,
+                          'I am an officer',
+                          'Handle complaints of my department',
+                          const StaffSignInScreen(),
                         ),
                         if (kDebugMode)
                           TextButton(
@@ -164,8 +168,172 @@ class WelcomeScreen extends StatelessWidget {
     }
   }
 
-  void _open(BuildContext context, {required bool isNew}) =>
-      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SignInScreen(isNew: isNew)));
+  Widget _role(BuildContext context, Glyph glyph, String title, String note, Widget next) =>
+      FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: ink,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        ),
+        onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => next)),
+        child: Row(
+          spacing: 16,
+          children: [
+            AppIcon(glyph, color: brand, size: 28),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(context.t(title), style: t20),
+                  Text(context.t(note), style: t14.copyWith(fontWeight: FontWeight.normal)),
+                ],
+              ),
+            ),
+            const AppIcon(Glyph.next, color: iron, size: 20),
+          ],
+        ),
+      );
+}
+
+class _Languages extends StatelessWidget {
+  const _Languages();
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    children: [
+      for (final MapEntry(key: code, value: name) in languages.entries)
+        Semantics(
+          selected: context.language == code,
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              foregroundColor: context.language == code ? ink : Colors.white,
+              backgroundColor: context.language == code ? Colors.white : const Color(0x6617191d),
+              side: const BorderSide(color: Colors.white),
+            ),
+            onPressed: () async {
+              try {
+                await AppScope.of(context).language.select(code);
+              } on PlatformException {
+                if (context.mounted) showMessage(context, 'Could not save. Try again.');
+              }
+            },
+            child: Text(name),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Sign in for officers and supervisors. The website uses the same accounts.
+class StaffSignInScreen extends StatefulWidget {
+  const StaffSignInScreen({super.key});
+
+  @override
+  State<StaffSignInScreen> createState() => _StaffSignInScreenState();
+}
+
+class _StaffSignInScreenState extends State<StaffSignInScreen> {
+  final _name = TextEditingController(), _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _name.text.trim();
+    if (name.length < 2 || _password.text.isEmpty) {
+      setState(() => _error = context.t('Enter your username and password.'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await AppScope.of(context).session.signInStaff(name, _password.text);
+      TextInput.finishAutofillContext();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _error = context.t(switch (e.code) {
+          'invalid_credentials' => 'The username or password is wrong.',
+          'interactive_login_disabled' => 'Staff sign-in is switched off on this server.',
+          _ => e.message,
+        }),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: ink,
+    appBar: AppBar(
+      backgroundColor: ink,
+      systemOverlayStyle: SystemUiOverlayStyle.light,
+      leading: const BackIcon(color: Colors.white),
+      title: Text(context.t('TakrarSetu for staff'), style: t20.copyWith(color: Colors.white)),
+    ),
+    body: DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: AutofillGroup(
+        child: FormPage(
+          actions: [
+            if (_error case final error?)
+              Semantics(
+                liveRegion: true,
+                child: Text(error, style: t16.copyWith(color: danger)),
+              ),
+            BusyButton(context.t('Sign in'), busy: _busy, onPressed: _submit),
+          ],
+          children: [
+            const SizedBox(height: 4),
+            Text(context.t('Department sign in'), style: t32),
+            Text(
+              context.t("For officers and supervisors. You see only your own department's cases."),
+              style: t16.copyWith(color: iron),
+            ),
+            Labelled(
+              context.t('Staff username'),
+              child: TextField(
+                controller: _name,
+                autocorrect: false,
+                autofillHints: const [AutofillHints.username],
+                textInputAction: TextInputAction.next,
+                maxLength: 64,
+                decoration: const InputDecoration(counterText: ''),
+              ),
+            ),
+            Labelled(
+              context.t('Password'),
+              child: TextField(
+                controller: _password,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.password],
+                onSubmitted: (_) => _busy ? null : _submit(),
+                maxLength: 256,
+                decoration: const InputDecoration(counterText: ''),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Sign in, or create an account.
@@ -228,11 +396,11 @@ class _SignInScreenState extends State<SignInScreen> {
   Widget build(BuildContext context) {
     final isNew = widget.isNew;
     return Scaffold(
-      extendBodyBehindAppBar: isNew,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: isNew ? Colors.transparent : null,
-        systemOverlayStyle: isNew ? SystemUiOverlayStyle.light : null,
-        leading: BackIcon(color: isNew ? Colors.white : ink),
+        backgroundColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+        leading: const BackIcon(color: Colors.white),
       ),
       body: SafeArea(
         top: false,
@@ -244,33 +412,20 @@ class _SignInScreenState extends State<SignInScreen> {
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
-                    if (isNew)
-                      const SizedBox(
-                        height: 224,
-                        child: DecoratedBox(
-                          position: DecorationPosition.foreground,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.center,
-                              colors: [Color(0xf21c3049), Color(0x001c3049)],
-                            ),
-                          ),
-                          child: Image(
-                            image: AssetImage('assets/photos/pump.jpg'),
+                    SizedBox(
+                      height: 210,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image(
+                            image: AssetImage('assets/photos/${isNew ? 'pump' : 'tank'}.jpg'),
                             fit: BoxFit.cover,
                             excludeFromSemantics: true,
                           ),
-                        ),
-                      )
-                    else
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: LogoMark(size: 88, bridge: Color(0xff6fb9dc)),
-                        ),
+                          const Fade(top: true),
+                        ],
                       ),
+                    ),
                     Padding(
                       padding: const EdgeInsets.all(24),
                       child: Column(
@@ -380,7 +535,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       busy: _busy,
                       onPressed: _submit,
                     ),
-                    TextButton(
+                    OutlinedButton(
                       onPressed: () => Navigator.pushReplacement(
                         context,
                         MaterialPageRoute<void>(builder: (_) => SignInScreen(isNew: !isNew)),

@@ -8,6 +8,8 @@ import '../samples.dart';
 import '../state.dart';
 import '../style.dart';
 import 'account.dart';
+import 'post.dart';
+import 'text_sheet.dart';
 import 'sample_row.dart';
 
 /// The user's own complaints, current and past.
@@ -154,39 +156,32 @@ class _MineScreenState extends State<MineScreen> {
     );
   }
 
-  Widget _row(Complaint c, String dates, List<Widget> below) => DecoratedBox(
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: lineColor)),
-    ),
-    child: InkWell(
-      onTap: () => _open(c),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
-                    children: [
-                      Text(context.t(c.title), style: t20),
-                      Text(c.id),
-                      Text(dates, style: t14),
-                    ],
-                  ),
-                ),
-                const AppIcon(Glyph.next, color: iron),
-              ],
-            ),
-            ...below,
-          ],
-        ),
+  Widget _photo(Complaint c, {required double ratio, required bool showTag}) => ServerPhoto(
+    '/citizen/complaints/${c.id}/photo',
+    ratio: ratio,
+    showTag: showTag,
+    missing: NoPhoto(context.t('No photo'), ratio: ratio),
+  );
+
+  Widget _words(Complaint c, String dates) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 2,
+    children: [
+      Text(context.t(c.title), style: t20),
+      Text(c.id, style: t14),
+      Text(dates, style: t14),
+    ],
+  );
+
+  Widget _tile(Complaint c, Widget child) => InkWell(
+    onTap: () => _open(c),
+    child: Container(
+      margin: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: lineColor)),
       ),
+      child: child,
     ),
   );
 
@@ -194,53 +189,67 @@ class _MineScreenState extends State<MineScreen> {
     final fixDays = _fixDays[c.categoryCode];
     final due = fixDays == null ? null : c.createdAt.add(Duration(days: fixDays));
     final needsAnswer = c.status == 'resolution_proposed' || c.status == 'clarification_requested';
-    return _row(c, '${context.t('Sent')} ${dayAndTime(c.createdAt, locale: context.language)}', [
-      BridgeProgress(c.status),
-      Text(switch (c.status) {
-        'resolution_proposed' => context.t('Fix proposed. Your answer is needed.'),
-        'clarification_requested' => context.t(
-          'The officer asked a question. Your answer is needed.',
-        ),
-        _ =>
-          '${context.t(statusLabel(c.status))}.${due == null ? '' : ' ${context.t('Fix due by')} ${day(due, locale: context.language)}.'}',
-      }, style: t16b.copyWith(color: brand)),
-      if (needsAnswer)
-        FilledButton(
-          onPressed: () => _open(c, answer: true),
-          child: Text(
-            c.status == 'resolution_proposed'
-                ? context.t('Is it fixed?')
-                : context.t('Answer the question'),
-          ),
-        ),
-    ]);
+    final sent = '${context.t('Sent')} ${dayAndTime(c.createdAt, locale: context.language)}';
+    return _tile(
+      c,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          _photo(c, ratio: 1.8, showTag: true),
+          _words(c, sent),
+          BridgeProgress(c.status, showNames: true),
+          Text(switch (c.status) {
+            'resolution_proposed' => context.t('Fix proposed. Your answer is needed.'),
+            'clarification_requested' => context.t(
+              'The officer asked a question. Your answer is needed.',
+            ),
+            _ =>
+              '${context.t(statusLabel(c.status))}.${due == null ? '' : ' ${context.t('Fix due by')} ${day(due, locale: context.language)}.'}',
+          }, style: t16b.copyWith(color: brand)),
+          if (needsAnswer)
+            FilledButton(
+              onPressed: () => _open(c, answer: true),
+              child: Text(
+                c.status == 'resolution_proposed'
+                    ? context.t('Is it fixed?')
+                    : context.t('Answer the question'),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _past(Complaint c) {
-    final days = c.updatedAt.difference(c.createdAt).inDays;
-    return _row(
+    final took = c.updatedAt.difference(c.createdAt).inDays;
+    return _tile(
       c,
-      '${context.t('Sent')} ${dayAndTime(c.createdAt, locale: context.language)}  ·  ${context.t('Closed')} ${dayAndTime(c.updatedAt, locale: context.language)}',
-      [
-        Row(
-          spacing: 8,
-          children: [
-            const AppIcon(Glyph.check, color: brand, size: 20),
-            Expanded(
-              child: Text(
-                '${context.t(statusLabel(c.status))} '
-                '${days == 0
-                    ? context.t('on the same day')
-                    : context.language == 'en'
-                    ? 'in ${count(days, 'day')}'
-                    : context.t('in {}', days)}'
-                '${c.wasReopened ? context.t(', after you reopened it') : ''}',
-                style: t16b,
-              ),
+      Row(
+        spacing: 16,
+        children: [
+          SizedBox(width: 96, child: _photo(c, ratio: 1, showTag: false)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                _words(c, '${context.t('Closed')} ${day(c.updatedAt, locale: context.language)}'),
+                Text(
+                  '${context.t(statusLabel(c.status))} '
+                  '${took == 0
+                      ? context.t('on the same day')
+                      : context.language == 'en'
+                      ? 'in ${count(took, 'day')}'
+                      : context.t('in {}', took)}'
+                  '${c.wasReopened ? context.t(', after you reopened it') : ''}',
+                  style: t16b.copyWith(color: good),
+                ),
+              ],
             ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -261,7 +270,7 @@ class ComplaintScreen extends StatefulWidget {
 class _ComplaintScreenState extends State<ComplaintScreen> {
   Complaint? _complaint;
   bool _isPublic = false, _hasPhoto = false, _busy = false;
-  int _upvotes = 0, _downvotes = 0;
+  int _upvotes = 0, _downvotes = 0, _fixYes = 0, _fixNo = 0;
   ApiException? _error;
 
   String get _path => '/citizen/complaints/${widget.id}';
@@ -286,6 +295,8 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
         _hasPhoto = community['has_photo'];
         _upvotes = community['upvotes'];
         _downvotes = community['downvotes'];
+        _fixYes = community['fix_yes'];
+        _fixNo = community['fix_no'];
         _error = null;
       });
     } on ApiException catch (e) {
@@ -323,7 +334,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
     final fixed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => _FixedSheet(complaint.resolution),
+      builder: (context) => _FixedSheet(complaint.resolution, _fixYes, _fixNo),
     );
     if (fixed == null || !mounted) return;
     if (fixed) return _post('resolution/confirm');
@@ -344,7 +355,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
   }) => showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _TextSheet(title: title, intro: intro, button: button, minLength: minLength),
+    builder: (_) => TextSheet(title: title, intro: intro, button: button, minLength: minLength),
   );
 
   @override
@@ -352,6 +363,15 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
     final c = _complaint, error = _error;
     final needsAnswer =
         c?.status == 'resolution_proposed' || c?.status == 'clarification_requested';
+    if (c != null && _hasPhoto) {
+      return PhotoPage(
+        photo: ServerPhoto('$_path/photo', ratio: null, small: false, rounded: false),
+        title: widget.id,
+        onRefresh: _load,
+        bottom: needsAnswer ? _answerButton(c) : null,
+        children: _details(c),
+      );
+    }
     return Scaffold(
       appBar: pageBar(widget.id),
       body: c == null
@@ -379,19 +399,22 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
                       decoration: const BoxDecoration(
                         border: Border(top: BorderSide(color: lineColor)),
                       ),
-                      child: BusyButton(
-                        c.status == 'resolution_proposed'
-                            ? context.t('Is it fixed?')
-                            : context.t('Answer the question'),
-                        busy: _busy,
-                        onPressed: _answer,
-                      ),
+                      child: _answerButton(c),
                     ),
                 ],
               ),
             ),
     );
   }
+
+  Widget _answerButton(Complaint c) => SizedBox(
+    width: double.infinity,
+    child: BusyButton(
+      context.t(c.status == 'resolution_proposed' ? 'Is it fixed?' : 'Answer the question'),
+      busy: _busy,
+      onPressed: _answer,
+    ),
+  );
 
   List<Widget> _details(Complaint c) {
     final updates = [
@@ -400,7 +423,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
       if (c.confirmedAt != null) ComplaintUpdate('You confirmed the fix', '', c.confirmedAt!),
     ]..sort((a, b) => b.at.compareTo(a.at));
     return [
-      Text(context.t(c.title), style: t20),
+      Text(context.t(c.title), style: t32),
       const SizedBox(height: 16),
       BridgeProgress(c.status, showNames: true),
       const SizedBox(height: 16),
@@ -420,7 +443,6 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
       Text(context.t('What you wrote'), style: t20),
       const SizedBox(height: 8),
       Text(c.text),
-      if (_hasPhoto) ...[const SizedBox(height: 12), ServerPhoto('$_path/photo', ratio: 4 / 3)],
       const SizedBox(height: 24),
       Text(context.t('Updates'), style: t20),
       const SizedBox(height: 8),
@@ -441,9 +463,12 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
 }
 
 class _FixedSheet extends StatelessWidget {
-  const _FixedSheet(this.resolution);
+  const _FixedSheet(this.resolution, this.yes, this.no);
 
   final String? resolution;
+
+  /// The neighbours' answers.
+  final int yes, no;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -457,7 +482,7 @@ class _FixedSheet extends StatelessWidget {
           if (resolution != null)
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(4)),
+              decoration: BoxDecoration(color: tint, borderRadius: radius),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 4,
@@ -466,6 +491,14 @@ class _FixedSheet extends StatelessWidget {
                   Text(resolution!),
                 ],
               ),
+            ),
+          if (yes + no > 0)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(fixAnswers(context, yes, no), style: t16b),
+                Text(context.t('You decide. Their answers are only a hint.'), style: t14),
+              ],
             ),
           Text(
             context.t('Please look at the place first. If you say no, we ask why and reopen it.'),
@@ -478,68 +511,6 @@ class _FixedSheet extends StatelessWidget {
           OutlinedButton(
             onPressed: () => Navigator.pop(context, false),
             child: Text(context.t('No, it is not fixed')),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _TextSheet extends StatefulWidget {
-  const _TextSheet({
-    required this.title,
-    required this.intro,
-    required this.button,
-    required this.minLength,
-  });
-
-  final String title, intro, button;
-  final int minLength;
-
-  @override
-  State<_TextSheet> createState() => _TextSheetState();
-}
-
-class _TextSheetState extends State<_TextSheet> {
-  final _text = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => SafeArea(
-    child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, 0, 24, 16 + MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 16,
-        children: [
-          Text(widget.title, style: t20),
-          Text(widget.intro),
-          TextField(
-            controller: _text,
-            autofocus: true,
-            minLines: 3,
-            maxLines: 6,
-            maxLength: 2000,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: context.t('Your answer'),
-              counterText: '',
-              errorText: _error,
-            ),
-          ),
-          FilledButton(
-            onPressed: () {
-              final text = _text.text.trim();
-              if (text.length >= widget.minLength) return Navigator.pop(context, text);
-              setState(() => _error = context.t('Write at least {} characters.', widget.minLength));
-            },
-            child: Text(widget.button),
           ),
         ],
       ),

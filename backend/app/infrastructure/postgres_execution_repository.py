@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.errors import NotFoundError
@@ -28,6 +28,7 @@ from app.models.execution import (
     DecideResolutionReview,
     EvidenceItem,
     PendingReviewItem,
+    PhotoCapture,
     ProofState,
     ResolutionReview,
 )
@@ -173,6 +174,26 @@ class PostgreSQLExecutionRepository:
             if print_
         ] + [StoredPhoto(case, code, sha, look, True) for case, code, sha, look in citizen_rows]
 
+    async def app_photo(self, complaint_id: str) -> tuple[bytes, PhotoCapture] | None:
+        """The photo that the citizen took in the app, with its place."""
+        photos = complaint_photos_table
+        query = (
+            select(
+                photos.c.image,
+                photos.c.latitude,
+                photos.c.longitude,
+                photos.c.accuracy_m,
+                photos.c.captured_at,
+            )
+            .join(complaints_table, complaints_table.c.id == photos.c.complaint_id)
+            .where(complaints_table.c.complaint_id == complaint_id)
+        )
+        async with self._db.session_scope() as (session, _):
+            row = (await session.execute(query)).mappings().one_or_none()
+        if row is None:
+            return None
+        return bytes(row["image"]), PhotoCapture.model_validate(dict(row))
+
     async def original_photo(self, complaint_id: str) -> bytes | None:
         """The citizen's first photo of the problem, from incident proofs or app community photo."""
         query = (
@@ -305,6 +326,25 @@ class PostgreSQLExecutionRepository:
                     published_incidents += 1
         return {"post": published_post, "incidents": published_incidents}
 
+    async def withdraw_completion_photo(self, complaint_id: str) -> None:
+        """Remove the public copy of an earlier fix. The evidence itself stays."""
+        async with self._db.session_scope() as (session, _):
+            await session.execute(
+                delete(complaint_completion_photos_table).where(
+                    complaint_completion_photos_table.c.complaint_id.in_(
+                        select(complaints_table.c.id).where(
+                            complaints_table.c.complaint_id == complaint_id
+                        )
+                    )
+                )
+            )
+            await session.execute(
+                delete(interactions).where(
+                    interactions.c.participant == f"completion:{complaint_id}",
+                    interactions.c.kind == "photo",
+                )
+            )
+
     async def original_photo_fingerprint(self, complaint_id: str) -> bytes | None:
         """Return citizen photo bytes with best provenance for baseline comparison."""
         return await self.original_photo(complaint_id)
@@ -388,7 +428,12 @@ class PostgreSQLExecutionRepository:
         query = (
             update(reviews)
             .where(reviews.c.complaint_id == complaint_id, reviews.c.review_id == review_id)
-            .values(**payload.model_dump(), reviewed_by=actor_id, reviewed_at=reviewed_at)
+            .values(
+                decision=payload.decision,
+                remarks=payload.remarks,
+                reviewed_by=actor_id,
+                reviewed_at=reviewed_at,
+            )
             .returning(*reviews.c)
         )
         async with self._db.session_scope() as (session, _):

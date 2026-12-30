@@ -11,9 +11,11 @@ from app.channels.whatsapp.client import (
     WhatsAppTransportError,
 )
 from app.channels.whatsapp.handlers import (
+    OutgoingWhatsAppAction,
     WhatsAppUpdateHandler,
     WhatsAppWebhookProcessSummary,
 )
+from app.channels.whatsapp.templates import render_whatsapp_reply
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_phone
 
@@ -42,31 +44,34 @@ class WhatsAppCloudAdapter:
     ) -> WhatsAppWebhookProcessSummary:
         """Process inbound webhook payload and dispatch replies via configured transport."""
         summary = await self._handler.process_webhook_payload(
-            payload, request_id=request_id, signed_sender=signed_sender,
+            payload,
+            request_id=request_id,
+            signed_sender=signed_sender,
+            on_progress=self._deliver if deliver_replies else None,
         )
-        if deliver_replies and self._transport is not None:
+        if deliver_replies:
             for action in summary.actions:
-                try:
-                    if action.template_name:
-                        await self._transport.send_template(
-                            to_wa_id=action.to_wa_id,
-                            template_name=action.template_name,
-                            language_code=action.language_code or "en_US",
-                            body_parameters=action.body_parameters,
-                        )
-                    else:
-                        await self._transport.send_text(
-                            to_wa_id=action.to_wa_id,
-                            text=action.text,
-                        )
-                except WhatsAppTransportError as exc:
-                    _wa_adapter_logger.warning(
-                        "Failed outbound WhatsApp reply",
-                        extra={
-                            "context": {
-                                "to_masked": mask_phone(action.to_wa_id),
-                                "error_code": exc.error_code,
-                            }
-                        },
-                    )
+                await self._deliver(action)
         return summary
+
+    async def _deliver(self, action: OutgoingWhatsAppAction) -> None:
+        if self._transport is None:
+            return
+        try:
+            for part in render_whatsapp_reply(action.text, action.keyboard):
+                if isinstance(part, str):
+                    await self._transport.send_text(to_wa_id=action.to_wa_id, text=part)
+                else:
+                    await self._transport.send_interactive(
+                        to_wa_id=action.to_wa_id, interactive=part
+                    )
+        except WhatsAppTransportError as exc:
+            _wa_adapter_logger.warning(
+                "Failed outbound WhatsApp reply",
+                extra={
+                    "context": {
+                        "to_masked": mask_phone(action.to_wa_id),
+                        "error_code": exc.error_code,
+                    }
+                },
+            )

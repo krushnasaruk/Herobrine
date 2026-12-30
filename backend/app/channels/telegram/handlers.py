@@ -157,6 +157,7 @@ class OutgoingTelegramAction(BaseModel):
     parse_mode: Literal["HTML"] | None = "HTML"
     keyboard: KeyboardMarkupSpec | None = None
     callback_answer_text: str | None = None
+    complaint_id: str | None = None
 
 
 ProgressSender = Callable[[OutgoingTelegramAction], Awaitable[None]]
@@ -198,7 +199,7 @@ class _PendingTelegramAITriage:
 
 
 class TelegramUpdateHandler:
-    """Orchestrate Telegram conversational intake using reusable backend services."""
+    """Orchestrate the chat intake shared by Telegram and WhatsApp."""
 
     def __init__(
         self,
@@ -211,8 +212,15 @@ class TelegramUpdateHandler:
         intake_service: UnifiedChannelIntakeService | None = None,
         proof_service: IncidentProofService | None = None,
         workflow_service: ComplaintWorkflowService | None = None,
+        channel: Channel = Channel.TELEGRAM,
     ) -> None:
         self._workflow_service = workflow_service
+        self._channel = channel
+        self._ttl_seconds = (
+            settings.whatsapp_conversation_ttl_seconds
+            if channel == Channel.WHATSAPP
+            else settings.telegram_conversation_ttl_seconds
+        )
         self._complaint_service = complaint_service
         self._store = conversation_store
         self._clock = clock
@@ -276,7 +284,7 @@ class TelegramUpdateHandler:
                     notice_lang = outcome.session_snapshot.language or notice_lang
                 async with _working_notice(event, notice_lang, on_progress):
                     ai_result = await self._intake_service.run_channel_ai_triage(
-                        channel=Channel.TELEGRAM,
+                        channel=self._channel,
                         user_key=event.user_key,
                         message=outcome.raw_message,
                         language_hint=outcome.session_snapshot.language,
@@ -389,7 +397,7 @@ class TelegramUpdateHandler:
 
         if (
             session is not None
-            and session.is_expired(now, self._settings.telegram_conversation_ttl_seconds)
+            and session.is_expired(now, self._ttl_seconds)
             and command not in {"start", "triage"}
         ):
             cleared = session.clear_draft(now=now, next_state=ConversationState.IDLE)
@@ -435,7 +443,7 @@ class TelegramUpdateHandler:
             ConversationState.COMPLETED,
             ConversationState.CANCELLED,
         }:
-            if self._starts_ai_conversation(event):
+            if self.starts_ai_conversation(event):
                 message = (event.text or "").strip()
                 return _PendingTelegramAITriage(
                     session_snapshot=ConversationSession(
@@ -462,7 +470,7 @@ class TelegramUpdateHandler:
         if (
             session.state == ConversationState.LANGUAGE_SELECTION
             and not session.return_to_confirmation
-            and self._starts_ai_conversation(event)
+            and self.starts_ai_conversation(event)
         ):
             # They told us the problem instead of tapping a language; the text shows which it is.
             message = (event.text or "").strip()
@@ -488,7 +496,7 @@ class TelegramUpdateHandler:
     def _ai_can_talk(self) -> bool:
         return self._ai_triage_service is not None and self._settings.is_ai_triage_active
 
-    def _starts_ai_conversation(self, event: IncomingTelegramEvent) -> bool:
+    def starts_ai_conversation(self, event: IncomingTelegramEvent) -> bool:
         """Return True when plain text from an idle citizen reads as a grievance to triage."""
         text = (event.text or "").strip()
         return (
@@ -829,7 +837,7 @@ class TelegramUpdateHandler:
             try:
                 record = await self._complaint_service.get_status_for_channel_user(
                     complaint_id=candidate_id,
-                    originating_channel=Channel.TELEGRAM,
+                    originating_channel=self._channel,
                     channel_user_ref=event.user_key,
                 )
             except (NotFoundError, AuthorizationError):
@@ -843,7 +851,7 @@ class TelegramUpdateHandler:
             )
 
         records = await self._complaint_service.list_for_channel_user(
-            originating_channel=Channel.TELEGRAM,
+            originating_channel=self._channel,
             channel_user_ref=event.user_key,
         )
         if not records:
@@ -1439,7 +1447,7 @@ class TelegramUpdateHandler:
                 )
 
             record = await self._intake_service.submit_confirmed_complaint(
-                originating_channel=Channel.TELEGRAM,
+                originating_channel=self._channel,
                 channel_user_ref=event.user_key,
                 language=session.language,
                 category_code=session.category_code,
@@ -1455,7 +1463,7 @@ class TelegramUpdateHandler:
             attached_count = 0
             if self._proof_service is not None and session.submission_idempotency_key:
                 draft_key = build_draft_proof_key(
-                    Channel.TELEGRAM,
+                    self._channel,
                     event.user_key,
                     session.submission_idempotency_key,
                 )
@@ -1463,7 +1471,7 @@ class TelegramUpdateHandler:
                     draft_session_key=draft_key,
                     complaint_id=record.complaint_id,
                     uploader_ref=event.user_key,
-                    originating_channel=Channel.TELEGRAM,
+                    originating_channel=self._channel,
                     request_id=request_id,
                 )
                 attached_count = len(attached)
@@ -1482,6 +1490,7 @@ class TelegramUpdateHandler:
                     record.complaint_id,
                     attached_proof_count=attached_count,
                 ),
+                complaint_id=record.complaint_id,
                 callback_answer_text="Submitted",
             )
 
@@ -2034,7 +2043,7 @@ class TelegramUpdateHandler:
             try:
                 await self._complaint_service.get_status_for_channel_user(
                     complaint_id=candidate_id,
-                    originating_channel=Channel.TELEGRAM,
+                    originating_channel=self._channel,
                     channel_user_ref=event.user_key,
                 )
             except (NotFoundError, AuthorizationError):
@@ -2125,7 +2134,7 @@ class TelegramUpdateHandler:
             try:
                 saved = await self._proof_service.upload_proof_for_channel_user(
                     complaint_id=target_cid,
-                    originating_channel=Channel.TELEGRAM,
+                    originating_channel=self._channel,
                     channel_user_ref=event.user_key,
                     payload=media.payload,
                     filename=media.filename,
@@ -2180,11 +2189,11 @@ class TelegramUpdateHandler:
             )
         )
         sub_key = base_session.submission_idempotency_key or uuid4().hex
-        draft_key = build_draft_proof_key(Channel.TELEGRAM, event.user_key, sub_key)
+        draft_key = build_draft_proof_key(self._channel, event.user_key, sub_key)
         try:
             staged = await self._proof_service.stage_draft_proof(
                 draft_session_key=draft_key,
-                originating_channel=Channel.TELEGRAM,
+                originating_channel=self._channel,
                 uploader_ref=event.user_key,
                 payload=media.payload,
                 filename=media.filename,

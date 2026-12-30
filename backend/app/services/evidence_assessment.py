@@ -114,7 +114,7 @@ def _coordinates(text: str) -> tuple[float, float] | None:
     return latitude, longitude
 
 
-def _metres_between(first: tuple[float, float], second: tuple[float, float]) -> float:
+def metres_between(first: tuple[float, float], second: tuple[float, float]) -> float:
     lat_a, lon_a, lat_b, lon_b = (math.radians(value) for value in (*first, *second))
     chord = (
         math.sin((lat_b - lat_a) / 2) ** 2
@@ -377,7 +377,7 @@ def assess(
         exif_coords = _coordinates(after.claimed_location) if after.claimed_location else None
         dev_coords = _coordinates(after.device_location) if after.device_location else None
         if exif_coords is not None and dev_coords is not None:
-            drift = _metres_between(exif_coords, dev_coords)
+            drift = metres_between(exif_coords, dev_coords)
             if drift > _SAME_PLACE_METRES:
                 result.inconsistencies.append("photo_device_location_conflict")
                 result.details.append(
@@ -385,7 +385,7 @@ def assess(
                 )
         chosen_coords = exif_coords or dev_coords
         if site_coordinates is not None and chosen_coords is not None:
-            site_dist = _metres_between(chosen_coords, site_coordinates)
+            site_dist = metres_between(chosen_coords, site_coordinates)
             if site_dist > site_tolerance_metres:
                 result.inconsistencies.append("site_location_mismatch")
                 result.details.append(
@@ -437,7 +437,7 @@ def assess(
     if before_loc and after_loc:
         first, second = _coordinates(before_loc), _coordinates(after_loc)
         if first is not None and second is not None:
-            distance = _metres_between(first, second)
+            distance = metres_between(first, second)
             far = distance > _SAME_PLACE_METRES
             shown = f"{distance / 1000:.1f} km" if distance >= 1000 else f"{distance:.0f} m"
             result.details.append(f"The photos' GPS positions are {shown} apart.")

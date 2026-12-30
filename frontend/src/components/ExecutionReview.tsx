@@ -94,6 +94,7 @@ export default function ExecutionReview({
   const uploadId = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [remarks, setRemarks] = useState("");
+  const [photoMayBePublic, setPhotoMayBePublic] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const review = workspace.latest_review;
@@ -115,8 +116,8 @@ export default function ExecutionReview({
     <section className="space-y-4">
       <SectionTitle>Evidence and verification</SectionTitle>
       <p className="text-iron">
-        Evidence files are staff-only. Once a file is added, a different supervisor or system admin
-        must verify the fix before it is sent to the citizen.
+        Evidence files are staff-only. Once a file is added, a different supervisor
+        checks the fix, unless every automatic check of a routine case passes.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
 
@@ -287,9 +288,13 @@ export default function ExecutionReview({
                 if (decision !== "approved" && decision !== "changes_requested") return;
                 void run(async () => {
                   await apiFetch(`${path}/reviews/${review.review_id}/decision`, {
-                    method: "PUT", token, body: { decision, remarks }, onUnauthorized,
+                    method: "PUT",
+                    token,
+                    body: { decision, remarks, photo_may_be_public: photoMayBePublic },
+                    onUnauthorized,
                   });
                   setRemarks("");
+                  setPhotoMayBePublic(false);
                   await onChange();
                 });
               }}
@@ -304,6 +309,18 @@ export default function ExecutionReview({
                 value={remarks}
                 onChange={(event) => setRemarks(event.target.value)}
               />
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={photoMayBePublic}
+                  onChange={(event) => setPhotoMayBePublic(event.target.checked)}
+                />
+                <span>
+                  Neighbours may see the photo of the fix. It shows no faces, number plates or
+                  documents.
+                </span>
+              </label>
               <div className="flex flex-wrap gap-2">
                 <button type="submit" className="btn btn-primary" value="approved" disabled={busy}>
                   Approve and send to citizen

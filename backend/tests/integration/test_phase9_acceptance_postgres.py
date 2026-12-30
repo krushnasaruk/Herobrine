@@ -288,7 +288,7 @@ async def test_phase9_ten_scenario_acceptance_on_postgres(
         else:
             wa_transport = runtime.whatsapp_transport
             assert isinstance(wa_transport, MockWhatsAppTransport)
-            otp_match = re.search(r"(\d{6})", wa_transport.sent_messages[-1].body_parameters[1])
+            otp_match = re.search(r"(\d{6})", wa_transport.sent_messages[-1].body_parameters[0])
             assert otp_match is not None
             code = otp_match.group(1)
         sess = http_client.post(

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -47,6 +49,28 @@ class WhatsAppRateLimitError(WhatsAppTransportError):
         self.retry_after_seconds = retry_after_seconds
 
 
+class WhatsAppMediaTooLargeError(WhatsAppTransportError):
+    """Raised when a file is larger than the caller accepts."""
+
+    def __init__(self) -> None:
+        super().__init__("The file is too large.", error_code="whatsapp_media_too_large")
+
+
+def _recipient(user_ref: str) -> dict[str, str]:
+    """Address a phone number, or the ID that Meta gives for people who hide their number."""
+    ref = user_ref.strip()
+    return {"to": ref} if ref.lstrip("+").isdigit() else {"recipient": ref}
+
+
+def _meta_error_code(response: httpx.Response) -> int | None:
+    """Read Meta's own error number, which says what to fix. The text can hold personal data."""
+    try:
+        error = response.json()["error"]
+        return int(error["code"]) if isinstance(error, Mapping) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class WhatsAppSendResult:
     """Normalized provider response returned after outbound message acceptance."""
@@ -76,8 +100,22 @@ class WhatsAppCloudTransport(Protocol):
         template_name: str,
         language_code: str,
         body_parameters: tuple[str, ...],
+        copy_code: str | None = None,
     ) -> WhatsAppSendResult:
-        """Send a pre-approved Meta WhatsApp template message."""
+        """Send an approved template; `copy_code` fills the button of a sign-in code template."""
+        ...
+
+    async def send_interactive(
+        self,
+        *,
+        to_wa_id: str,
+        interactive: dict[str, Any],
+    ) -> WhatsAppSendResult:
+        """Send a message with reply buttons or a list."""
+        ...
+
+    async def download_media(self, media_id: str, *, max_bytes: int) -> bytes:
+        """Download a file that a citizen sent."""
         ...
 
 
@@ -92,12 +130,15 @@ class RecordedWhatsAppOutbound:
     language_code: str | None
     body_parameters: tuple[str, ...]
     provider_message_id: str
+    interactive: dict[str, Any] | None = None
+    copy_code: str | None = None
 
 
 class MockWhatsAppTransport:
     """Credential-free mock WhatsApp transport recording outbound calls without network I/O."""
 
     def __init__(self, *, fail_next_attempts: int = 0, always_fail: bool = False) -> None:
+        self.media: dict[str, bytes] = {}
         self._sent: list[RecordedWhatsAppOutbound] = []
         self._fail_remaining = fail_next_attempts
         self._always_fail = always_fail
@@ -139,6 +180,7 @@ class MockWhatsAppTransport:
         template_name: str,
         language_code: str,
         body_parameters: tuple[str, ...],
+        copy_code: str | None = None,
     ) -> WhatsAppSendResult:
         """Record a mock approved template message send."""
         if self._always_fail or self._fail_remaining > 0:
@@ -160,9 +202,27 @@ class MockWhatsAppTransport:
                 language_code=language_code,
                 body_parameters=body_parameters,
                 provider_message_id=msg_id,
+                copy_code=copy_code,
             )
         )
         return WhatsAppSendResult(provider_message_id=msg_id, accepted=True, status_code=200)
+
+    async def send_interactive(
+        self,
+        *,
+        to_wa_id: str,
+        interactive: dict[str, Any],
+    ) -> WhatsAppSendResult:
+        """Record a mock message with buttons or a list."""
+        result = await self.send_text(to_wa_id=to_wa_id, text=interactive["body"]["text"])
+        self._sent[-1] = replace(self._sent[-1], kind="interactive", interactive=interactive)
+        return result
+
+    async def download_media(self, media_id: str, *, max_bytes: int) -> bytes:
+        """Return a file that a test stored in `media`."""
+        if media_id not in self.media:
+            raise WhatsAppTransportError("Unknown media.", error_code="whatsapp_media_unavailable")
+        return self.media[media_id]
 
 
 class HttpxWhatsAppTransport:
@@ -173,7 +233,7 @@ class HttpxWhatsAppTransport:
         *,
         access_token: SecretStr | None,
         phone_number_id: str | None,
-        api_version: str = "v21.0",
+        api_version: str = "v27.0",
         base_url: str = "https://graph.facebook.com",
         timeout_seconds: float = 15.0,
         max_retries: int = 2,
@@ -195,7 +255,7 @@ class HttpxWhatsAppTransport:
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
-            "to": to_wa_id.strip(),
+            **_recipient(to_wa_id),
             "type": "text",
             "text": {"preview_url": False, "body": text},
         }
@@ -208,6 +268,7 @@ class HttpxWhatsAppTransport:
         template_name: str,
         language_code: str,
         body_parameters: tuple[str, ...],
+        copy_code: str | None = None,
     ) -> WhatsAppSendResult:
         """Post a Cloud API approved template message payload."""
         components: list[dict[str, Any]] = []
@@ -218,9 +279,19 @@ class HttpxWhatsAppTransport:
                     "parameters": [{"type": "text", "text": p} for p in body_parameters],
                 }
             )
+        if copy_code is not None:
+            components.append(
+                {
+                    "type": "button",
+                    "sub_type": "url",
+                    "index": "0",
+                    "parameters": [{"type": "text", "text": copy_code}],
+                }
+            )
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",
-            "to": to_wa_id.strip(),
+            "recipient_type": "individual",
+            **_recipient(to_wa_id),
             "type": "template",
             "template": {
                 "name": template_name,
@@ -229,6 +300,55 @@ class HttpxWhatsAppTransport:
             },
         }
         return await self._post_with_retry(to_wa_id=to_wa_id, payload=body)
+
+    async def send_interactive(
+        self,
+        *,
+        to_wa_id: str,
+        interactive: dict[str, Any],
+    ) -> WhatsAppSendResult:
+        """Post a Cloud API message with reply buttons or a list."""
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            **_recipient(to_wa_id),
+            "type": "interactive",
+            "interactive": interactive,
+        }
+        return await self._post_with_retry(to_wa_id=to_wa_id, payload=body)
+
+    async def download_media(self, media_id: str, *, max_bytes: int) -> bytes:
+        """Ask Meta for the short-lived address of a file, then download it with a size limit."""
+        failed = WhatsAppTransportError(
+            "Unable to download the WhatsApp media file.",
+            error_code="whatsapp_media_unavailable",
+            retryable=True,
+        )
+        if self._access_token is None:
+            raise failed
+        headers = {"Authorization": f"Bearer {self._access_token.get_secret_value().strip()}"}
+        lookup = f"{self._base_url}/{self._api_version}/{quote(media_id, safe='')}"
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                found = await client.get(lookup, headers=headers)
+                found.raise_for_status()
+                url = str(found.json()["url"])
+                if not url.startswith("https://"):
+                    raise failed
+                content = bytearray()
+                async with client.stream("GET", url, headers=headers) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes():
+                        content += chunk
+                        if len(content) > max_bytes:
+                            raise WhatsAppMediaTooLargeError
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            _wa_client_logger.warning(
+                "WhatsApp media download failed",
+                extra={"context": {"error_type": type(exc).__name__}},
+            )
+            raise failed from exc
+        return bytes(content)
 
     async def _post_with_retry(
         self,
@@ -302,6 +422,16 @@ class HttpxWhatsAppTransport:
                 )
 
             if response.status_code >= 400:
+                _wa_client_logger.warning(
+                    "WhatsApp rejected a message",
+                    extra={
+                        "context": {
+                            "to_masked": masked_to,
+                            "status_code": response.status_code,
+                            "meta_error_code": _meta_error_code(response),
+                        }
+                    },
+                )
                 raise WhatsAppTransportError(
                     "WhatsApp Cloud API rejected the outbound payload.",
                     error_code="whatsapp_provider_4xx",

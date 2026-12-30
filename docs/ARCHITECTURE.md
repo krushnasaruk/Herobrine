@@ -105,7 +105,7 @@ Tables are in [DB-SCHEMA.md](DB-SCHEMA.md). Points that shape the design:
 | AI model, `openai_compatible` | Code ready, needs a key |
 | Embedding model | Code ready, needs a key and 384 dimensions |
 | Telegram | Code ready, not registered; WhatsApp replaces it |
-| WhatsApp Cloud API | Code ready, needs a number and Meta credentials |
+| WhatsApp Cloud API | Code ready, same conversation code as Telegram; needs a number and Meta credentials |
 | Twilio voice and SMS | Code ready, needs a paid account and a live test |
 | Langfuse | Code ready, off |
 | Department webhooks | Address stored, no sender |

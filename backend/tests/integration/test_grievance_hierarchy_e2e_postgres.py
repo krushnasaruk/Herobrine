@@ -412,7 +412,7 @@ def test_complete_grievance_hierarchy_rbac_routing_evidence_and_oversight(
     assert rev_body["assessment"]["policy_decision"] == "auto_accepted"
     assert rev_body["assessment"]["baseline_source"] == "citizen_original"
 
-    # Citizen area feed shows completion photo (stripped of EXIF!) and awaiting confirmation state
+    # Citizen area feed shows that the fix awaits confirmation
     feed = client.get("/api/v1/community/area-feed", headers=cit_rural)
     assert feed.status_code == 200, feed.text
     matching_posts = [p for p in feed.json()["items"] if p["is_own"] is True]
@@ -420,17 +420,15 @@ def test_complete_grievance_hierarchy_rbac_routing_evidence_and_oversight(
     post = matching_posts[0]
     rural_post_id = post["post_id"]
     assert post["status"] == "resolution_proposed"
-    assert post["has_completion_photo"] is True
+    assert post["has_completion_photo"] is False
 
-    pub_photo = client.get(
-        f"/api/v1/community/posts/{rural_post_id}/completion-photo",
-        headers=cit_rural,
+    # Nobody and nothing checked this photo for faces or number plates, so neighbours get none.
+    assert (
+        client.get(
+            f"/api/v1/community/posts/{rural_post_id}/completion-photo", headers=cit_rural
+        ).status_code
+        == 404
     )
-    assert pub_photo.status_code == 200
-    assert pub_photo.headers["content-type"].startswith("image/jpeg")
-    assert "no-store" in pub_photo.headers["cache-control"]
-    decoded_pub = Image.open(BytesIO(pub_photo.content))
-    assert not decoded_pub.info.get("exif")
 
     # 7 & 8. Citizen disputes -> reopens; re-proposes -> citizen confirms idempotently
     disputed = client.post(
@@ -475,10 +473,21 @@ def test_complete_grievance_hierarchy_rbac_routing_evidence_and_oversight(
         json={
             "decision": "approved",
             "remarks": "Verified drainage shoulder re-compaction.",
+            "photo_may_be_public": True,
         },
     )
     assert sup_approve.status_code == 200, sup_approve.text
     assert sup_approve.json()["decision"] == "approved"
+    # The supervisor checked the photo: neighbours see it, stripped of EXIF.
+    pub_photo = client.get(
+        f"/api/v1/community/posts/{rural_post_id}/completion-photo",
+        headers=cit_rural,
+    )
+    assert pub_photo.status_code == 200
+    assert pub_photo.headers["content-type"].startswith("image/jpeg")
+    assert "no-store" in pub_photo.headers["cache-control"]
+    decoded_pub = Image.open(BytesIO(pub_photo.content))
+    assert not decoded_pub.info.get("exif")
     confirmed_1 = client.post(
         f"/api/v1/citizen/complaints/{rural_cid}/resolution/confirm",
         headers=cit_rural,

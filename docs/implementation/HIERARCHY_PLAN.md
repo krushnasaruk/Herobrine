@@ -2,9 +2,9 @@
 
 Written 2026-12-30, 23:40, for the agent who takes over.
 
-**Status: HIER-01 to HIER-06 are largely built but not finished. HIER-07 is in progress. Nothing is committed.** The gaps are in section 4; start there.
+**Status, 2026-12-31: committed in PR #11 together with `main` (PR #12).** Closed since this was written: admin rights on assignment and work orders, the production switch for unposted staff, the check before a repair photo becomes public, and old repair photos staying public. The other points under "Missing" in section 4 are open. Sections 1, 8 and 10 describe the state before the merge.
 
-The requirements are in [`something.txt`](../../something.txt) in the repository root (untracked). That file wins over this plan.
+The requirements are in `something.txt`, which the owner keeps outside Git. That file wins over this plan.
 
 How it got here:
 
@@ -53,9 +53,8 @@ Built:
 
 Missing:
 
-- **Admin can still assign cases.** `assign_complaint` passes `allow_admin_compat=True`. The parameter also defaults to True, so any caller that omits it lets admin through. Auto-assign in `api/v1/new_features.py` still admits admin.
-- **Admin still decides on work orders.** Admin is in `_SUPERVISORS` in `services/work_order_workflow.py`. Check admin's rights in `api/v1/incident_proofs.py` too.
-- **The adapter has no production switch.** In every environment, an unposted officer or supervisor whose session has no department reaches all complaints. Add a setting that is off in production.
+- Done: admin may read a case, but cannot assign it or act on its work orders. Still check admin's rights in `api/v1/incident_proofs.py`.
+- Done: `LEGACY_DEPARTMENT_ACCESS` controls the adapter for unposted staff. Unset means off in production and on elsewhere, staging included.
 - **Ending a posting leaves its open cases** with the former officer. Reassign them or move them to the unassigned queue.
 - The reason for creating or ending a posting has a default text. The brief asks for real accountability; consider requiring it.
 
@@ -75,8 +74,8 @@ Built: device location sent in headers, with source, accuracy, reading time, wor
 
 Missing:
 
-- **Faces, number plates and documents are not checked before publishing.** `_publish_safe_completion_photo` only strips metadata and skips protected cases. The brief requires redacting or withholding. Fix this before anything goes live. Withholding unless the photo is confirmed safe is the simplest rule.
-- **An old photo can stay public after a dispute.** Publishing uses "do nothing on conflict", with one photo per complaint, so a second repair may keep showing the first photo. Check this.
+- Done: a repair photo is public only if the supervisor marks it safe (`photo_may_be_public`), or, for automatic acceptance, the vision model is sure that it shows no private details.
+- Done: every accepted fix first removes the public photo of the earlier one.
 - The limits are loose: 500 m from the site, 200 m accuracy, reading up to 24 hours old. They are constants in code rather than versioned policy. Ask the user; about 150 m, 100 m and 10 minutes was the first agent's suggestion.
 - Confirm that no path, including a case without evidence, can propose a fix without an accepted report.
 

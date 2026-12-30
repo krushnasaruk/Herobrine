@@ -138,10 +138,13 @@ def test_dispute_and_deadline_advance_to_scoped_owners_once(
     cid = case["complaint_id"]
     staff_path = f"/api/v1/complaints/{cid}"
     citizen_path = f"/api/v1/citizen/complaints/{cid}"
+    choice = {"department_code": "d001", "officer_id": duty, "reason": "Synthetic duty officer."}
+    # An administrator runs the system and never assigns a case.
+    assert client.post(f"{staff_path}/assign", headers=admin, json=choice).status_code == 403
     assigned = client.post(
         f"{staff_path}/assign",
-        headers=admin,
-        json={"department_code": "d001", "officer_id": duty, "reason": "Synthetic duty officer."},
+        headers=_headers(supervisor, Role.SUPERVISOR, "d001"),
+        json=choice,
     )
     assert assigned.is_success, assigned.text
     duty_h = _headers(duty, Role.OFFICER, "d001")

@@ -15,10 +15,18 @@ from app.ai.models import CategoryClassificationSuggestion, StructuredGrievanceE
 from app.ai.providers.openai_compatible import OpenAICompatibleAIProvider
 from app.api.container import ServiceContainer
 from app.core.config import Settings
+from app.core.errors import AuthorizationError
 from app.core.security import ActorContext, create_signed_token
 from app.main import create_app
 from app.master_data.official_dataset import convert_categories, convert_departments
-from app.models.enums import Channel, ComplaintStatus, Language, Role, UrgencyLevel
+from app.models.enums import (
+    Channel,
+    ComplaintStatus,
+    Environment,
+    Language,
+    Role,
+    UrgencyLevel,
+)
 from app.policy.models import PolicyEvaluationInput
 from app.schemas.complaint import ComplaintCreateRequest
 from app.schemas.master_data import MasterDataImportRequest
@@ -281,7 +289,61 @@ async def test_second_policy_decision_does_not_move_the_case(
     assert context is not None and context.department_code == "d001"
     assert await workflow.list_staff_complaints(WATER_OFFICER) == ()
 
-    await workflow.assign_complaint(ADMIN, complaint_id=cid, department_code="d002")
+    # An administrator may look at a case, but never moves it.
+    assert (await workflow.enforce_complaint_department_scope(ADMIN, cid)).complaint_id == cid
+    with pytest.raises(AuthorizationError):
+        await workflow.assign_complaint(ADMIN, complaint_id=cid, department_code="d002")
+    assert await workflow.list_staff_complaints(WATER_OFFICER) == ()
+    roads_supervisor = ActorContext(
+        actor_id="SUP-ROADS", role=Role.SUPERVISOR, department_code="d001"
+    )
+    await workflow.assign_complaint(roads_supervisor, complaint_id=cid, department_code="d002")
     assert [r.record.complaint_id for r in await workflow.list_staff_complaints(WATER_OFFICER)] == [
         cid
     ]
+
+
+async def test_department_access_without_a_posting_can_be_turned_off(
+    container: ServiceContainer,
+) -> None:
+    cid = await _file(container, "c001")
+    workflow = container.complaint_workflow_service
+    assert (await workflow.enforce_complaint_department_scope(ROADS_OFFICER, cid)).complaint_id
+    workflow._legacy_department_access = False
+    with pytest.raises(AuthorizationError):
+        await workflow.enforce_complaint_department_scope(ROADS_OFFICER, cid)
+    assert await workflow.list_staff_complaints(ROADS_OFFICER) == ()
+
+
+def test_department_access_without_a_posting_is_off_in_production() -> None:
+    def allowed(environment: Environment, setting: bool | None = None) -> bool:
+        # model_construct skips the other production checks, which this test is not about.
+        return Settings.model_construct(
+            environment=environment, legacy_department_access=setting
+        ).allows_legacy_department_access
+
+    assert not allowed(Environment.PRODUCTION)
+    assert allowed(Environment.DEVELOPMENT)
+    assert allowed(Environment.PRODUCTION, True)
+    assert not allowed(Environment.DEVELOPMENT, False)
+
+
+def test_the_browser_may_send_the_place_of_a_repair_photo(container: ServiceContainer) -> None:
+    origin = "http://localhost:3000"
+    sent = (
+        "content-type,x-evidence-filename,x-device-latitude,x-device-longitude,"
+        "x-device-accuracy-m,x-device-captured-at,x-location-source,x-location-consent,"
+        "x-work-performed,x-completion-at"
+    )
+    settings = container.settings.model_copy(update={"cors_allowed_origins": [origin]})
+    with TestClient(create_app(settings=settings, container=container)) as client:
+        answer = client.options(
+            "/api/v1/staff/complaints/HF-2026-AAAAAAAA/execution/evidence/1",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "PUT",
+                "Access-Control-Request-Headers": sent,
+            },
+        )
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["access-control-allow-origin"] == origin

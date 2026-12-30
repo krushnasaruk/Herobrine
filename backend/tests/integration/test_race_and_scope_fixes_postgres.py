@@ -44,7 +44,7 @@ from tests.integration.test_runtime_policy_postgres import synthetic_bundle
 pytestmark = pytest.mark.integration
 
 CITIZEN = "race-citizen"
-ADMIN = ActorContext(actor_id="race-admin", role=Role.ADMIN)
+SUPERVISOR = ActorContext(actor_id="race-supervisor", role=Role.SUPERVISOR, department_code="d001")
 
 
 class Desk:
@@ -138,7 +138,9 @@ def test_auto_assign_obeys_the_rules_of_a_normal_assignment(desk: Desk) -> None:
     desk.put(cid, status="closed")
     assert desk.client.post(url, headers=insider).status_code == 409
     desk.put(cid, status="awaiting_review", assigned_department_code=None)
-    undecided = desk.client.post(url, headers=desk.admin)
+    assert desk.client.post(url, headers=desk.admin).status_code == 403
+    # A supervisor of all departments sees a case that has none yet.
+    undecided = desk.client.post(url, headers=_headers("supervisor-all", Role.SUPERVISOR))
     assert (undecided.status_code, undecided.json()["code"]) == (409, "department_required")
     untouched = desk.row(cid)
     assert untouched["status"] == "awaiting_review"
@@ -205,7 +207,7 @@ def test_a_waiting_change_sees_the_status_that_was_just_saved(desk: Desk, action
     officer = ActorContext(actor_id="officer-d001", role=Role.OFFICER, department_code="d001")
     calls: dict[str, Callable[[], Awaitable[Any]]] = {
         "assign": lambda: workflow.assign_complaint(
-            ADMIN, complaint_id=cid, department_code="d001"
+            SUPERVISOR, complaint_id=cid, department_code="d001"
         ),
         "status": lambda: workflow.change_status(
             officer,
