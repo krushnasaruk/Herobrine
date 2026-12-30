@@ -106,6 +106,32 @@ Full evidence-based audit recorded in [TASK_AUDIT.md](TASK_AUDIT.md) (no applica
 - **Breakdown:** **4** `COMPLETE AND VERIFIED` (`INJ-02`, `EVD-02`, `REC-01`, `QA-01`), **9** `BLOCKED BY ENVIRONMENT` (baseline PG tasks unable to re-run on this Windows host), **9** `IMPLEMENTED BUT NOT FULLY VERIFIED`, **5** `PARTIALLY IMPLEMENTED` (`DUP-02`–`DUP-05`, `QA-02`), **2** `IMPLEMENTED BUT BROKEN` (`SEC-01`, `COM-01` — wrong `policy_decisions_table` columns in both new tests; `/community/incidents` vs `/community/feed` in `COM-01`), **6** `NOT IMPLEMENTED` (`TASK-02`, `SLA-02`, `REC-02`, `COM-02`–`COM-04`).
 - **PR readiness:** **NOT READY until `SEC-01` and `COM-01` test contract bugs are fixed and full suites pass in `backend/.venv-dev` + `frontend/node_modules`.**
 
+## Full CPython 3.11 + PostgreSQL + Next.js verification (2026-12-30)
+
+- **Backend (`backend/.venv-dev`, Python 3.11.9, `pgserver`, `tzdata`):**
+  - `ruff check app tests`: **PASS** (`All checks passed!`)
+  - `mypy app`: **PASS** (`Success: no issues found in 216 source files`)
+  - `alembic heads`: **`0024_merge_heads (head)`** (single head)
+  - `pytest -q -p no:cacheprovider --tb=short`: **413 passed, 0 failed, 0 skipped** (510.49s)
+  - `scripts/demo_runtime_policy.py`: **PASS** (V2 → invalid V3 rollbacks → V3 → V4)
+  - `scripts/demo_hackfusion_extensions.py`: **PASS**
+  - `scripts/benchmark_draft_dedup.py`: **PASS** (synthetic fast-path proxy: P=1.0, R=0.6667, F1=0.80, 4/9 exact hits = 44.4% avoided, 0.194 ms)
+- **Frontend (`frontend/`, Node v24.16.0):**
+  - `npm run lint` (`eslint . --max-warnings=0`): **PASS** (0 warnings, 0 errors)
+  - `npm run typecheck` (`tsc --noEmit`): **PASS** (0 errors)
+  - `npm test`: **13 passed, 0 failed, 0 skipped**
+  - `npm run build`: **PASS** (21/21 routes built)
+- **Local PostgreSQL 18.4 + pgvector `v0.8.1`:** Built from official source, installed into `C:\Program Files\PostgreSQL\18`, enabled in `takrarsetu_dev` after turning off Windows Smart App Control.
+- **Bugs caught & fixed during full verification:** `frontend/src/lib/types.ts` (`assigned_officer_id`), `backend/app/api/v1/workflows.py` (tuple unpack in `SLA-02`), `backend/app/main.py` (`whatsapp_draft_no_store` middleware for error responses), `backend/app/models/execution.py` & `evidence_assessment.py` (`metadata_warnings` instead of hard `missing` blocker), `backend/app/embeddings/providers/local_disk.py` (mypy ignore for optional `sentence_transformers`), `test_prediction_services_and_scenarios.py` (`UUID` import), `test_observability_api.py` & `test_incident_community_postgres.py` (`is_active=False`, `PolicyAction` enum strings, `DepartmentCandidate` dict shape, valid Crockford ID, direct insert for `cid_no_policy`).
+- **PR readiness:** **GREEN — Ready to commit/push fixes onto `feat/hackfusion-35-tasks-and-audit` and merge PR.** All AI/embedding/WhatsApp providers remain on `mock` defaults until live API keys are provided.
+
+## Three-chunk deep verification complete (2026-12-30)
+
+- **Chunk 1 (`POL-01`–`POL-04`, `INJ-01`–`INJ-02`, `TASK-01`–`TASK-02`, `EVD-02`, `EVD-01`):** **10/10 COMPLETE AND VERIFIED** (fixed real `POL-03` `ServiceContainer.work_order_workflow` wiring bug; added PG test `test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event`; 14/14 passed).
+- **Chunk 2 (`WA-01`–`WA-03`, `OFF-01`–`OFF-03`, `REC-01`–`REC-02`, `SLA-01`–`SLA-02`):** **10/10 COMPLETE AND VERIFIED** (added `SLA-02` PG citizen redaction/staff owner/wrong-dept 403 assertions + `WA-02` `pragma: no-cache` assertion; 12/12 passed).
+- **Chunk 3 (`EVD-03`, `DUP-01`–`DUP-05`, `SEC-01`–`SEC-02`, `COM-01`–`COM-04`, `QA-01`–`QA-03`):** **15/15 COMPLETE AND VERIFIED** (added `test_draft_dedup_postgres.py` + `COM-03`/`COM-04` PG assertions; 12/12 passed).
+- **Honest external prerequisites:** `DUP-02` live model inference requires an explicit pre-downloaded `EMBEDDING_LOCAL_MODEL_DIR` (no auto-download); AI/embedding/WhatsApp providers remain on `mock` defaults until live API keys are added.
+
 ## Batch 1 — SEC-01 and COM-01 repairs (2026-12-30)
 
 - **Work units 1–5 implemented and schema-validated** (`extra=[] missing_required=[]` across all 7 inserted SQLAlchemy tables, `py_compile` clean, line length `<= 100` chars).

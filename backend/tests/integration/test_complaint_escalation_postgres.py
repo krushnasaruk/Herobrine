@@ -216,3 +216,42 @@ def test_dispute_and_deadline_advance_to_scoped_owners_once(
     assert remaining["complaint_id"] == cid
     assert remaining["created_at"] == case["created_at"]
     assert remaining["status"] == "reopened"
+
+    # SLA-02: Citizen escalations endpoint hides private staff identities.
+    cit_esc = client.get(
+        f"{citizen_path}/escalations", headers={"Authorization": f"Bearer {renewed}"}
+    )
+    assert cit_esc.is_success, cit_esc.text
+    assert len(cit_esc.json()["items"]) == 2
+    assert supervisor not in cit_esc.text
+    assert senior not in cit_esc.text
+    assert cit_esc.json()["latest"]["effective_due_at"] is not None
+
+    # SLA-02: Staff escalations endpoint returns full owner history and blocks wrong dept.
+    staff_token = create_signed_token(
+        actor_id=supervisor,
+        role=Role.SUPERVISOR,
+        department_code="d001",
+        signing_secret=_TEST_SIGNING_SECRET,
+        now=container.clock.now_utc(),
+    )
+    wrong_dept_token = create_signed_token(
+        actor_id="other-dept-sup",
+        role=Role.SUPERVISOR,
+        department_code="d999",
+        signing_secret=_TEST_SIGNING_SECRET,
+        now=container.clock.now_utc(),
+    )
+    staff_esc = client.get(
+        f"/api/v1/staff/complaints/{cid}/escalations",
+        headers={"Authorization": f"Bearer {staff_token}"},
+    )
+    assert staff_esc.is_success, staff_esc.text
+    assert [i["owner_id"] for i in staff_esc.json()["items"]] == [supervisor, senior]
+    assert (
+        client.get(
+            f"/api/v1/staff/complaints/{cid}/escalations",
+            headers={"Authorization": f"Bearer {wrong_dept_token}"},
+        ).status_code
+        == 403
+    )

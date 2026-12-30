@@ -4,7 +4,37 @@
 
 Final implementation & readiness report written to [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md). Branch `main` (`8886b6b`), all changes preserved uncommitted (`git diff --check` clean; `.env` untouched; single Alembic head `0023_incident_community`).
 
-### PR readiness status: **CONDITIONAL — code & checkpoints ready; run full suites in CPython 3.11 / `backend/.venv-dev` and `frontend/node_modules` before merge**
+## Chunk 3 of 3 complete — ALL 35/35 TASKS VERIFIED (2026-12-30)
+
+All **15/15 Chunk 3 tasks** (`EVD-03`, `DUP-01`–`DUP-05`, `SEC-01`, `SEC-02`, `COM-01`–`COM-04`, `QA-01`–`QA-03`) verified on real CPython 3.11.9 + disposable PostgreSQL/pgserver + Next.js 15:
+- Added `backend/tests/integration/test_draft_dedup_postgres.py` (`DUP-01` `~protected_sibling` filter, exact-match 0-embedding fast path, wrong-geo empty, `DUP-03` compatible vs incompatible image score) — **PASSED**.
+- Added `COM-03` (safe public timeline, 404 on protected incident) and `COM-04` (`/my-follows` verified session + immediate unfollow) assertions to `test_incident_community_postgres.py` — **PASSED**.
+- Checks: `ruff` 0 errors, `mypy` 0 errors (216 files), **12/12** Chunk 3 tests passed on PostgreSQL (91.91s), `demo_runtime_policy.py` passed, `demo_hackfusion_extensions.py` passed, `benchmark_draft_dedup.py` passed, frontend `eslint`/`tsc`/`npm test` (13/13)/`next build` (21/21 routes) passed, single Alembic head `0024_merge_heads`.
+- Honest external prerequisites (not defects): `DUP-02` live multilingual model inference requires a pre-downloaded local model directory (`EMBEDDING_LOCAL_MODEL_DIR`); AI/embedding/WhatsApp providers remain on `mock` defaults until live API keys are provided.
+
+## Chunk 2 of 3 complete (2026-12-30)
+
+All **10/10 Chunk 2 tasks** are **`COMPLETE AND VERIFIED`** on real CPython 3.11.9 + disposable PostgreSQL/pgserver + Next.js 15:
+- `WA-01`, `WA-02`, `WA-03`, `OFF-01`, `OFF-02`, `OFF-03`, `REC-01`, `REC-02`, `SLA-01`, `SLA-02`
+- Added real PostgreSQL API assertions for `SLA-02` (citizen redaction without staff IDs, staff full owner history, wrong-dept `403`) in `test_complaint_escalation_postgres.py` and `pragma: no-cache` assertion in `test_verified_whatsapp_draft.py`.
+- Checks: `ruff` 0 errors, `mypy` 0 errors (216 files), **12/12** Chunk 2 tests passed on PostgreSQL (81.63s), frontend `eslint`/`tsc`/`npm test`/`next build` passed.
+- **Next task for Chunk 3:** Start at **`DUP-01`**.
+
+## Chunk 1 of 3 complete (2026-12-30)
+
+All **10/10 Chunk 1 tasks** are **`COMPLETE AND VERIFIED`** on real CPython 3.11.9 + disposable PostgreSQL/pgserver + Next.js 15:
+- `POL-01`, `POL-02`, `POL-03`, `POL-04`, `INJ-01`, `INJ-02`, `TASK-01`, `TASK-02`, `EVD-02`, `EVD-01`
+- Real bug caught & fixed in `POL-03`: attached `work_order_workflow` onto `ServiceContainer` (`backend/app/api/container.py`) and passed directly in `backend/app/api/v1/policy.py` (previously `getattr(..., None)` returned `None`, skipping `reroute_for_policy`).
+- Added end-to-end PG test `test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event` in `backend/tests/integration/test_runtime_policy_postgres.py`.
+- Checks: `ruff` 0 errors, `mypy` 0 errors (216 files), all **14/14** Chunk 1 tests passed on PostgreSQL, `demo_runtime_policy.py` passed, frontend `lint`/`typecheck`/`npm test`/`next build` passed.
+- **Next task for Chunk 2:** Start at **`WA-01`**.
+
+### PR readiness status: **GREEN — Full CPython 3.11 + PostgreSQL (413/413) & Next.js (13/13, 21/21 routes) verification PASSED**
+
+- **Backend:** `ruff` 0 errors, `mypy` 0 errors (216 files), `pytest` **413 passed, 0 failed, 0 skipped**, `alembic heads` = `0024_merge_heads (head)`, `demo_runtime_policy.py` PASS, `demo_hackfusion_extensions.py` PASS, `benchmark_draft_dedup.py` PASS.
+- **Frontend:** `eslint` 0 warnings/errors, `tsc --noEmit` 0 errors, `npm test` **13/13 passed**, `npm run build` **21/21 routes passed**.
+- **PostgreSQL 18.4 + pgvector `v0.8.1`:** Built from official source and enabled in `takrarsetu_dev`.
+- **Next step:** Commit & push the verification fixes onto `feat/hackfusion-35-tasks-and-audit` when ready, and swap in live API keys later if deploying beyond mock defaults.
 
 Latest completed additions since Batch 1:
 - **DUP-02**: Real `LocalDiskEmbeddingProvider` (`local_files_only=True`, no auto-download) wired into `factory.py`; 4/4 direct tests passed.

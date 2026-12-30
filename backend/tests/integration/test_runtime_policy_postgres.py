@@ -125,3 +125,191 @@ def test_concurrent_activation_reconciles_case_once(execution_client: TestClient
     assert [row["work_order_id"] for row in client.get(task_path, headers=admin).json()] == [
         work_order_id
     ]
+
+
+def test_pol03_and_pol04_reroute_work_orders_and_publish_realtime_event(
+    execution_client: TestClient,
+) -> None:
+    """POL-03 reroutes eligible open work orders in place; POL-04 publishes realtime event."""
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.database.tables import (
+        realtime_events_table,
+        work_order_events_table,
+        work_orders_table,
+    )
+
+    client = execution_client
+    admin = _headers("pol03-admin", Role.ADMIN)
+    officer_a = _headers("pol03-officer-a", Role.OFFICER, "d001")
+    owner = _headers("pol03-citizen", Role.STUDENT)
+
+    v2 = synthetic_bundle("V2")
+    v2["departments_csv"] = str(v2["departments_csv"]) + (
+        "D002,Synthetic New Dept,Road repair,District-wide,Demo,"
+        "new@example.invalid,Mock,MOCK-WEBHOOK-D002,False,Synthetic fixture\n"
+    )
+    assert client.post(_BUNDLES, headers=admin, json=v2).is_success
+
+    created = client.post(
+        "/api/v1/complaints",
+        headers=owner,
+        json={
+            "originating_channel": "web",
+            "channel_user_ref": "pol03-citizen",
+            "language": "en",
+            "category_code": "c001",
+            "description": "Synthetic pothole for reroute verification.",
+            "location": "Demo area",
+            "urgency": "normal",
+            "confirmed_by_submitter": True,
+            "policy_answers": {"landmark": "Clock tower"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = created.json()["complaint_id"]
+    tasks_url = f"/api/v1/staff/complaints/{cid}/work-orders"
+
+    open_task = client.post(
+        tasks_url,
+        headers=admin,
+        json={
+            "title": "Open reroutable task",
+            "instructions": "Repair damaged road section.",
+            "target_department": "d001",
+            "idempotency_key": "pol03-open",
+        },
+    )
+    frozen_task = client.post(
+        tasks_url,
+        headers=admin,
+        json={
+            "title": "Frozen task",
+            "instructions": "Awaiting senior intervention.",
+            "target_department": "d001",
+            "idempotency_key": "pol03-frozen",
+        },
+    )
+    done_task = client.post(
+        tasks_url,
+        headers=admin,
+        json={
+            "title": "Completed task",
+            "instructions": "Already completed work.",
+            "target_department": "d001",
+            "idempotency_key": "pol03-done",
+        },
+    )
+    assert open_task.status_code == 201
+    assert frozen_task.status_code == 201
+    assert done_task.status_code == 201
+
+    open_id = UUID(open_task.json()["work_order_id"])
+    frozen_id = UUID(frozen_task.json()["work_order_id"])
+    done_id = UUID(done_task.json()["work_order_id"])
+
+    db = client.app.state.container.database_manager
+    portal = client.portal
+    assert db is not None and portal is not None
+
+    async def mark_frozen_and_done() -> None:
+        from sqlalchemy import update
+
+        async with db.session_scope() as (session, _):
+            await session.execute(
+                update(work_orders_table)
+                .where(work_orders_table.c.work_order_id == frozen_id)
+                .values(transfer_frozen=True, assigned_officer_id="pol03-senior")
+            )
+            await session.execute(
+                update(work_orders_table)
+                .where(work_orders_table.c.work_order_id == done_id)
+                .values(status="completed")
+            )
+
+    portal.call(mark_frozen_and_done)
+
+    # Invalid V3 bundle must NOT change active policy or publish policy.bundle_activated.
+    bad_v3 = synthetic_bundle("V3")
+    bad_v3["categories_csv"] = "bad,header\n1,2\n"
+    bad_res = client.post(_BUNDLES, headers=admin, json=bad_v3)
+    assert not bad_res.is_success
+
+    # Valid V3 bundle reroutes C001 from D001 -> D002.
+    v3 = synthetic_bundle("V3")
+    v3["departments_csv"] = v2["departments_csv"]
+    v3["categories_csv"] = str(v3["categories_csv"]).replace(
+        "D001,Synthetic Works", "D002,Synthetic New Dept"
+    )
+    v3["local_rules_csv"] = str(v3["local_rules_csv"]).replace("D001", "D002")
+    activated = client.post(_BUNDLES, headers=admin, json=v3)
+    assert activated.is_success, activated.text
+    assert activated.json()["reconciled_cases"] == 1
+
+    # Verify DB state: open moved to d002 with policy_reroute event; frozen/done untouched.
+    async def inspect_db() -> tuple[dict[UUID, tuple[str, str | None]], list[str], list[str]]:
+        async with db.session_scope() as (session, _):
+            rows = (
+                (
+                    await session.execute(
+                        select(
+                            work_orders_table.c.work_order_id,
+                            work_orders_table.c.department_code,
+                            work_orders_table.c.assigned_officer_id,
+                        ).where(work_orders_table.c.complaint_id == cid)
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            states = {
+                r["work_order_id"]: (str(r["department_code"]), r["assigned_officer_id"])
+                for r in rows
+            }
+            ev_actions = list(
+                (
+                    await session.execute(
+                        select(work_order_events_table.c.action).where(
+                            work_order_events_table.c.task_id == open_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            rt_events = list(
+                (
+                    await session.execute(
+                        select(realtime_events_table.c.event_type).where(
+                            realtime_events_table.c.event_type == "policy.bundle_activated"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return states, ev_actions, rt_events
+
+    states, ev_actions, rt_events = portal.call(inspect_db)
+    assert states[open_id] == ("d002", None)
+    assert states[frozen_id] == ("d001", "pol03-senior")
+    assert states[done_id][0] == "d001"
+    assert "policy_reroute" in ev_actions
+    # V2 + V3 activated -> 2 policy.bundle_activated events (failed V3 published none).
+    assert len(rt_events) == 2
+
+    # Cross-department officer A cannot modify the rerouted task now owned by d002.
+    assert (
+        client.patch(
+            f"/api/v1/staff/work-orders/{open_id}",
+            headers=officer_a,
+            json={"action": "progress", "reason": "Unauthorized stale dept update."},
+        ).status_code
+        == 403
+    )
+    # Unrelated department officer sees zero tasks on this complaint (no cross-dept leakage).
+    officer_other = _headers("pol03-officer-other", Role.OFFICER, "d999")
+    other_list = client.get(tasks_url, headers=officer_other)
+    assert other_list.status_code == 200 and other_list.json() == []

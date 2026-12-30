@@ -56,6 +56,13 @@ def _policy_decision_row(
     requested_by_actor_id: str = "sec01-creator",
     now: datetime,
 ) -> dict[str, object]:
+    candidate = {
+        "department_code": "d001",
+        "department_name": "Demo Works",
+        "priority": 1,
+        "jurisdiction": "District-wide",
+        "is_primary": True,
+    }
     return {
         "decision_id": uuid4(),
         "complaint_id": complaint_id,
@@ -64,13 +71,15 @@ def _policy_decision_row(
         "confidence_input": confidence_input,
         "confidence_threshold": 0.8,
         "sla_days": 5,
-        "department_candidates": ["d001"],
-        "selected_department": {"department_code": "d001"},
+        "department_candidates": [candidate],
+        "selected_department": candidate,
         "requires_human_review": sensitive,
         "identity_hiding_required": sensitive,
         "sensitive": sensitive,
         "auto_resolution_allowed": False,
-        "permitted_actions": ["route_to_human_review"] if sensitive else ["assign_department"],
+        "permitted_actions": (
+            ["request_human_review"] if sensitive else ["route_to_department"]
+        ),
         "blocked_actions": ["auto_reject_complaint"],
         "decision_reasons": ["sensitive_category"] if sensitive else ["routine_category"],
         "requested_by_actor_id": requested_by_actor_id,
@@ -95,7 +104,7 @@ def _policy_version_stmt(version: str, now: datetime):
             effective_at=now,
             created_at=now,
             created_by="sec01-seed",
-            is_active=True,
+            is_active=False,
         )
         .on_conflict_do_nothing(index_elements=["version"])
     )
@@ -146,11 +155,7 @@ def test_public_trace_and_nearby_exclude_sensitive_and_private_fields(
         description="Confidential harassment safety report 888.",
         channel_user_ref="private-user-identifier-888",
     )
-    cid_no_policy = _create_complaint(
-        client,
-        description="Complaint without policy decision 999.",
-        channel_user_ref="private-user-identifier-999",
-    )
+    cid_no_policy = "HF-2026-662233B2"
 
     now = datetime.now(UTC)
     taluka_id = uuid4()
@@ -167,6 +172,25 @@ def test_public_trace_and_nearby_exclude_sensitive_and_private_fields(
                     is_active=True,
                     is_synthetic=True,
                     source_version="sec01-test",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.execute(
+                insert(complaints_table).values(
+                    id=uuid4(),
+                    complaint_id=cid_no_policy,
+                    channel="web",
+                    channel_user_key="private-user-identifier-999",
+                    channel_identity_verified=False,
+                    language="en",
+                    category_code="hostel_dining",
+                    category_label="Hostel & Dining",
+                    description="Complaint without policy decision 999.",
+                    location="Private street address 42",
+                    urgency="normal",
+                    status="awaiting_review",
+                    confirmed_by_submitter=True,
                     created_at=now,
                     updated_at=now,
                 )
@@ -192,8 +216,7 @@ def test_public_trace_and_nearby_exclude_sensitive_and_private_fields(
                 )
             )
             # Seed 2 verified routine cases in SEC01 Taluka (below threshold 3 -> hidden)
-            for idx in range(2):
-                cid = f"HF-2026-660000A{idx}"
+            for idx, cid in enumerate(("HF-2026-662233A2", "HF-2026-662233A3")):
                 await session.execute(
                     insert(complaints_table).values(
                         id=uuid4(),
@@ -255,7 +278,7 @@ def test_public_trace_and_nearby_exclude_sensitive_and_private_fields(
 
     # Adding a 3rd verified non-sensitive complaint makes the aggregate visible.
     async def add_third_verified() -> None:
-        cid = "HF-2026-660000A2"
+        cid = "HF-2026-662233A4"
         async with db.session_scope() as (session, _):
             await session.execute(
                 insert(complaints_table).values(
