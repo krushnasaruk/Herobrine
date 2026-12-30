@@ -18,7 +18,7 @@ This is a hackathon prototype on synthetic data. It is not an official governmen
 | Deadline risk and recurrence alerts | Yes, with an experimental model |
 | Citizen confirms or disputes; a dispute reopens the case | Yes |
 | Audit log of every AI decision, and a step-by-step view | Yes |
-| Collector and senior officer view, false-location checks | Yes |
+| Collector, authority head and team view, false-location checks | Yes |
 | All seven extensions, shown on `/features` | Yes, see the [compliance report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md) |
 | Sign in with Google | Needs a [client ID](docs/GOOGLE_SIGN_IN.md) |
 
@@ -52,7 +52,7 @@ Follow the [local setup and checks](docs/implementation/START_HERE.md#local-envi
 
 For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEMO_PASSWORD` in `backend/.env`.
 
-On `/login`, open **Staff**, choose a role (officer, supervisor, senior officer, district collector, administrator) and a department, then enter that password.
+On `/login`, open **Staff**, choose a role (officer, supervisor, authority head, collector, administrator) and a department, then enter that password.
 
 The API and the officers' app also take these user names with the same password:
 
@@ -64,7 +64,7 @@ The API and the officers' app also take these user names with the same password:
 | `supervisor` | Supervisor | All departments |
 | `supervisor_roads` | Supervisor | Public Works Department |
 | `supervisor_water` | Supervisor | Water Supply Department |
-| `authority_head`, `collector` | Senior officer, collector | Their area |
+| `authority_head`, `collector` | Authority head, collector | Their area |
 | `admin` | Admin | Data loading, policy, AI runs |
 
 **Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The Staff tab then shows "Continue without a password". Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.

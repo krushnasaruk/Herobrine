@@ -37,7 +37,7 @@ const ASSIGNABLE_ROLES = [
   ["local_officer", "Local officer"],
   ["local_supervisor", "Local supervisor"],
   ["authority_head", "Authority head"],
-  ["collector", "District collector"],
+  ["collector", "Collector"],
   ["system_admin", "System admin"],
 ] as const;
 

@@ -1,8 +1,8 @@
 # Restart checkpoint
 
-**2026-12-31:** PR #11 contains `main`; the results are at the top of [STATUS.md](STATUS.md). The Alembic head is `0032_merge_fix_checks`. The owner's Supabase database is still at `0030`: migrate it, with the owner's approval, before restarting the local services on this code.
+**2026-12-31:** PR #11 contains `main`; the results are at the top of [STATUS.md](STATUS.md). The Alembic head is `0032_merge_fix_checks`. The owner approved migrating their Supabase database to this head, then policy V2 to V4 and the demo staff.
 
-**Next work:** close the remaining gaps in the grievance hierarchy (HIER-01 to HIER-07). [HIERARCHY_PLAN.md](HIERARCHY_PLAN.md) lists what is built, what is missing and the full project context.
+**Next work:** a teammate merges the phone part; the AWS deployment waits for its role. The team page and the human help queue are built ([DEMO_GUIDE](../DEMO_GUIDE.md)). Then close the remaining gaps in the grievance hierarchy (HIER-01 to HIER-07). [HIERARCHY_PLAN.md](HIERARCHY_PLAN.md) lists what is built, what is missing and the full project context.
 
 ## Grievance hierarchy verification · 2026-12-30
 

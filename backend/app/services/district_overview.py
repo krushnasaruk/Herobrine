@@ -1,7 +1,7 @@
-"""What a collector, a senior officer or an administrator sees of the whole district.
+"""What a supervisor, an authority head and the collector see of the levels below them.
 
-Everything is read from the live tables. Scope comes from the caller's active assignments, so a
-senior officer of the Zilla Parishad sees rural areas and one of a town council sees that town.
+Everything is read from the live tables. Scope comes from the caller's active assignments, so an
+authority head of the Zilla Parishad sees rural areas and one of a town council sees that town.
 """
 
 from __future__ import annotations
@@ -25,9 +25,10 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    update,
 )
 
-from app.core.errors import AuthorizationError, NotFoundError
+from app.core.errors import AuthorizationError, ConflictError, NotFoundError
 from app.core.security import ActorContext
 from app.database.engine import DatabaseManager
 from app.database.tables import (
@@ -36,6 +37,7 @@ from app.database.tables import (
     complaint_resolution_reviews_table,
     complaint_runtime_policies_table,
     complaints_table,
+    department_officers_table,
     departments_table,
     offices_table,
     policy_decisions_table,
@@ -60,6 +62,7 @@ _reviews = complaint_resolution_reviews_table
 _AREA_TYPES = {AdministrativeUnitType.TALUKA, AdministrativeUnitType.URBAN_LOCAL_BODY}
 _CLOSED = ("resolved", "closed")
 _ATTENTION_LIMIT = 50
+_WORK = ("open", "late", "raised", "check")
 AREA_UNKNOWN = "Area not named"
 _SENSITIVE_OVERSIGHT_REDACTED = (
     "[Sensitive grievance narrative redacted in oversight view — inspect via authorized "
@@ -69,22 +72,44 @@ _SENSITIVE_OVERSIGHT_REDACTED = (
 # The order a case travels in, from the village office to the collector.
 _CHAIN: tuple[tuple[str, CanonicalRole, tuple[OfficeType, ...]], ...] = (
     (
-        "Field officer",
+        "Local officer",
         CanonicalRole.LOCAL_OFFICER,
         (OfficeType.GRAM_PANCHAYAT_OFFICE, OfficeType.MUNICIPAL_DEPT_OFFICE),
     ),
     (
-        "Supervisor",
+        "Local supervisor",
         CanonicalRole.LOCAL_SUPERVISOR,
         (OfficeType.BDO_OFFICE, OfficeType.MUNICIPAL_ZONE_OFFICE),
     ),
     (
-        "Senior officer",
+        "Authority head",
         CanonicalRole.AUTHORITY_HEAD,
         (OfficeType.ZILLA_PARISHAD, OfficeType.ULB_HQ),
     ),
-    ("District collector", CanonicalRole.COLLECTOR, (OfficeType.COLLECTORATE,)),
+    ("Collector", CanonicalRole.COLLECTOR, (OfficeType.COLLECTORATE,)),
 )
+
+
+_DESK_ROLES = {
+    CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+}
+_RURAL_OFFICES = {
+    OfficeType.ZILLA_PARISHAD,
+    OfficeType.BDO_OFFICE,
+    OfficeType.GRAM_PANCHAYAT_OFFICE,
+}
+_BELOW: dict[CanonicalRole, tuple[CanonicalRole, ...]] = {
+    CanonicalRole.LOCAL_SUPERVISOR: (CanonicalRole.LOCAL_OFFICER,),
+    CanonicalRole.AUTHORITY_HEAD: (CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.LOCAL_OFFICER),
+    CanonicalRole.COLLECTOR: (
+        CanonicalRole.AUTHORITY_HEAD,
+        CanonicalRole.LOCAL_SUPERVISOR,
+        CanonicalRole.LOCAL_OFFICER,
+    ),
+}
+HELP_LEVEL = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,22 +188,33 @@ class DistrictOverview:
         hierarchy: HierarchyRepository,
         auth: HierarchicalAuthorizationService,
         clock: Clock,
+        *,
+        legacy_department_access: bool = False,
     ) -> None:
         self._db = db
         self._hierarchy = hierarchy
         self._auth = auth
         self._clock = clock
+        self._legacy = legacy_department_access
 
     async def _reach(
         self, actor: ActorContext, units: Sequence[AdministrativeUnitRecord]
     ) -> _Reach:
-        if actor.canonical_role not in {CanonicalRole.COLLECTOR, CanonicalRole.AUTHORITY_HEAD}:
+        if actor.canonical_role not in _DESK_ROLES:
             raise AuthorizationError()
         scopes = [
             scope
             for scope in await self._auth.resolve_active_scopes(actor)
             if scope.assignment_role is actor.canonical_role
         ]
+        supervisor = actor.canonical_role is CanonicalRole.LOCAL_SUPERVISOR
+        department = (actor.department_code or "").strip().lower()
+        if supervisor and self._legacy and not await self._auth.has_posting(actor):
+            # The same rule as in the workspace: without a posting, the department decides.
+            return _Reach(
+                routed_department_expression() == department if department else true(),
+                "Your department" if department else "All departments",
+            )
         if not scopes:
             raise AuthorizationError(
                 "This account has no active post in the district. An administrator has to add it.",
@@ -186,8 +222,6 @@ class DistrictOverview:
             )
         if actor.canonical_role is CanonicalRole.COLLECTOR:
             return _Reach(true(), "Whole district")
-        if actor.canonical_role is not CanonicalRole.AUTHORITY_HEAD:
-            raise AuthorizationError()
         allowed = {unit_id for scope in scopes for unit_id in _units_of(scope, units)}
         offices = offices_table
         in_office = (
@@ -200,9 +234,23 @@ class DistrictOverview:
             .exists()
         )
         names = {
-            "Rural areas" if scope.office_type is OfficeType.ZILLA_PARISHAD else "Town areas"
+            "Rural areas" if scope.office_type in _RURAL_OFFICES else "Town areas"
             for scope in scopes
         }
+        if supervisor:
+            by_department = [
+                and_(
+                    _c.c.administrative_unit_id.in_(_units_of(scope, units)),
+                    routed_department_expression() == scope.office_department_code,
+                )
+                if scope.office_department_id is not None
+                else _c.c.administrative_unit_id.in_(_units_of(scope, units))
+                for scope in scopes
+            ]
+            return _Reach(
+                or_(*by_department, _c.c.assigned_officer_id == actor.actor_id),
+                " and ".join(sorted(names)),
+            )
         return _Reach(
             or_(
                 _c.c.administrative_unit_id.in_(allowed),
@@ -358,6 +406,237 @@ class DistrictOverview:
             "reopened_cases": [self._case(row, names, area_of) for row in reopened_rows],
         }
 
+    @staticmethod
+    def _needs_help() -> ColumnElement[bool]:
+        """Every level missed its deadline and nobody has taken the case since."""
+        return and_(
+            _c.c.status.notin_(_CLOSED),
+            _latest(_events.c.level) == HELP_LEVEL,
+            _c.c.assigned_officer_id.is_(None),
+        )
+
+    def _help_reach(self, actor: ActorContext, reach: _Reach) -> ColumnElement[bool]:
+        """A case without a known place belongs to no authority, so any authority head sees it."""
+        if actor.canonical_role is not CanonicalRole.AUTHORITY_HEAD:
+            return reach.condition
+        return or_(
+            reach.condition,
+            and_(_c.c.administrative_unit_id.is_(None), _c.c.assigned_office_id.is_(None)),
+        )
+
+    async def team(self, actor: ActorContext) -> dict[str, Any]:
+        """The people below the caller with their work, and the cases that came up to the caller."""
+        now = self._clock.now_utc()
+        async with self._db.read_session():
+            units = await self._hierarchy.list_units(active_only=False)
+            reach = await self._reach(actor, units)
+            role = actor.canonical_role
+            assert role is not None  # noqa: S101 - _reach refused every other caller
+            level = func.coalesce(_latest(_events.c.level), 0)
+            is_open = _c.c.status.notin_(_CLOSED)
+            row_set = (
+                select(
+                    _c.c.assigned_officer_id.label("owner"),
+                    and_(is_open, _due() <= now).label("late"),
+                    (level > 0).label("raised"),
+                    _pending_supervisor_review().label("check"),
+                )
+                .where(reach.condition, is_open)
+                .subquery()
+            )
+            columns = self._case_columns(now)
+            order = (level.desc(), _due(), _c.c.complaint_id)
+            async with self._db.session_scope() as (session, _):
+                groups = (
+                    (
+                        await session.execute(
+                            select(row_set, func.count().label("cases")).group_by(*row_set.c)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                names = {
+                    str(code).lower(): str(name)
+                    for code, name in (
+                        await session.execute(
+                            select(
+                                departments_table.c.department_code,
+                                departments_table.c.department_name,
+                            )
+                        )
+                    ).all()
+                }
+
+                async def cases(*where: ColumnElement[bool]) -> list[dict[str, Any]]:
+                    rows = await session.execute(
+                        columns.where(*where).order_by(*order).limit(_ATTENTION_LIMIT)
+                    )
+                    return [self._case(row, names, area_of) for row in rows.mappings()]
+
+                area_of = _AreaNames(units)
+                mine = await cases(
+                    is_open, reach.condition, level > 0, _c.c.assigned_officer_id == actor.actor_id
+                )
+                unassigned = await cases(
+                    is_open, reach.condition, level == 0, _c.c.assigned_officer_id.is_(None)
+                )
+                help_queue = await cases(self._needs_help(), self._help_reach(actor, reach))
+                sensitive = await cases(is_open, reach.condition, _sensitive())
+                people = await self._people(session, actor, role, units, now)
+        work: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        totals: Counter[str] = Counter()
+        for group in groups:
+            tally = {
+                "open": group["cases"],
+                **{key: group["cases"] * bool(group[key]) for key in ("late", "raised", "check")},
+            }
+            totals.update(tally)
+            if group["owner"]:
+                work[group["owner"]].update(tally)
+        return {
+            "role": role.value,
+            "scope": reach.title,
+            "totals": {key: totals[key] for key in ("open", "late", "raised", "check")},
+            "people": sorted(
+                (
+                    {
+                        **person,
+                        **{key: work[person["actor_id"]][key] for key in _WORK},
+                    }
+                    for person in people
+                ),
+                key=lambda p: (-p["late"], -p["open"], not p["posted"], p["actor_id"]),
+            ),
+            "came_up": mine,
+            "unassigned": unassigned,
+            "help_queue": help_queue,
+            "sensitive": sensitive,
+        }
+
+    async def _people(
+        self,
+        session: Any,
+        actor: ActorContext,
+        role: CanonicalRole,
+        units: Sequence[AdministrativeUnitRecord],
+        now: datetime,
+    ) -> list[dict[str, Any]]:
+        """Posted staff of the levels below, and department staff who have no posting yet."""
+        posts, offices = user_assignments_table, offices_table
+        below = _BELOW[role]
+        query = (
+            select(
+                posts.c.user_actor_id,
+                posts.c.canonical_role,
+                posts.c.designation,
+                posts.c.jurisdiction_unit_id,
+                departments_table.c.department_code,
+            )
+            .join(offices, offices.c.id == posts.c.office_id)
+            .outerjoin(departments_table, departments_table.c.id == offices.c.department_id)
+            .where(
+                posts.c.is_active,
+                posts.c.effective_from <= now,
+                or_(posts.c.effective_to.is_(None), posts.c.effective_to >= now),
+                posts.c.canonical_role.in_([item.value for item in below]),
+                posts.c.user_actor_id != actor.actor_id,
+            )
+            .order_by(posts.c.user_actor_id)
+        )
+        scopes = [
+            scope
+            for scope in await self._auth.resolve_active_scopes(actor)
+            if scope.assignment_role is role
+        ]
+        own = (actor.department_code or "").strip().lower()
+        if role is not CanonicalRole.COLLECTOR and scopes:
+            allowed = {unit_id for scope in scopes for unit_id in _units_of(scope, units)}
+            query = query.where(posts.c.jurisdiction_unit_id.in_(allowed))
+        unit_names = {unit.id: unit.name for unit in units}
+        found: dict[str, dict[str, Any]] = {}
+        for row in (await session.execute(query)).mappings():
+            code = str(row["department_code"]).lower() if row["department_code"] else None
+            if role is CanonicalRole.LOCAL_SUPERVISOR and own and code and code != own:
+                continue
+            person = found.setdefault(
+                row["user_actor_id"],
+                {
+                    "actor_id": row["user_actor_id"],
+                    "name": row["designation"] or row["user_actor_id"],
+                    "role": row["canonical_role"],
+                    "department_code": code,
+                    "areas": [],
+                    "posted": True,
+                },
+            )
+            area = unit_names.get(row["jurisdiction_unit_id"])
+            if area and area not in person["areas"]:
+                person["areas"].append(area)
+        if self._legacy:
+            staff = department_officers_table
+            directory = select(staff).where(staff.c.is_active, staff.c.officer_id != actor.actor_id)
+            if role is CanonicalRole.LOCAL_SUPERVISOR:
+                directory = directory.where(staff.c.is_supervisor.is_(False))
+                if own:
+                    directory = directory.where(func.lower(staff.c.department_code) == own)
+            ever_posted = select(posts.c.user_actor_id)
+            for row in (
+                await session.execute(directory.where(staff.c.officer_id.notin_(ever_posted)))
+            ).mappings():
+                found.setdefault(
+                    row["officer_id"],
+                    {
+                        "actor_id": row["officer_id"],
+                        "name": row["display_name"],
+                        "role": (
+                            CanonicalRole.LOCAL_SUPERVISOR
+                            if row["is_supervisor"]
+                            else CanonicalRole.LOCAL_OFFICER
+                        ).value,
+                        "department_code": str(row["department_code"]).lower(),
+                        "areas": [],
+                        "posted": False,
+                    },
+                )
+        return list(found.values())
+
+    async def take_from_help_queue(self, actor: ActorContext, complaint_id: str) -> None:
+        """An authority head becomes responsible for a case that every level missed."""
+        if actor.canonical_role is not CanonicalRole.AUTHORITY_HEAD:
+            raise AuthorizationError("Only an authority head can take a case from this queue.")
+        now = self._clock.now_utc()
+        async with self._db.transaction():
+            units = await self._hierarchy.list_units(active_only=False)
+            reach = await self._reach(actor, units)
+            async with self._db.session_scope() as (session, _):
+                visible = await session.scalar(
+                    select(_c.c.complaint_id)
+                    .where(_c.c.complaint_id == complaint_id, self._help_reach(actor, reach))
+                    .with_for_update()
+                )
+                if visible is None:
+                    raise NotFoundError("Complaint not found in your area.")
+                waiting = await session.scalar(
+                    select(_c.c.complaint_id).where(
+                        _c.c.complaint_id == complaint_id, self._needs_help()
+                    )
+                )
+                if waiting is None:
+                    raise ConflictError(
+                        "This case is not waiting in the human-help queue.", code="not_in_queue"
+                    )
+                await session.execute(
+                    update(_c)
+                    .where(_c.c.complaint_id == complaint_id)
+                    .values(
+                        assigned_officer_id=actor.actor_id,
+                        assigned_at=now,
+                        updated_at=now,
+                        version=_c.c.version + 1,
+                    )
+                )
+
     async def case(self, actor: ActorContext, complaint_id: str) -> dict[str, Any]:
         """One case with its escalation steps and the instructions given so far."""
         now = self._clock.now_utc()
@@ -372,7 +651,13 @@ class DistrictOverview:
                             .add_columns(
                                 _c.c.description, _c.c.created_at, _c.c.urgency, _c.c.channel
                             )
-                            .where(_c.c.complaint_id == complaint_id, reach.condition)
+                            .where(
+                                _c.c.complaint_id == complaint_id,
+                                or_(
+                                    reach.condition,
+                                    and_(self._needs_help(), self._help_reach(actor, reach)),
+                                ),
+                            )
                         )
                     )
                     .mappings()
@@ -416,10 +701,18 @@ class DistrictOverview:
                 instructions = (
                     (
                         await session.execute(
-                            select(notes.c.author_actor_id, notes.c.body, notes.c.created_at)
+                            select(
+                                notes.c.author_actor_id,
+                                notes.c.body,
+                                notes.c.created_at,
+                                notes.c.metadata["kind"].astext.label("kind"),
+                                notes.c.metadata["decision"].astext.label("decision"),
+                            )
                             .where(
                                 notes.c.complaint_id == complaint_id,
-                                notes.c.metadata["kind"].astext == "senior_instruction",
+                                notes.c.metadata["kind"].astext.in_(
+                                    ["senior_instruction", "collector_sign_off"]
+                                ),
                             )
                             .order_by(notes.c.created_at)
                         )
@@ -449,7 +742,8 @@ class DistrictOverview:
             "urgency": row["urgency"],
             "channel": row["channel"],
             "steps": [dict(step) for step in steps],
-            "instructions": [dict(note) for note in instructions],
+            "instructions": [dict(n) for n in instructions if n["kind"] == "senior_instruction"],
+            "sign_offs": [dict(n) for n in instructions if n["kind"] == "collector_sign_off"],
         }
 
     @staticmethod
@@ -482,6 +776,7 @@ class DistrictOverview:
             "category_label": row["category_label"],
             "status": row["status"],
             "area": area_of(row["administrative_unit_id"], row["location"]),
+            "department_code": row["department"],
             "department_name": names.get(row["department"] or "", "Not assigned"),
             "owner_id": row["assigned_officer_id"],
             "level": row["level"],
@@ -540,7 +835,7 @@ def _units_of(scope: ResolvedScope, units: Sequence[AdministrativeUnitRecord]) -
     for unit in units:
         children[unit.parent_id].append(unit)
     kinds = (
-        _RURAL_UNIT_TYPES if scope.office_type is OfficeType.ZILLA_PARISHAD else _URBAN_UNIT_TYPES
+        _RURAL_UNIT_TYPES if scope.office_type in _RURAL_OFFICES else _URBAN_UNIT_TYPES
     )
     found = {unit.id for unit in units if unit.id == scope.jurisdiction_unit_id}
     waiting = list(found)

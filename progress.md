@@ -20,14 +20,14 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Database**: faster reads; 13 of 15 Supabase connections.
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden; incident example tab.
 - **Web**: citizen dashboard; officer workspace with proof, transfers, solved messages.
-- **Hierarchy** ([plan](docs/implementation/HIERARCHY_PLAN.md)): postings, officer assignment, photo location checks. Admin cannot act on cases.
+- **Hierarchy** ([demo](docs/DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
 - **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
 - **Owner's database**: at `0030`, code needs `0032`; no collector post. Policy V2 to V4 not loaded.
 
 ## Verified
 
-- PR #11 merged with `main`: 647 backend tests, website checks and build, 30 app tests and both demos pass.
+- 656 backend tests, website checks and build pass; app tests and demos passed in PR #11.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
 ## Limits

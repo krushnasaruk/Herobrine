@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import update
 
 from app.api.dependencies import (
     get_audit_sink,
@@ -19,9 +20,11 @@ from app.api.dependencies import (
 from app.core.errors import AuthorizationError
 from app.core.logging import request_id_var
 from app.core.security import ActorContext
+from app.database.tables import complaints_table
 from app.interfaces.audit import AuditSink
 from app.interfaces.hierarchy import HierarchyRepository
-from app.models.enums import CanonicalRole
+from app.models.audit import AuditEntry
+from app.models.enums import ActorType, CanonicalRole
 from app.models.hierarchy import (
     AdministrativeUnitRecord,
     AdministrativeUnitType,
@@ -402,6 +405,7 @@ async def revoke_staff_assignment(
         HierarchicalAuthorizationService, Depends(get_authorization_service)
     ],
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+    hierarchy_repo: Annotated[HierarchyRepository, Depends(get_hierarchy_repository)],
     payload: AssignmentRevokeRequest | None = None,
 ) -> AssignmentItemResponse:
     """Revoke an active staff assignment with full audit history (System Admin only)."""
@@ -415,4 +419,40 @@ async def revoke_staff_assignment(
             audit_sink=audit_sink,
             request_id=request_id_var.get(),
         )
+        still_posted = await hierarchy_repo.list_user_assignments(
+            user_actor_id=revoked.user_actor_id, active_only=True
+        )
+        if not still_posted and container.database_manager is not None:
+            now = container.clock.now_utc()
+            async with container.database_manager.session_scope() as (session, _):
+                released = (
+                    await session.scalars(
+                        update(complaints_table)
+                        .where(
+                            complaints_table.c.assigned_officer_id == revoked.user_actor_id,
+                            complaints_table.c.status.notin_(["resolved", "closed"]),
+                        )
+                        .values(
+                            assigned_officer_id=None,
+                            routing_status="awaiting_officer",
+                            routing_failure_reason="The posting of the last officer ended.",
+                            updated_at=now,
+                            version=complaints_table.c.version + 1,
+                        )
+                        .returning(complaints_table.c.complaint_id)
+                    )
+                ).all()
+            for complaint_id in released:
+                await audit_sink.record(
+                    AuditEntry(
+                        complaint_id=complaint_id,
+                        actor_type=ActorType.USER,
+                        actor_id=actor.actor_id,
+                        action="case_released_posting_ended",
+                        timestamp=now,
+                        reason=reason,
+                        request_id=request_id_var.get(),
+                        metadata={"previous_officer_id": revoked.user_actor_id},
+                    )
+                )
     return AssignmentItemResponse.from_record(revoked)

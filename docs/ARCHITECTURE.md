@@ -41,8 +41,8 @@ One backend serves all channels. The worker is a second process on the same code
 | Prediction | `prediction/` | SLA risk, trends, workload, recommendations |
 | Notifications | `notifications/` | In-app, Telegram, WhatsApp, SMS; retries |
 | Repair photo checks | `services/evidence_assessment.py`, `ai/photo_comparison.py` | Reuse, cut-outs, time, GPS, same place. Advice only |
-| Area from text | `services/area_inference.py` | Finds the area for hotspots, local rules and the senior officer. Never stored, gives no access |
-| District view | `api/v1/district.py`, `services/district_overview.py` | Late and escalated cases by area; instructions from the collector or a senior officer |
+| Area from text | `services/area_inference.py` | Finds the area for hotspots, local rules and the authority head. Never stored, gives no access |
+| District and team view | `api/v1/district.py`, `services/district_overview.py` | Work of the levels below; instructions, human help queue, collector sign-off |
 | Location checks | `services/location_signals.py` | Repeated places, impossible travel, photos from outside. Advice only |
 | Citizen app | `api/v1/citizen_community.py`, `infrastructure/postgres_community_repository.py`, `core/photos.py` | Area feed, votes, photos, staff ranking. PostgreSQL only |
 | Live updates | `realtime/` | Server-sent events and WebSocket |

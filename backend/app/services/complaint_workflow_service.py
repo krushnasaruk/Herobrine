@@ -291,6 +291,16 @@ class ComplaintWorkflowService:
         if await self._use_hierarchy_scope(actor):
             if self._auth is None:
                 return False
+            if (
+                record.assigned_officer_id == actor.actor_id
+                and canonical in {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.AUTHORITY_HEAD}
+                and any(
+                    scope.assignment_role is canonical
+                    for scope in await self._auth.resolve_active_scopes(actor)
+                )
+            ):
+                # The case was escalated to this person, also when its place is not known.
+                return True
             return await self._auth.can_access_complaint(
                 actor,
                 action=action,

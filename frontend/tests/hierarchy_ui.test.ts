@@ -19,6 +19,17 @@ test("system admin navigation and home path stay separated from grievance workfl
   assert.match(adminNavMatch[1], /\/dashboard\/admin/);
 });
 
+test("each level above the officer has a team page with only its own controls", () => {
+  const appShell = readFileSync(join(src, "components", "AppShell.tsx"), "utf8");
+  for (const nav of ["SUPERVISOR_NAV", "SENIOR_NAV"]) {
+    assert.match(appShell.match(new RegExp(`const ${nav} = \\[([\\s\\S]*?)\\];`))?.[1] ?? "", /\/dashboard\/team/);
+  }
+  const desk = readFileSync(join(src, "components", "CaseDesk.tsx"), "utf8");
+  assert.match(desk, /role !== "collector" && !solved && !inQueue && \(\s*<Disclosure title="Give to an officer"/);
+  assert.match(desk, /inQueue && role === "authority_head"/);
+  assert.match(desk, /role === "collector" && item\.sensitive/);
+});
+
 test("completion photo and citizen confirmation labels have EN/MR/HI translations", () => {
   for (const label of [
     "Completion photo",

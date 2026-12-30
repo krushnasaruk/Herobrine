@@ -2,12 +2,15 @@ import type { Role } from "./types.ts";
 
 export const ROLE_LABEL: Record<Role, string> = {
   student: "Citizen",
-  officer: "Officer",
-  supervisor: "Supervisor",
+  officer: "Local officer",
+  supervisor: "Local supervisor",
   admin: "Administrator",
-  authority_head: "Senior officer",
-  collector: "District collector",
+  authority_head: "Authority head",
+  collector: "Collector",
 };
+
+/** Where a case is after 0, 1, 2 and 3 missed deadlines. */
+export const LEVELS = ["With the officer", "With a supervisor", "With an authority head", "In the human help queue"];
 
 /** Every staff role, lowest authority first, as people choose it when they sign in. */
 export const STAFF_ROLES = ["officer", "supervisor", "authority_head", "collector", "admin"] as const;

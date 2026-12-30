@@ -99,21 +99,6 @@ class ComplaintEscalation:
 
     async def _owner(self, record: ComplaintRecord, level: int) -> str | None:
         async with self.db.session_scope() as (session, _):
-            if level == 1 and record.assigned_department_code:
-                officers = department_officers_table
-                candidate: str | None = await session.scalar(
-                    select(officers.c.officer_id)
-                    .where(
-                        officers.c.department_code == record.assigned_department_code,
-                        officers.c.is_active.is_(True),
-                        officers.c.is_available.is_(True),
-                        officers.c.is_supervisor.is_(True),
-                    )
-                    .order_by(officers.c.officer_id)
-                    .limit(1)
-                )
-                if candidate is not None:
-                    return candidate
             if level == 3:
                 return None
             role = CanonicalRole.LOCAL_SUPERVISOR if level == 1 else CanonicalRole.AUTHORITY_HEAD
@@ -146,6 +131,20 @@ class ComplaintEscalation:
                     complaint_department_code=record.assigned_department_code,
                 ):
                     return str(actor_id)
+            if level == 1 and record.assigned_department_code:
+                officers = department_officers_table
+                candidate: str | None = await session.scalar(
+                    select(officers.c.officer_id)
+                    .where(
+                        officers.c.department_code == record.assigned_department_code,
+                        officers.c.is_active.is_(True),
+                        officers.c.is_available.is_(True),
+                        officers.c.is_supervisor.is_(True),
+                    )
+                    .order_by(officers.c.officer_id)
+                    .limit(1)
+                )
+                return candidate
             return None
 
     async def advance(self, complaint_id: str, trigger: str, trigger_key: str) -> bool:
