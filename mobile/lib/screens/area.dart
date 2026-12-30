@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../language.dart';
 import '../models.dart';
 import '../state.dart';
 import '../style.dart';
@@ -82,24 +83,30 @@ class _AreaScreenState extends State<AreaScreen> {
             )
           : FormPage(
               actions: [
-                BusyButton('Save my area', busy: _busy, onPressed: _chosen == null ? null : _save),
+                BusyButton(
+                  context.t('Save my area'),
+                  busy: _busy,
+                  onPressed: _chosen == null ? null : _save,
+                ),
               ],
               children: [
-                const Text('Where do you live?', style: t32),
+                Text(context.t('Where do you live?'), style: t32),
                 Text(
-                  'You will see and vote on complaints from this place. You can change it later.',
+                  context.t(
+                    'You will see and vote on complaints from this place. You can change it later.',
+                  ),
                   style: t16.copyWith(color: iron),
                 ),
                 if (talukas == null)
                   const Center(child: CircularProgressIndicator())
                 else
                   Labelled(
-                    'Taluka',
+                    context.t('Taluka'),
                     child: DropdownButtonFormField<Unit>(
                       initialValue: _taluka,
                       isExpanded: true,
                       icon: const AppIcon(Glyph.down, color: iron),
-                      hint: const Text('Choose your taluka'),
+                      hint: Text(context.t('Choose your taluka')),
                       items: [
                         for (final t in talukas)
                           DropdownMenuItem(value: t, child: Text(_talukaName(t))),
@@ -111,7 +118,7 @@ class _AreaScreenState extends State<AreaScreen> {
                   villages == null
                       ? const Center(child: CircularProgressIndicator())
                       : Labelled(
-                          'Village or town',
+                          context.t('Village or town'),
                           child: RadioGroup<String>(
                             groupValue: _chosen,
                             onChanged: (id) => setState(() => _chosen = id),
@@ -120,8 +127,8 @@ class _AreaScreenState extends State<AreaScreen> {
                                 for (final v in villages) _choice(v.id, v.name),
                                 _choice(
                                   _taluka!.id,
-                                  'All of ${_talukaName(_taluka!)} taluka',
-                                  'Choose this if your village is not listed',
+                                  context.t('All of {} taluka', _talukaName(_taluka!)),
+                                  context.t('Choose this if your village is not listed'),
                                 ),
                               ],
                             ),

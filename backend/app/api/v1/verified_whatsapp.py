@@ -130,6 +130,6 @@ async def preview_duplicates(
 ) -> dict[str, object]:
     container = get_container(request)
     draft = await _drafts(request).inspect(_grant(authorization))
-    return await container.intake_service.preview_verified_draft(
-        str(draft["description"]), category_code, unit_id,
+    return await container.intake_service.pre_triage_duplicate_check(
+        description=str(draft["description"]), category_code=category_code, unit_id=unit_id,
     )

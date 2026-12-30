@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'language.dart';
 import 'models.dart';
 import 'state.dart';
 
@@ -116,7 +117,7 @@ ThemeData appTheme() => ThemeData(
 
 void showMessage(BuildContext context, String text) => ScaffoldMessenger.of(context)
   ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text)));
+  ..showSnackBar(SnackBar(content: Text(context.t(text))));
 
 /// The app's own icons: 24 box, 2 px line, square corners.
 enum Glyph {
@@ -279,7 +280,7 @@ class BridgeProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final stage = stageOf(status);
     return Semantics(
-      label: 'Stage ${stage + 1} of ${stages.length}: ${stages[stage]}',
+      label: '${context.t('Stage')} ${stage + 1}/${stages.length}: ${context.t(stages[stage])}',
       excludeSemantics: true,
       child: Column(
         children: [
@@ -292,7 +293,7 @@ class BridgeProgress extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                stages[stage],
+                context.t(stages[stage]),
                 style: t14.copyWith(color: brand, fontWeight: FontWeight.bold),
               ),
             )
@@ -306,7 +307,7 @@ class BridgeProgress extends StatelessWidget {
                     Expanded(
                       flex: i == 0 || i == 3 ? 2 : 3,
                       child: Text(
-                        name,
+                        context.t(name),
                         textAlign: [
                           TextAlign.left,
                           TextAlign.center,
@@ -381,7 +382,7 @@ class BusyButton extends StatelessWidget {
     onPressed: busy ? null : onPressed,
     child: busy
         ? Semantics(
-            label: '$label, working',
+            label: '$label, ${context.t('working')}',
             child: const SizedBox.square(
               dimension: 24,
               child: CircularProgressIndicator(strokeWidth: 3, color: brand),
@@ -398,7 +399,7 @@ class BackIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: 'Back',
+    tooltip: context.t('Back'),
     onPressed: () => Navigator.maybePop(context),
     icon: AppIcon(Glyph.back, color: color),
   );
@@ -492,8 +493,9 @@ class ServerPhoto extends StatelessWidget {
             headers: api.authHeaders,
             fit: BoxFit.cover,
             cacheWidth: 1080,
-            semanticLabel: 'Photo of the problem',
-            errorBuilder: (_, _, _) => const Center(child: Text('Photo not available', style: t14)),
+            semanticLabel: context.t('Photo of the problem'),
+            errorBuilder: (_, _, _) =>
+                Center(child: Text(context.t('Photo not available'), style: t14)),
           ),
         ),
       ),
@@ -513,14 +515,16 @@ class CenterMessage extends StatelessWidget {
   });
 
   /// For a list or page that could not be loaded.
-  CenterMessage.failed(String reason, {super.key, required VoidCallback retry, bool offline = true})
-    : glyphs = [if (offline) Glyph.offline else Glyph.warn],
-      title = offline ? 'No internet connection' : 'This did not work',
-      text = offline
-          ? 'We could not load this page. Check your mobile data or Wi-Fi, then try again.'
-          : reason,
-      action = 'Try again',
-      onAction = retry;
+  CenterMessage.failed(
+    String reason, {
+    super.key,
+    required VoidCallback retry,
+    bool offline = false,
+  }) : glyphs = [if (offline) Glyph.offline else Glyph.warn],
+       title = offline ? 'Cannot reach TakrarSetu' : 'This did not work',
+       text = reason,
+       action = 'Try again',
+       onAction = retry;
 
   final List<Glyph> glyphs;
   final String title, text;
@@ -542,15 +546,15 @@ class CenterMessage extends StatelessWidget {
           Column(
             spacing: 8,
             children: [
-              Text(title, style: t20, textAlign: TextAlign.center),
+              Text(context.t(title), style: t20, textAlign: TextAlign.center),
               Text(
-                text,
+                context.t(text),
                 style: t16.copyWith(color: iron),
                 textAlign: TextAlign.center,
               ),
             ],
           ),
-          if (action != null) FilledButton(onPressed: onAction, child: Text(action!)),
+          if (action != null) FilledButton(onPressed: onAction, child: Text(context.t(action!))),
         ],
       ),
     ),

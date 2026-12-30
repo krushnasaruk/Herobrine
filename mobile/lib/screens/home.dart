@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../format.dart';
+import '../language.dart';
 import '../models.dart';
+import '../samples.dart';
 import '../state.dart';
 import '../style.dart';
 import 'area.dart';
 import 'post.dart';
+import 'sample_row.dart';
 import 'shell.dart';
 
 /// The area feed: complaints that neighbours chose to share, newest first.
@@ -39,7 +42,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!page.loaded && !page.loading && page.error == null) {
           WidgetsBinding.instance.addPostFrameCallback((_) => feed.refresh(FeedSort.newest));
         }
-        if (page.loaded && page.ids.isEmpty) return _Empty(area);
+        final threads = app.session.samples;
+        final sampleCount = threads == null ? 0 : samples.length;
+        if (page.loaded && page.ids.isEmpty && sampleCount == 0) return _Empty(area);
         return Column(
           children: [
             _AreaHeader(area, height: 104),
@@ -58,13 +63,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         key: const PageStorageKey('feed'),
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.zero,
-                        itemCount: page.ids.length + 1,
+                        itemCount: page.ids.length + sampleCount + 1,
                         itemBuilder: (context, i) {
                           if (i < page.ids.length) return PostRow(feed.posts[page.ids[i]]!);
+                          final index = i - page.ids.length;
+                          if (threads != null && index < sampleCount) {
+                            return SampleRow(samples[index], threads);
+                          }
                           if (page.error != null) {
                             return TextButton(
                               onPressed: () => feed.refresh(FeedSort.newest),
-                              child: const Text('Could not load more. Try again'),
+                              child: Text(context.t('Could not load more. Try again')),
                             );
                           }
                           if (!page.hasMore) return const SizedBox(height: 24);
@@ -125,7 +134,7 @@ class _AreaHeader extends StatelessWidget {
                     children: [
                       Text(area.name, style: t32.copyWith(color: Colors.white)),
                       Text(
-                        area.isTaluka ? 'All villages and towns' : area.parentName ?? '',
+                        area.isTaluka ? context.t('All villages and towns') : area.parentName ?? '',
                         style: t16.copyWith(color: Colors.white),
                       ),
                     ],
@@ -141,7 +150,7 @@ class _AreaHeader extends StatelessWidget {
                     context,
                     MaterialPageRoute<void>(builder: (_) => const AreaScreen()),
                   ),
-                  child: const Text('Change', semanticsLabel: 'Change area'),
+                  child: Text(context.t('Change'), semanticsLabel: context.t('Change area')),
                 ),
               ],
             ),
@@ -168,18 +177,20 @@ class _Empty extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('No public complaints here yet', style: t20),
+              Text(context.t('No public complaints here yet'), style: t20),
               const SizedBox(height: 12),
               Text(
-                'When someone in ${area.name} shares a problem, it appears here '
-                'and you can vote on it.',
+                context.t(
+                  'When someone in {} shares a problem, it appears here and you can vote on it.',
+                  area.name,
+                ),
                 style: t16.copyWith(color: iron),
               ),
               const Spacer(),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: () => openReport(context),
-                child: const Text('Report the first problem'),
+                child: Text(context.t('Report the first problem')),
               ),
             ],
           ),
@@ -216,7 +227,7 @@ class PostRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 8,
                   children: [
-                    Text(post.title, style: t16b),
+                    Text(context.t(post.title), style: t16b),
                     if (post.hasPhoto) ServerPhoto('/community/posts/${post.id}/photo'),
                     Text(
                       post.text,
@@ -224,8 +235,8 @@ class PostRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '${post.isOwn ? 'Your complaint' : ago(post.createdAt)}  ·  '
-                      '${statusLabel(post.status)}',
+                      '${post.isOwn ? context.t('Your complaint') : ago(post.createdAt, locale: context.language)}  ·  '
+                      '${context.t(statusLabel(post.status))}',
                       style: t14,
                     ),
                   ],
@@ -249,7 +260,7 @@ class _Votes extends StatelessWidget {
     final score = Text(
       '${post.score}',
       textAlign: TextAlign.center,
-      semanticsLabel: '${post.score} points',
+      semanticsLabel: context.t('{} points', post.score),
       style: t20.copyWith(color: post.myVote == 0 ? ink : brand),
     );
     if (!post.canVote) {
@@ -258,7 +269,7 @@ class _Votes extends StatelessWidget {
         child: Column(
           children: [
             score,
-            const Text('votes', style: t14),
+            Text(context.t('votes'), style: t14),
           ],
         ),
       );
@@ -272,7 +283,7 @@ class _Votes extends StatelessWidget {
       selected: chosen,
       child: IconButton(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        tooltip: value == 1 ? 'Upvote' : 'Downvote',
+        tooltip: value == 1 ? context.t('Upvote') : context.t('Downvote'),
         onPressed: () => castVote(context, post, value),
         icon: AppIcon(
           value == 1 ? Glyph.up : Glyph.downvote,

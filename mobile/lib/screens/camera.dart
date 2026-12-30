@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../format.dart';
+import '../language.dart';
 import '../models.dart';
 import '../style.dart';
 
@@ -145,7 +146,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       );
       if (accepted == true && mounted) Navigator.pop(context, photo);
     } on CameraException {
-      if (mounted) showMessage(context, 'The camera did not work. Try again.');
+      if (mounted) showMessage(context, context.t('The camera did not work. Try again.'));
     } finally {
       if (mounted) setState(() => _taking = false);
     }
@@ -170,13 +171,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                   children: [
                     const SizedBox(width: 4),
                     IconButton(
-                      tooltip: 'Close',
+                      tooltip: context.t('Close'),
                       onPressed: () => Navigator.pop(context),
                       icon: const AppIcon(Glyph.close, color: Colors.white),
                     ),
                     Expanded(
                       child: Text(
-                        'Take a photo of the problem',
+                        context.t('Take a photo of the problem'),
                         style: t20.copyWith(color: Colors.white),
                       ),
                     ),
@@ -212,7 +213,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                     Semantics(
                       button: true,
                       enabled: _isReady && camera != null && !_taking,
-                      label: 'Take photo',
+                      label: context.t('Take photo'),
                       child: GestureDetector(
                         onTap: _isReady ? _take : null,
                         child: Container(
@@ -235,7 +236,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                       ),
                     ),
                     Text(
-                      'Stand at the problem. No gallery photos.',
+                      context.t('Stand at the problem. No gallery photos.'),
                       style: white,
                       textAlign: TextAlign.center,
                     ),
@@ -251,12 +252,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Widget _placeNote(Position? place) {
     final text = switch (place) {
-      null => 'Finding your location…',
-      Position(isMocked: true) => 'This phone is using a fake location. Turn it off to continue.',
-      Position(accuracy: > _maxAccuracy) =>
-        'Location is only within ${place.accuracy.round()} m. '
-            'Go outside, or allow exact location in settings.',
-      _ => 'Location found, within ${place.accuracy.ceil()} m',
+      null => context.t('Finding your location…'),
+      Position(isMocked: true) => context.t(
+        'This phone is using a fake location. Turn it off to continue.',
+      ),
+      Position(accuracy: > _maxAccuracy) => context.t(
+        'Location is only within {} m. Go outside, or allow exact location in settings.',
+        place.accuracy.round(),
+      ),
+      _ => context.t('Location found, within {} m', place.accuracy.ceil()),
     };
     return Align(
       alignment: Alignment.bottomLeft,
@@ -292,7 +296,7 @@ class _BlockedScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: pageBar('Report a problem'),
+    appBar: pageBar(context.t('Report a problem')),
     body: SafeArea(
       child: Column(
         children: [
@@ -306,9 +310,7 @@ class _BlockedScreen extends StatelessWidget {
                 : const CenterMessage(
                     glyphs: [Glyph.camera, Glyph.pin],
                     title: 'Turn on camera and location',
-                    text:
-                        'We need a photo taken at the problem, with its location. '
-                        'This helps officers find it and stops false complaints.',
+                    text: 'We need a photo taken at the problem, with its location. This helps officers find it and stops false complaints.',
                   ),
           ),
           Padding(
@@ -323,11 +325,15 @@ class _BlockedScreen extends StatelessWidget {
                     _Blocked.locationOff => Geolocator.openLocationSettings,
                     _Blocked.camera => retry,
                   },
-                  child: Text(reason == _Blocked.camera ? 'Try again' : 'Open phone settings'),
+                  child: Text(
+                    reason == _Blocked.camera
+                        ? context.t('Try again')
+                        : context.t('Open phone settings'),
+                  ),
                 ),
                 OutlinedButton(
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('Not now'),
+                  child: Text(context.t('Not now')),
                 ),
               ],
             ),
@@ -378,7 +384,7 @@ class CheckPhotoScreen extends StatelessWidget {
                           child: Image.memory(
                             photo.bytes,
                             fit: BoxFit.cover,
-                            semanticLabel: 'The photo you just took',
+                            semanticLabel: context.t('The photo you just took'),
                           ),
                         ),
                       ],
@@ -390,26 +396,31 @@ class CheckPhotoScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text('Is the problem clear?', style: t32),
+                      Text(context.t('Is the problem clear?'), style: t32),
                       const SizedBox(height: 8),
-                      Fact('Taken', dayAndTime(photo.takenAt)),
-                      Fact('Location', coordinates(photo.latitude, photo.longitude)),
-                      Fact('Accuracy', 'Within ${photo.accuracy.ceil()} m', last: true),
+                      Fact(context.t('Taken'), dayAndTime(photo.takenAt, locale: context.language)),
+                      Fact(context.t('Location'), coordinates(photo.latitude, photo.longitude)),
+                      Fact(
+                        context.t('Accuracy'),
+                        context.t('Within {} m', photo.accuracy.ceil()),
+                        last: true,
+                      ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Neighbours see the photo if you share the complaint. '
-                        'Only officers see the location.',
+                      Text(
+                        context.t(
+                          'Neighbours see the photo if you share the complaint. Only officers see the location.',
+                        ),
                         style: t14,
                       ),
                       const SizedBox(height: 16),
                       FilledButton(
                         onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Use this photo'),
+                        child: Text(context.t('Use this photo')),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('Take it again'),
+                        child: Text(context.t('Take it again')),
                       ),
                     ],
                   ),

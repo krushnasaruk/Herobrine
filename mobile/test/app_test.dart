@@ -12,6 +12,7 @@ import 'package:takrarsetu/api.dart';
 import 'package:takrarsetu/format.dart';
 import 'package:takrarsetu/main.dart';
 import 'package:takrarsetu/models.dart';
+import 'package:takrarsetu/screens/home.dart';
 import 'package:takrarsetu/screens/report.dart';
 import 'package:takrarsetu/state.dart';
 import 'package:takrarsetu/style.dart';
@@ -59,6 +60,8 @@ class FakeServer {
         return _json({'access_token': 'token-1'});
       case '/citizen/profile':
         return _json({'phone': '+919876543210', 'area': area});
+      case '/citizen/complaints':
+        return _json({'items': []});
       case '/community/area-feed':
         return _json({
           'items': [post],
@@ -121,7 +124,7 @@ void main() {
   });
 
   setUp(() {
-    FlutterSecureStorage.setMockInitialValues({'token': 'token-1'});
+    FlutterSecureStorage.setMockInitialValues({'token': 'token-1', 'language': 'en'});
     server = FakeServer();
     app = AppState(Api('http://test', MockClient(server.answer)));
   });
@@ -139,20 +142,105 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Android selects the host for the device and respects an explicit API URL', (
+    tester,
+  ) async {
+    const channel = MethodChannel('in.takrarsetu.app/device');
+    var emulator = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'isEmulator');
+      return emulator;
+    });
+    expect(await apiBaseUrl(configured: ''), 'http://10.0.2.2:8000');
+    final custom = await apiBaseUrl(configured: 'https://api.example.org/');
+    expect(Api(custom).uri('/health').toString(), 'https://api.example.org/api/v1/health');
+    emulator = false;
+    expect(await apiBaseUrl(configured: ''), 'http://127.0.0.1:8000');
+  });
+
+  testWidgets('first launch saves Marathi and Account can switch to Hindi', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'token': 'token-1'});
+    await openApp(tester);
+    expect(find.text('English'), findsOneWidget);
+    expect(find.text('हिन्दी'), findsOneWidget);
+    expect(server.requests, isEmpty);
+    await tester.tap(find.text('मराठी'));
+    await tester.pumpAndSettle();
+    expect(find.text('मुख्यपृष्ठ'), findsOneWidget);
+    expect(find.text('बसस्थानकाजवळ खड्डे'), findsOneWidget);
+    await tester.tap(find.text('माझ्या तक्रारी'));
+    await tester.pumpAndSettle();
+    expect(find.text('चालू (5)'), findsOneWidget);
+    await tester.tap(find.byTooltip('खाते'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('बदला').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('हिन्दी'));
+    await tester.pumpAndSettle();
+    expect(find.text('खाता'), findsOneWidget);
+    expect(find.text('नमूना शिकायतें'), findsOneWidget);
+    await tester.tap(find.text('बस स्टैंड के पास गड्ढे'));
+    await tester.pumpAndSettle();
+    expect(find.text('टिप्पणियाँ (2)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    app = AppState(Api('http://test', MockClient(server.answer)));
+    await openApp(tester);
+    expect(find.text('Choose your language'), findsNothing);
+    expect(find.text('बस स्टैंड के पास गड्ढे'), findsOneWidget);
+  });
+
+  testWidgets('five sample threads share replies across Home, Mine and restart', (tester) async {
+    await openApp(tester);
+    const title = 'Potholes near the bus stand';
+    expect(find.text('38'), findsOneWidget);
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(find.text('Comments (2)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '  ');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(find.text('Comments (2)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '  Please check the crossing.  ');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(find.text('Comments (3)'), findsOneWidget);
+    expect(find.text('Please check the crossing.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mine'));
+    await tester.pumpAndSettle();
+    expect(find.text('Current (5)'), findsOneWidget);
+    expect(find.text('Comments (3)'), findsOneWidget);
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(find.text('Please check the crossing.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    app = AppState(Api('http://test', MockClient(server.answer)));
+    await openApp(tester);
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(find.text('Please check the crossing.'), findsOneWidget);
+    expect(server.requests.every((r) => r.method == 'GET'), isTrue);
+  });
+
+  Finder postScore(int score) =>
+      find.descendant(of: find.byType(PostRow), matching: find.text('$score'));
+
   testWidgets('a vote shows at once, changes and can be removed', (tester) async {
     await openApp(tester);
     expect(find.text('Pipeline leakage'), findsOneWidget);
-    expect(find.text('4'), findsOneWidget);
+    expect(postScore(4), findsOneWidget);
 
     await tester.tap(find.byTooltip('Upvote'));
     await tester.pumpAndSettle();
-    expect(find.text('5'), findsOneWidget);
+    expect(postScore(5), findsOneWidget);
     await tester.tap(find.byTooltip('Downvote'));
     await tester.pumpAndSettle();
-    expect(find.text('3'), findsOneWidget);
+    expect(postScore(3), findsOneWidget);
     await tester.tap(find.byTooltip('Downvote'));
     await tester.pumpAndSettle();
-    expect(find.text('4'), findsOneWidget);
+    expect(postScore(4), findsOneWidget);
     expect(server.myVote, 0);
   });
 
@@ -161,11 +249,11 @@ void main() {
     server.refuseVote = Completer();
     await tester.tap(find.byTooltip('Upvote'));
     await tester.pump();
-    expect(find.text('5'), findsOneWidget, reason: 'shown before the server answers');
+    expect(postScore(5), findsOneWidget, reason: 'shown before the server answers');
 
     server.refuseVote!.complete('Voting has ended for this complaint.');
     await tester.pumpAndSettle();
-    expect(find.text('4'), findsOneWidget);
+    expect(postScore(4), findsOneWidget);
     expect(find.text('Voting has ended for this complaint.'), findsOneWidget);
   });
 
@@ -180,10 +268,11 @@ void main() {
     expect(await const FlutterSecureStorage().read(key: 'token'), isNull);
   });
 
-  testWidgets('no connection at the start keeps the user signed in', (tester) async {
+  testWidgets('unreachable server at startup keeps the user signed in', (tester) async {
     server.offline = true;
     await openApp(tester);
-    expect(find.text('No internet connection'), findsOneWidget);
+    expect(find.text('Cannot reach TakrarSetu'), findsOneWidget);
+    expect(find.text(ApiException.unreachable.message), findsOneWidget);
     server.offline = false;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
@@ -191,7 +280,7 @@ void main() {
   });
 
   testWidgets('sign in asks for a valid number, then for an area', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({'language': 'en'});
     server.area = null;
     await openApp(tester);
     await tester.tap(find.text('Sign in'));
@@ -212,7 +301,7 @@ void main() {
   });
 
   testWidgets('developer sign-in makes the test account when it is missing', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({'language': 'en'});
     server.hasAccount = false;
     await openApp(tester);
     await tester.tap(find.text('Developer sign-in'));

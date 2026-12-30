@@ -11,12 +11,9 @@ _EN, _HI, _MR = Language.EN, Language.HI, Language.MR
 
 # Key numbers match parse_language_input, which WhatsApp also uses.
 GREETING: tuple[tuple[Language, str], ...] = (
-    (
-        _MR,
-        "नमस्कार. तक्रार सेतू, नांदेड जिल्हा. मी एक स्वयंचलित सहाय्यिका आहे. मराठीसाठी तीन दाबा.",
-    ),
+    (_EN, "Welcome to TakrarSetu. I am an automated assistant. For English, press one."),
     (_HI, "हिंदी के लिए दो दबाएँ।"),
-    (_EN, "This is the TakrarSetu automated assistant. For English, press one."),
+    (_MR, "मराठीसाठी तीन दाबा."),
 )
 
 ERROR: tuple[tuple[Language, str], ...] = (

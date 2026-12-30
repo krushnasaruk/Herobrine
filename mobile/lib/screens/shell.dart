@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../language.dart';
 import '../state.dart';
 import '../style.dart';
 import 'home.dart';
@@ -58,7 +59,7 @@ class ShellScreen extends StatelessWidget {
                               children: [
                                 AppIcon(glyph, color: i == current ? brand : iron),
                                 Text(
-                                  name,
+                                  context.t(name),
                                   style: i == current
                                       ? t14.copyWith(color: brand, fontWeight: FontWeight.bold)
                                       : t14,

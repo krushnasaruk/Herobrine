@@ -35,6 +35,19 @@ interface IncidentRiskSummary {
   spike_detected: boolean;
   recurrence_risk: string;
   summary: string;
+  recurrence: {
+    window_days: number;
+    areas: string[];
+    episodes: {
+      reference: string;
+      complaint_ids: string[];
+      first_reported_at: string;
+      repair_verified_at: string | null;
+    }[];
+    inspection_supported: boolean;
+    hypotheses: string[];
+    uncertainty: string[];
+  };
 }
 
 const TABS = [
@@ -350,6 +363,53 @@ export default function IncidentsPage() {
                             Many reports arrived in a short time. Send someone to check the place.
                           </p>
                         )}
+                        <div className="mt-6 max-w-[70ch] space-y-4 text-[15px] leading-6">
+                          {risk.recurrence.episodes.length > 0 && (
+                            <div>
+                              <h3 className="font-semibold">
+                                Same type of problem in {risk.recurrence.areas.join(", ")}, last{" "}
+                                {risk.recurrence.window_days} days
+                              </h3>
+                              <ul className="mt-1 list-disc space-y-1 pl-5">
+                                {risk.recurrence.episodes.map((episode) => (
+                                  <li key={episode.reference}>
+                                    {episode.reference}, reported {formatDate(episode.first_reported_at)},{" "}
+                                    {episode.repair_verified_at
+                                      ? `repair confirmed ${formatDate(episode.repair_verified_at)}`
+                                      : "repair not confirmed"}
+                                    {episode.complaint_ids.some((id) => id !== episode.reference) &&
+                                      ` (${episode.complaint_ids.join(", ")})`}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {risk.recurrence.hypotheses.length > 0 && (
+                            <div>
+                              <h3 className="font-semibold">Possible explanations to check</h3>
+                              <ul className="mt-1 list-disc space-y-1 pl-5">
+                                {risk.recurrence.hypotheses.map((item) => (
+                                  <li key={item}>{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {risk.recurrence.inspection_supported && (
+                            <p className="font-semibold">
+                              The confirmed repair history supports asking for an inspection. Nothing has
+                              been assigned.
+                            </p>
+                          )}
+                          {risk.recurrence.uncertainty.length > 0 && (
+                            <Disclosure title="What is uncertain">
+                              <ul className="list-disc space-y-1 pl-5">
+                                {risk.recurrence.uncertainty.map((item) => (
+                                  <li key={item}>{item}</li>
+                                ))}
+                              </ul>
+                            </Disclosure>
+                          )}
+                        </div>
                       </>
                     )}
                   </div>

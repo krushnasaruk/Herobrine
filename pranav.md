@@ -1,6 +1,6 @@
 # Pranav: Development Work Log
 
-Updated: 2026-12-30. Branch: `feat/voice-intake-cloudflare-citizen-app`.
+Updated: 2026-12-30. Merged to `main` in pull requests #3 and #4.
 
 ## Goal
 
@@ -16,8 +16,8 @@ Let citizens file complaints by phone call in Hindi, Marathi and English, and pr
 ## 2. Sarvam voice agent
 
 - "TakrarSetu Complaint Line" is set up in the Sarvam dashboard, not in this repository. It calls `POST /api/v1/intake/web/chat`.
-- Flow: language, category (four common ones or other), problem, place, read-back, then confirm or cancel. It stops when the caller speaks and prompts when the caller is silent.
-- **Status:** draft. One Marathi voice call filed a complaint and one was cancelled. Hindi and English were tested by text only. No phone number yet, and it reaches a local API through a temporary tunnel.
+- Flow: language (the caller says 1, 2 or 3), category (four common ones or other), problem, place, read-back, then confirm or cancel. It stops when the caller speaks and prompts when the caller is silent.
+- **Status:** committed, not deployed. One Marathi voice call filed a complaint and one was cancelled. Correction and cancel passed by text in all three languages. Hindi and English voice calls are still to do. No phone number yet, and it reaches a local API through a temporary tunnel.
 
 Problems that testing found, now fixed in the backend:
 
@@ -28,7 +28,7 @@ Problems that testing found, now fixed in the backend:
 
 ## 3. Citizen app
 
-- Citizen accounts, area feed with votes, photos taken on the spot and an officer ranking. The Flutter app in `mobile/` is in its own pull request, branch `feat/citizen-mobile-app`. Details: [docs/COMMUNITY.md](docs/COMMUNITY.md).
+- Citizen accounts, area feed with votes, photos taken on the spot and an officer ranking. Flutter app in `mobile/`. Details: [docs/COMMUNITY.md](docs/COMMUNITY.md).
 - **Status:** not yet run on a phone, so camera and GPS are untested.
 
 ## 4. Hosting on Cloudflare, database on Supabase
@@ -49,7 +49,7 @@ Results are in [progress.md](progress.md).
 
 ## Next
 
-1. Finish the Sarvam cancel message, commit the agent, and test Hindi and English by voice.
+1. Test the Sarvam agent by voice in Hindi and English.
 2. Connect a real AI provider. The mock one only matches keywords.
 3. Set up Supabase and deploy to Cloudflare ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6).
 4. Buy a phone number and make live test calls.

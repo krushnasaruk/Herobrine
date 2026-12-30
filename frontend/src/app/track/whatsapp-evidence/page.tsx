@@ -22,6 +22,7 @@ type Saved = {
   geography: string;
   answers: Record<string, PolicyAnswer>;
 };
+type SimilarIssue = { incident_id: string; reference: string; reason: string };
 const STORE = "verified-whatsapp-current";
 
 export default function WhatsAppEvidencePage() {
@@ -37,7 +38,9 @@ export default function WhatsAppEvidencePage() {
   const [waiting, setWaiting] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
   const [geoStatus, setGeoStatus] = useState("");
-  const [dupCandidates, setDupCandidates] = useState<{ title?: string; incident_reference?: string; match_reason?: string }[]>([]);
+  // null until the citizen asks for a check; an empty choice means "a new issue".
+  const [similar, setSimilar] = useState<SimilarIssue[] | null>(null);
+  const [sameIssue, setSameIssue] = useState("");
 
   useEffect(() => {
     const code = window.location.hash.slice(1);
@@ -73,6 +76,11 @@ export default function WhatsAppEvidencePage() {
   }, [grant]);
 
   const category = draft?.category;
+  const geography = draft?.geography;
+  useEffect(() => {
+    setSimilar(null);
+    setSameIssue("");
+  }, [category, geography]);
   useEffect(() => {
     if (!category) return;
     const controller = new AbortController();
@@ -122,6 +130,7 @@ export default function WhatsAppEvidencePage() {
         body: {
           confirmed: true, category_code: draft.category, location: draft.location,
           administrative_unit_id: draft.geography || null,
+          same_incident_id: sameIssue || null,
           answers: Object.fromEntries(fields.map(({ field_id }) =>
             [field_id, draft.answers[field_id]]).filter(([, value]) => value != null)),
         },
@@ -200,16 +209,34 @@ export default function WhatsAppEvidencePage() {
           {draft.category && draft.geography && (
             <div className="space-y-2 text-sm">
               <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void run(async () => {
-                const res = await apiFetch<{ candidates?: typeof dupCandidates }>(
+                const res = await apiFetch<{ candidates: SimilarIssue[] }>(
                   `${PATH}/duplicate-preview?category_code=${encodeURIComponent(draft.category)}&unit_id=${encodeURIComponent(draft.geography)}`,
                   { token: draft.token },
                 );
-                setDupCandidates(res.candidates ?? []);
+                setSimilar(res.candidates);
+                setSameIssue("");
               })}>Check for similar active incidents</button>
-              {dupCandidates.length > 0 && (
-                <Notice tone="success">
-                  Similar reported issues found ({dupCandidates.length}). You may still submit a new complaint with its own ID.
-                </Notice>
+              {similar?.length === 0 && <p role="status">No similar open issue was found in this area.</p>}
+              {similar && similar.length > 0 && (
+                <fieldset className="space-y-2 rounded border border-brand-200 bg-white p-3">
+                  <legend className="font-semibold">Is this one of the issues already reported?</legend>
+                  <p className="text-iron">
+                    Either way you get your own complaint ID, and you can dispute the repair yourself.
+                  </p>
+                  <label className="flex items-center gap-2">
+                    <input type="radio" name="same-issue" checked={sameIssue === ""}
+                      onChange={() => setSameIssue("")} />
+                    No, or not sure. Send it as a new issue.
+                  </label>
+                  {similar.map((issue) => (
+                    <label key={issue.incident_id} className="flex items-center gap-2">
+                      <input type="radio" name="same-issue" checked={sameIssue === issue.incident_id}
+                        onChange={() => setSameIssue(issue.incident_id)} />
+                      Yes, the same as {issue.reference} (
+                      {issue.reason === "exact_confirmed_area" ? "same words" : "similar words"}, same area)
+                    </label>
+                  ))}
+                </fieldset>
               )}
             </div>
           )}

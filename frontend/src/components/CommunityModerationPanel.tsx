@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { CommunityPhoto } from "@/components/CommunityPhoto";
 import { Notice, SectionTitle } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -10,6 +11,7 @@ interface ModerationItem {
   id: string;
   kind: string;
   text: string | null;
+  state: "pending" | "active";
 }
 
 const REASONS = [
@@ -71,13 +73,14 @@ export function CommunityModerationPanel() {
     <section className="space-y-4">
       <SectionTitle>Community moderation queue</SectionTitle>
       <p className="text-[14px] text-iron">
-        Citizen comments and false-report flags stay hidden from the public feed until an
-        administrator reviews them. Decisions are audited and never close the underlying grievance.
+        Citizen comments, photos and false-report flags stay hidden from the public feed until an
+        administrator reviews them. Reject photos that show faces, number plates or homes; a rejected
+        photo is deleted. Decisions are audited and never close the underlying grievance.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
       {notice && <Notice tone="success">{notice}</Notice>}
       {items.length === 0 ? (
-        <p className="text-[14px] text-iron">No pending comments or flags.</p>
+        <p className="text-[14px] text-iron">Nothing is waiting for review.</p>
       ) : (
         <ul className="divide-y divide-brand-200 rounded-control border border-brand-200 bg-white">
           {items.map((item) => {
@@ -85,12 +88,19 @@ export function CommunityModerationPanel() {
             return (
               <li key={item.id} className="space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold">{humanize(item.kind)}</span>
-                  <span className="text-sm text-iron">{item.id.slice(0, 8)}</span>
+                  <span className="font-semibold">
+                    {humanize(item.kind)}{item.state === "active" && " (published)"}
+                  </span>
+                  <span className="text-sm text-iron tabular-nums">{item.id.slice(0, 8)}</span>
                 </div>
-                <p className="whitespace-pre-wrap text-[14px]">
-                  {item.text || "No text supplied."}
-                </p>
+                {item.kind === "photo" ? (
+                  <CommunityPhoto path={`/community/moderation/${item.id}/photo`}
+                    token={session?.accessToken} alt={`Resident photo ${item.id.slice(0, 8)} for review`} />
+                ) : (
+                  <p className="whitespace-pre-wrap text-[14px]">
+                    {item.text || "No text supplied."}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     aria-label="Moderation reason"
@@ -107,7 +117,7 @@ export function CommunityModerationPanel() {
                       </option>
                     ))}
                   </select>
-                  {item.kind === "comment" && (
+                  {item.state === "pending" && item.kind !== "flag" && (
                     <button
                       type="button"
                       className="btn btn-primary"

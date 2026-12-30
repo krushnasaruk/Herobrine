@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../format.dart';
+import '../language.dart';
 import '../models.dart';
 import '../state.dart';
 import '../style.dart';
@@ -70,7 +71,7 @@ class _TopScreenState extends State<TopScreen> {
                   SliverToBoxAdapter(
                     child: TextButton(
                       onPressed: page.loading ? null : () => feed.loadMore(FeedSort.top),
-                      child: const Text('Show more'),
+                      child: Text(context.t('Show more')),
                     ),
                   ),
               ],
@@ -95,11 +96,11 @@ class _TopScreenState extends State<TopScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Top in ${app.session.profile?.area?.name ?? ''}',
+                  context.t('Top in {}', app.session.profile?.area?.name ?? ''),
                   style: t32.copyWith(color: Colors.white),
                 ),
                 const SizedBox(height: 4),
-                Text('Open complaints with the most support', style: white),
+                Text(context.t('Open complaints with the most support'), style: white),
                 if (first != null) ...[
                   const Divider(color: Color(0x40ffffff), height: 32),
                   if (first.hasPhoto) ...[
@@ -115,7 +116,10 @@ class _TopScreenState extends State<TopScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           spacing: 8,
                           children: [
-                            Text('1.  ${first.title}', style: t20.copyWith(color: Colors.white)),
+                            Text(
+                              '1.  ${context.t(first.title)}',
+                              style: t20.copyWith(color: Colors.white),
+                            ),
                             Text(
                               first.text,
                               style: white,
@@ -123,14 +127,14 @@ class _TopScreenState extends State<TopScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
-                              '${ago(first.createdAt)}  ·  ${statusLabel(first.status)}',
+                              '${ago(first.createdAt, locale: context.language)}  ·  ${context.t(statusLabel(first.status))}',
                               style: t14.copyWith(color: sky),
                             ),
                           ],
                         ),
                       ),
                       Semantics(
-                        label: '${first.score} points',
+                        label: context.t('{} points', first.score),
                         excludeSemantics: true,
                         child: Column(
                           children: [
@@ -175,13 +179,16 @@ class _RankRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 4,
                 children: [
-                  Text(post.title, style: t16b),
-                  Text('${ago(post.createdAt)}  ·  ${statusLabel(post.status)}', style: t14),
+                  Text(context.t(post.title), style: t16b),
+                  Text(
+                    '${ago(post.createdAt, locale: context.language)}  ·  ${context.t(statusLabel(post.status))}',
+                    style: t14,
+                  ),
                 ],
               ),
             ),
             const AppIcon(Glyph.up, color: iron, size: 20),
-            Text('${post.score}', style: t20, semanticsLabel: '${post.score} points'),
+            Text('${post.score}', style: t20, semanticsLabel: context.t('{} points', post.score)),
           ],
         ),
       ),

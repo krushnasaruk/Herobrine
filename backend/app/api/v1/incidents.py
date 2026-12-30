@@ -286,4 +286,8 @@ async def get_incident_risk(
         workflow_service=workflow_service,
     )
     assessment = await recurrence_service.evaluate_incident_risk(incident_id)
-    return IncidentRiskResponse.from_assessment(assessment)
+    recurrence = await recurrence_service.explain_recurrence(
+        incident_id,
+        department_code=None if actor.role == Role.ADMIN else actor.department_code,
+    )
+    return IncidentRiskResponse.from_assessment(assessment, recurrence)

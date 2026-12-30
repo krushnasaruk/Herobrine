@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +25,7 @@ from app.infrastructure.master_data_repository import InMemoryMasterDataReposito
 from app.infrastructure.observability import StructuredLocalTracer
 from app.infrastructure.policy_repository import InMemoryPolicyRepository
 from app.infrastructure.prediction_repository import InMemoryPredictionRepository
+from app.interfaces.prediction import ComplaintPolicyContext
 from app.models.complaint import ComplaintRecord
 from app.models.enums import (
     ActorType,
@@ -835,3 +838,106 @@ async def test_rec01_area_identity_uses_stable_ids_and_avoids_name_collisions() 
     assert merged.recent_episode_count == 2
     assert merged.post_resolution_repeat_count == 1
     assert merged.preventive_inspection is not None
+
+
+@pytest.mark.asyncio
+async def test_rec02_evidence_is_bounded_and_uncertain_without_a_verified_repair() -> None:
+    """Only the same category, area and window counts; a confirmed repair supports inspection."""
+    now = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+    comp_repo = InMemoryComplaintRepository()
+    policy_repo = InMemoryPolicyRepository()
+    hist_repo = InMemoryHistoricalRepository(complaint_repository=comp_repo)
+    pred_repo = InMemoryPredictionRepository(
+        complaint_repository=comp_repo,
+        historical_repository=hist_repo,
+        policy_repository=policy_repo,
+    )
+    settings = Settings.for_testing(prediction_trend_window_days=30)
+    service = RecurrencePredictionService(
+        prediction_repo=pred_repo,
+        historical_repo=hist_repo,
+        clock=FixedClock(now),
+        settings=settings,
+    )
+    area, elsewhere = uuid4(), uuid4()
+    water, food = "synthetic_water_supply", "synthetic_food"
+    incident_id = uuid4()
+
+    async def case(ref: str, category: str, unit: UUID, days: int, **state: Any) -> None:
+        await comp_repo.create(
+            _make_scoped_complaint(
+                f"HF-2026-{ref}", category, unit, "Ward 7", now - timedelta(days=days), **state
+            )
+        )
+
+    await case("77777722", water, area, 2)
+    await hist_repo.create_incident(
+        IncidentRecord(
+            incident_id=incident_id,
+            incident_reference="INC-2026-0702",
+            title="Leak in Ward 7",
+            category_code=water,
+            jurisdiction="Synthetic",
+            first_reported_at=now - timedelta(days=2),
+            last_reported_at=now - timedelta(days=2),
+            complaint_count=0,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    assert (await service.explain_recurrence(incident_id)).episodes == ()
+    await hist_repo.link_complaint_to_incident(
+        IncidentComplaintLink(
+            id=uuid4(),
+            incident_id=incident_id,
+            complaint_id="HF-2026-77777722",
+            relationship_type=IncidentRelationshipType.PRIMARY,
+            linking_reason="First report",
+            linked_by_actor="off-1",
+            linked_at=now,
+        ),
+        complaint_reported_at=now - timedelta(days=2),
+        now=now,
+    )
+    await case("77777733", water, area, 10)
+    await case("77777744", food, area, 10)
+    await case("77777755", water, elsewhere, 10)
+    await case("77777766", water, area, 70)
+    await case("77777788", water, area, 9)  # Never checked by policy, so it is not shown.
+    policy_ids = [f"HF-2026-777777{n}" for n in ("22", "33", "44", "55", "66")]
+
+    async def contexts(ids: Sequence[str]) -> dict[str, ComplaintPolicyContext]:
+        return {
+            cid: ComplaintPolicyContext(
+                sla_days=5,
+                department_code="d002",
+                jurisdiction=None,
+                taluka=None,
+                sensitive=False,
+                requires_human_review=False,
+            )
+            for cid in ids
+            if cid in (*policy_ids, "HF-2026-77777799")
+        }
+
+    pred_repo.list_complaint_policy_contexts = contexts  # type: ignore[attr-defined]
+
+    unsure = await service.explain_recurrence(incident_id)
+    assert [item.reference for item in unsure.episodes] == ["HF-2026-77777733"]
+    assert unsure.inspection_supported is False
+    assert any("do not prove" in text for text in unsure.uncertainty)
+    assert (await service.explain_recurrence(incident_id, department_code="d009")).episodes == ()
+
+    await case(
+        "77777799",
+        water,
+        area,
+        20,
+        status=ComplaintStatus.RESOLVED,
+        resolution_proposed_at=now - timedelta(days=16),
+        citizen_resolution_confirmed_at=now - timedelta(days=15),
+    )
+    supported = await service.explain_recurrence(incident_id, department_code="d002")
+    assert supported.inspection_supported is True
+    assert supported.episodes[-1].repair_verified_at == now - timedelta(days=15)
+    assert len(supported.hypotheses) == 2

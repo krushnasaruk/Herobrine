@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections.abc import Sequence
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -288,6 +289,46 @@ class DuplicateDetectionService:
                 complaint, actor_id="system:complaint_index", request_id=None
             )
 
+    async def _draft_rows(
+        self, category_code: str, unit_id: UUID
+    ) -> Sequence[tuple[ComplaintRecord, UUID, str]] | None:
+        """Open incidents in the confirmed area; None when the preview is not available."""
+        loader = getattr(self._hist_repo, "draft_incident_candidates", None)
+        if loader is None or not self._settings.duplicate_detection_enabled:
+            return None
+        rows: Sequence[tuple[ComplaintRecord, UUID, str]] = await loader(
+            category_code=category_code.strip().lower(),
+            unit_id=unit_id,
+            earliest=self._clock.now_utc()
+            - timedelta(hours=self._settings.duplicate_temporal_window_hours),
+        )
+        return rows
+
+    @staticmethod
+    def _exact_matches(
+        rows: Sequence[tuple[ComplaintRecord, UUID, str]], description: str
+    ) -> list[dict[str, str]]:
+        digest = compute_content_hash(" ".join(description.casefold().split()))
+        exact = {
+            str(incident): {
+                "incident_id": str(incident),
+                "reference": reference,
+                "reason": "exact_confirmed_area",
+            }
+            for record, incident, reference in rows
+            if compute_content_hash(" ".join(record.description.casefold().split())) == digest
+        }
+        return list(exact.values())[:5]
+
+    async def exact_incident_match(self, complaint: ComplaintRecord) -> str | None:
+        """Reference of an open incident that another report already describes word for word."""
+        if complaint.administrative_unit_id is None:
+            return None
+        rows = await self._draft_rows(complaint.category_code, complaint.administrative_unit_id)
+        others = [row for row in rows or () if row[0].complaint_id != complaint.complaint_id]
+        exact = self._exact_matches(others, complaint.description)
+        return exact[0]["reference"] if exact else None
+
     async def preview_draft(
         self,
         description: str,
@@ -298,25 +339,11 @@ class DuplicateDetectionService:
         draft_visual_hash: str | None = None,
     ) -> dict[str, object]:
         """Look for an existing physical episode only within confirmed intake geography."""
-        loader = getattr(self._hist_repo, "draft_incident_candidates", None)
-        if loader is None or not self._settings.duplicate_detection_enabled:
-            return {"candidates": [], "embedding_calls": 0, "exact_text_match": False}
-        rows = await loader(
-            category_code=category_code.strip().lower(),
-            unit_id=unit_id,
-            earliest=self._clock.now_utc()
-            - timedelta(hours=self._settings.duplicate_temporal_window_hours),
-        )
-        normalized = " ".join(description.casefold().split())
-        digest = compute_content_hash(normalized)
-        exact = [
-            {"incident_id": str(incident), "reference": reference, "reason": "exact_confirmed_area"}
-            for record, incident, reference in rows
-            if compute_content_hash(" ".join(record.description.casefold().split())) == digest
-        ]
+        rows = await self._draft_rows(category_code, unit_id) or ()
+        exact = self._exact_matches(rows, description)
         if exact or not rows:
             return {
-                "candidates": list({item["incident_id"]: item for item in exact}.values())[:5],
+                "candidates": exact,
                 "embedding_calls": 0,
                 "exact_text_match": bool(exact),
             }
