@@ -60,7 +60,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 
 - Collect only what the department needs.
 - Incident photos are public only after an admin approves them, without metadata. Rejecting deletes them. A follower's contact is stored only while they follow.
-- App photos and votes: [COMMUNITY.md](COMMUNITY.md). Neighbours never see place, reporter, complaint ID or sensitive cases.
+- App photos, votes, work: [COMMUNITY.md](COMMUNITY.md). Neighbours never see exact place, reporter, ID or sensitive cases.
 - Raw complaint text, names and contacts stay out of audits, traces or prediction features.
 - The public trace lists approved actions only, never reasons or actor IDs.
 - A real AI provider receives complaint text and photos, but no repair photos of protected cases. Before real use: one that does not train on data, a privacy notice, removed names (**not built yet**).

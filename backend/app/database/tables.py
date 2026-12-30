@@ -1787,6 +1787,34 @@ complaint_photo_flags_table = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+complaint_fix_checks_table = Table(
+    "complaint_fix_checks",
+    metadata,
+    Column(
+        "complaint_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "complaints.id",
+            name="fk_complaint_fix_checks_complaint_id",
+            ondelete="CASCADE",
+        ),
+        primary_key=True,
+    ),
+    Column(
+        "citizen_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "citizen_accounts.id",
+            name="fk_complaint_fix_checks_citizen_id",
+            ondelete="CASCADE",
+        ),
+        primary_key=True,
+    ),
+    Column("is_fixed", Boolean, nullable=False),
+    # An answer counts only for the fix that was proposed before it.
+    Column("answered_at", DateTime(timezone=True), nullable=False),
+)
+
 complaint_execution_evidence_table = Table(
     "complaint_execution_evidence",
     metadata,

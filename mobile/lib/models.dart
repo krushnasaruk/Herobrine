@@ -24,6 +24,65 @@ class Profile {
   final Area? area;
 }
 
+/// The numbers on the Home page.
+class AreaSummary {
+  AreaSummary.fromJson(Map<String, dynamic> j)
+    : fixedThisMonth = j['fixed_this_month'],
+      usualDays = j['usual_days'],
+      waiting = j['waiting'],
+      newThisWeek = j['new_this_week'],
+      fixedThisWeek = j['fixed_this_week'];
+
+  final int fixedThisMonth, waiting, newThisWeek, fixedThisWeek;
+  final int? usualDays;
+}
+
+/// A signed-in officer or supervisor.
+class Staff {
+  Staff.fromJson(Map<String, dynamic> j)
+    : id = j['actor_id'],
+      role = j['role'],
+      department = j['department_code'];
+
+  final String id, role;
+  final String? department;
+
+  /// Supervisors check the work of others.
+  bool get canReview => role == 'supervisor' || role == 'admin';
+
+  Map<String, String?> toJson() => {'actor_id': id, 'role': role, 'department_code': department};
+}
+
+/// An open case in the officers' app.
+class FieldCase {
+  FieldCase.fromJson(Map<String, dynamic> j)
+    : id = j['complaint_id'],
+      title = shortLabel(j['category_label']),
+      text = j['description'],
+      areaName = j['area_name'],
+      status = j['status'],
+      createdAt = DateTime.parse(j['created_at']),
+      dueAt = DateTime.parse(j['due_at']),
+      upvotes = j['upvotes'],
+      latitude = j['latitude'],
+      longitude = j['longitude'],
+      isProtected = j['is_protected'],
+      reviewPending = j['review_pending'];
+
+  final String id, title, text, status;
+  final String? areaName;
+  final DateTime createdAt, dueAt;
+  final int upvotes;
+  final double? latitude, longitude;
+  final bool isProtected, reviewPending;
+
+  bool get hasPlace => latitude != null && longitude != null;
+  bool get isOverdue => dueAt.isBefore(DateTime.now());
+
+  /// Work can be finished only after it was started.
+  bool get isStarted => status == 'under_review' || status == 'reopened';
+}
+
 class Unit {
   Unit.fromJson(Map<String, dynamic> j) : id = j['id'], name = j['name'];
 
@@ -74,6 +133,10 @@ class Post {
     required this.myVote,
     required this.isOwn,
     required this.hasPhoto,
+    required this.fixedAt,
+    required this.fixYes,
+    required this.fixNo,
+    required this.myFixCheck,
   });
 
   Post.fromJson(Map<String, dynamic> j)
@@ -90,6 +153,10 @@ class Post {
         myVote: j['my_vote'],
         isOwn: j['is_own'],
         hasPhoto: j['has_photo'],
+        fixedAt: j['fixed_at'] == null ? null : DateTime.parse(j['fixed_at']),
+        fixYes: j['fix_yes'],
+        fixNo: j['fix_no'],
+        myFixCheck: j['my_fix_check'],
       );
 
   final String id, title, text, areaName, status;
@@ -97,6 +164,13 @@ class Post {
   final DateTime createdAt;
   final int upvotes, downvotes, myVote;
   final bool isOwn, hasPhoto;
+
+  /// When the reporter confirmed the fix.
+  final DateTime? fixedAt;
+  final int fixYes, fixNo;
+  final bool? myFixCheck;
+
+  bool get canCheckFix => !isOwn && (status == 'resolution_proposed' || status == 'resolved');
 
   int get score => upvotes - downvotes;
   bool get canVote => !isOwn && !isPast(status);
@@ -115,6 +189,10 @@ class Post {
     myVote: vote,
     isOwn: isOwn,
     hasPhoto: hasPhoto,
+    fixedAt: fixedAt,
+    fixYes: fixYes,
+    fixNo: fixNo,
+    myFixCheck: myFixCheck,
   );
 }
 

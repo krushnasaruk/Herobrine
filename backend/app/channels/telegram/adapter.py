@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import SecretStr
@@ -18,12 +17,10 @@ from telegram.error import TelegramError
 from telegram.ext import Application, ApplicationBuilder
 
 from app.ai.stt import (
-    ALLOWED_AUDIO_EXTENSIONS,
-    ALLOWED_AUDIO_MIME_TYPES,
     SpeechToTextProvider,
     build_stt_provider,
-    validate_audio_upload,
 )
+from app.channels.media import document_proof_kind, resolve_audio_event
 from app.channels.telegram.handlers import (
     IncomingTelegramEvent,
     IncomingTelegramEventType,
@@ -35,11 +32,10 @@ from app.channels.telegram.keyboards import KeyboardMarkupSpec
 from app.channels.telegram.messages import (
     proof_upload_error_message,
     voice_heard_message,
-    voice_not_understood_message,
     voice_unavailable_message,
 )
 from app.core.config import Settings
-from app.core.errors import ServiceUnavailableError, ValidationAppError
+from app.core.errors import ValidationAppError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import mask_identifier
 from app.interfaces.clock import Clock
@@ -285,25 +281,9 @@ class TelegramBotAdapter:
 
         doc_kind: ProofMediaKind | None = None
         if doc_obj is not None:
-            doc_mime = (getattr(doc_obj, "mime_type", None) or "").lower()
-            doc_ext = Path(getattr(doc_obj, "file_name", None) or "").suffix.lower()
-            if doc_mime in {"image/jpeg", "image/png", "image/webp"} or doc_ext in {
-                ".jpg",
-                ".jpeg",
-                ".png",
-                ".webp",
-            }:
-                doc_kind = "photo"
-            elif doc_mime in {
-                "video/mp4",
-                "video/quicktime",
-                "video/webm",
-                "video/x-matroska",
-                "video/3gpp",
-            } or doc_ext in {".mp4", ".mov", ".webm", ".mkv", ".3gp"}:
-                doc_kind = "video"
-            elif doc_mime in ALLOWED_AUDIO_MIME_TYPES or doc_ext in ALLOWED_AUDIO_EXTENSIONS:
-                doc_kind = "audio"
+            doc_kind = document_proof_kind(
+                getattr(doc_obj, "mime_type", None), getattr(doc_obj, "file_name", None)
+            )
 
         if (photo_list or video_obj is not None or doc_kind in {"photo", "video"}) and (
             self._handler.has_proof_service
@@ -433,80 +413,18 @@ class TelegramBotAdapter:
         if downloaded_bytes is None:
             return unavailable, None
 
-        max_bytes = self._settings.stt_max_file_bytes if self._settings else 10 * 1024 * 1024
-        max_dur = self._settings.stt_max_duration_seconds if self._settings else 180
-        spoken_text: str | None = None
-        spoken_lang: Language | None = None
-
-        if self._stt_provider is not None:
-            try:
-                safe_name, safe_mime = validate_audio_upload(
-                    filename=filename,
-                    content_type=mime_type,
-                    payload=downloaded_bytes,
-                    duration_seconds=seconds,
-                    max_bytes=max_bytes,
-                    max_duration_seconds=max_dur,
-                )
-                result = await self._stt_provider.transcribe(
-                    audio_bytes=downloaded_bytes,
-                    filename=safe_name,
-                    content_type=safe_mime,
-                    duration_seconds=seconds,
-                )
-                if not result.is_mock:
-                    spoken_text = result.transcript
-                    spoken_lang = result.detected_language
-            except ValidationAppError:
-                if not in_proof_flow:
-                    return (
-                        OutgoingTelegramAction(
-                            chat_id=event.chat_id, text=voice_not_understood_message()
-                        ),
-                        None,
-                    )
-            except ServiceUnavailableError as exc:
-                _adapter_logger.warning(
-                    "Telegram voice transcription unavailable",
-                    extra={"context": {"error_code": exc.code}},
-                )
-                if not in_proof_flow:
-                    return unavailable, None
-
-        if not in_proof_flow and not spoken_text:
-            # Canned mock text is not what the citizen said, so idle voice intake refuses safely.
-            return unavailable, None
-
-        if self._handler.has_proof_service and downloaded_bytes:
-            return (
-                IncomingTelegramEvent(
-                    user_key=event.user_key,
-                    chat_id=event.chat_id,
-                    event_type=IncomingTelegramEventType.MEDIA,
-                    text=spoken_text or caption,
-                    media=IncomingTelegramMediaPayload(
-                        media_kind="audio",
-                        external_file_id=unique_id,
-                        filename=filename,
-                        content_type=mime_type,
-                        payload=downloaded_bytes,
-                        caption=caption,
-                        duration_seconds=seconds,
-                        pre_transcribed_text=spoken_text,
-                        pre_transcribed_language=spoken_lang,
-                    ),
-                ),
-                spoken_text,
-            )
-
-        return (
-            IncomingTelegramEvent(
-                user_key=event.user_key,
-                chat_id=event.chat_id,
-                event_type=IncomingTelegramEventType.TEXT,
-                text=spoken_text or "",
-            ),
-            spoken_text,
+        return await resolve_audio_event(
+            event,
+            payload=downloaded_bytes,
+            filename=filename,
+            content_type=mime_type,
+            caption=caption,
+            duration_seconds=seconds,
+            external_file_id=unique_id,
+            in_proof_flow=in_proof_flow,
+            has_proof_service=self._handler.has_proof_service,
+            stt_provider=self._stt_provider,
+            settings=self._settings,
         )
 
     async def process_update(

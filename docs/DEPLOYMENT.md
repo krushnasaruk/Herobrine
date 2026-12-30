@@ -134,7 +134,7 @@ Running it again updates the same rows. Use `--data-dir` and `--source-version` 
 
 ### Chat Channels
 
-WhatsApp will replace Telegram. Both use the same intake service. Neither is registered with a live provider yet.
+WhatsApp will replace Telegram. Both hold the same conversation: AI chat, voice notes, photo and video proof, `/status`, `/proof`. WhatsApp has no live number yet.
 
 **Telegram without a public address (local demo):** set `TELEGRAM_BOT_TOKEN`, then run `python -m app.channels.telegram.polling` from `backend/`. Do not use polling and a webhook at the same time.
 
@@ -144,7 +144,34 @@ WhatsApp will replace Telegram. Both use the same intake service. Neither is reg
 - `secret_token`: the value of `TELEGRAM_WEBHOOK_SECRET`
 - `allowed_updates`: `["message","callback_query"]`
 
-**WhatsApp:** set `WHATSAPP_ENABLED=true`, `WHATSAPP_PROVIDER=cloud_api` and the Meta credentials, then register `https://<host>/api/v1/channels/whatsapp/webhook` in the Meta app. Signature checks must stay on.
+**WhatsApp (Meta Cloud API):**
+
+1. On [developers.facebook.com](https://developers.facebook.com), create an app for WhatsApp inside a business portfolio. The API Setup page then shows a test number, its phone number ID and the WhatsApp Business Account ID. The test number can write only to the few phones you add there.
+2. In Business settings, create a system user, assign the app and the WhatsApp account to it, and generate a token with `whatsapp_business_messaging` and `whatsapp_business_management`. The token on the API Setup page expires after a day.
+3. Set these values for the API and the worker (`backend/.env`, or `npx wrangler secret put NAME`):
+
+   | Name | Value |
+   |---|---|
+   | `WHATSAPP_ENABLED` | `true` |
+   | `WHATSAPP_PROVIDER` | `cloud_api` |
+   | `WHATSAPP_ACCESS_TOKEN` | The system user token |
+   | `WHATSAPP_PHONE_NUMBER_ID` | From API Setup. It is not the phone number |
+   | `WHATSAPP_BUSINESS_ACCOUNT_ID` | From API Setup |
+   | `WHATSAPP_APP_SECRET` | App settings, Basic. Signature checks need it and must stay on |
+   | `WHATSAPP_VERIFY_TOKEN` | Your own random text: `openssl rand -hex 16` |
+
+4. Restart the API. In the app's WhatsApp configuration, set the callback `https://<host>/api/v1/channels/whatsapp/webhook` and the same verify token, then subscribe to the field `messages`. Meta needs a public HTTPS address.
+5. From `backend/`, run `.venv/bin/python ../scripts/setup_whatsapp.py`. It connects the app to the account and creates the message templates in three languages. `--dry-run` only prints them. Meta reviews them; run it again to see their state.
+6. Send "Hello" to the number and finish one complaint. If nothing arrives, check that the app is published.
+7. For real citizens, add your own number and a payment method. The number must not be in use in a WhatsApp app. Register it once, with a six-digit PIN that you choose and keep:
+
+   ```bash
+   curl -X POST "https://graph.facebook.com/v27.0/$WHATSAPP_PHONE_NUMBER_ID/register" \
+     -H "Authorization: Bearer $WHATSAPP_ACCESS_TOKEN" -H "Content-Type: application/json" \
+     -d '{"messaging_product":"whatsapp","pin":"<PIN>"}'
+   ```
+
+**Sign-in codes on WhatsApp:** "Send me a code" on the sign-in page sends the template `grievance_sign_in_code`. Meta may refuse this kind of template until the business is verified. Until it is approved, the code goes out as plain text, which arrives only within 24 hours of the citizen's last message; later the page still says "sent", but Meta drops it. People who hide their number behind a WhatsApp username can report and use `/status`, but Meta does not deliver code templates to them.
 
 **Phone calls (Twilio):**
 

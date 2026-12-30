@@ -61,6 +61,7 @@ Status: **Built** works in the code today. **Partial** has a stated gap. **Plann
 | R19 | First-time citizens can file on the web without an existing complaint ID | Planned, needs a decision (section 9) |
 | R20 | Hotspot map, before/after photo check | Optional bonus |
 | R21 | Citizen app with own complaints, area feed, votes and a ranking for officers | Built, details in [COMMUNITY.md](COMMUNITY.md). Not tried on a real phone |
+| R23 | Officers finish work in the app with a photo within 100 m of the reported place; a supervisor checks it, the citizen confirms | Built. Not tried on a real phone |
 | R22 | App complaints need a photo and place from the spot, no gallery | Built. Sensitive categories need no photo |
 
 ## 7. Main journeys

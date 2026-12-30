@@ -18,4 +18,5 @@ Editorial data dashboard: a white canvas on light grey, big numbers, hairlines, 
 - Shadows only on the canvas and pop-ups. No gradients. Photos keep their natural colours.
 - Charts (`charts.tsx`): blue for the main value, grey for the rest. Line charts have a tooltip, arrow keys and a table.
 - Shared parts are in `frontend/src/components/`: `AppShell` (signed-in frame, navigation, search, alerts, account), `PublicFrame` (no sign-in), `ui`, `charts`, `Progress`, `StatusBadge`.
+- App (`mobile/lib/style.dart`): same colours and 12px corners, font Instrument Sans, photos on top of a page. A dark fade is allowed only behind words on a photo. Without a photo: an ink block, never a stock picture.
 - Citizens see no AI trace links. Staff open the trace from the case.

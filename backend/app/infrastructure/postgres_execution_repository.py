@@ -13,13 +13,18 @@ from app.database.tables import (
 )
 from app.database.tables import complaint_incident_proofs_table as proofs
 from app.database.tables import (
+    complaint_photos_table,
+    complaints_table,
+    incident_complaints_table,
+)
+from app.database.tables import (
     complaint_resolution_reviews_table as reviews,
 )
-from app.database.tables import complaints_table, incident_complaints_table
 from app.models.execution import (
     DecideResolutionReview,
     EvidenceItem,
     PendingReviewItem,
+    PhotoCapture,
     ResolutionReview,
 )
 
@@ -137,6 +142,26 @@ class PostgreSQLExecutionRepository:
             for case, code, print_ in staff_rows
             if print_
         ] + [StoredPhoto(case, code, sha, look, True) for case, code, sha, look in citizen_rows]
+
+    async def app_photo(self, complaint_id: str) -> tuple[bytes, PhotoCapture] | None:
+        """The photo that the citizen took in the app, with its place."""
+        photos = complaint_photos_table
+        query = (
+            select(
+                photos.c.image,
+                photos.c.latitude,
+                photos.c.longitude,
+                photos.c.accuracy_m,
+                photos.c.captured_at,
+            )
+            .join(complaints_table, complaints_table.c.id == photos.c.complaint_id)
+            .where(complaints_table.c.complaint_id == complaint_id)
+        )
+        async with self._db.session_scope() as (session, _):
+            row = (await session.execute(query)).mappings().one_or_none()
+        if row is None:
+            return None
+        return bytes(row["image"]), PhotoCapture.model_validate(dict(row))
 
     async def original_photo(self, complaint_id: str) -> bytes | None:
         """The citizen's first photo of the problem, as its small preview."""

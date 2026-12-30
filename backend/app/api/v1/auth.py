@@ -21,6 +21,7 @@ from app.api.dependencies import (
     get_notification_service,
 )
 from app.api.v1.citizen_community import get_community_repository
+from app.channels.whatsapp.templates import SIGN_IN_CODE_TEMPLATE
 from app.core.config import Settings
 from app.core.errors import (
     AuthenticationError,
@@ -63,12 +64,19 @@ from app.schemas.phase8 import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# Department accounts: "water" matches the official directory (D002), "hostel" the test fixtures.
+# Department accounts: "roads" (D001) and "water" (D002) match the official directory, "hostel" the
+# test fixtures. scripts/seed_demo_staff.py gives the first two their talukas.
 _DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] = {
     "officer": (
         "OFF-001",
         Role.OFFICER,
         None,
+        ("complaints:read", "complaints:triage", "complaints:manage"),
+    ),
+    "officer_roads": (
+        "OFF-ROADS-01",
+        Role.OFFICER,
+        "d001",
         ("complaints:read", "complaints:triage", "complaints:manage"),
     ),
     "officer_water": (
@@ -88,6 +96,12 @@ _DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] =
         Role.SUPERVISOR,
         None,
         ("complaints:read", "complaints:manage", "supervisor:review", "analytics:read", "ops:read"),
+    ),
+    "supervisor_roads": (
+        "SUP-ROADS-01",
+        Role.SUPERVISOR,
+        "d001",
+        ("complaints:read", "complaints:manage", "supervisor:review", "analytics:read"),
     ),
     "supervisor_water": (
         "SUP-WATER-01",
@@ -517,8 +531,8 @@ async def issue_citizen_verification_challenge(
         language=record.language,
         complaint_id=cleaned_id,
         metadata={
-            "whatsapp_template_name": "grievance_status_update",
-            "whatsapp_params": (cleaned_id, f"OTP:{code}"),
+            "whatsapp_template_name": SIGN_IN_CODE_TEMPLATE,
+            "whatsapp_params": (code,),
         },
     )
     if not outcome.accepted:

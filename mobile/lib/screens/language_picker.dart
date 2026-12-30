@@ -18,14 +18,9 @@ class _LanguagePickerState extends State<LanguagePicker> {
   Future<void> _choose(String code) async {
     setState(() => _saving = true);
     final app = AppScope.of(context);
-    final firstRun = app.language.value == null;
     try {
       await app.language.select(code);
-      if (firstRun) {
-        await app.session.restore();
-      } else if (mounted) {
-        Navigator.pop(context);
-      }
+      if (mounted) Navigator.pop(context);
     } on PlatformException {
       if (mounted) showMessage(context, 'Could not save. Try again.');
     } finally {
@@ -35,9 +30,9 @@ class _LanguagePickerState extends State<LanguagePicker> {
 
   @override
   Widget build(BuildContext context) {
-    final current = AppScope.of(context).language.value;
+    final current = context.language;
     return Scaffold(
-      appBar: current == null ? null : pageBar(context.t('Language')),
+      appBar: pageBar(context.t('Language')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

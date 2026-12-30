@@ -125,6 +125,12 @@ export function CommunityPanel({ complaintId }: { complaintId: string }) {
           Neighbours: <strong>{plural(data.upvotes, "upvote")}</strong>, {plural(data.downvotes, "downvote")}.
         </p>
       )}
+      {data.fix_yes + data.fix_no > 0 && (
+        <p className="mt-1">
+          Is it really fixed? <strong>{plural(data.fix_yes, "neighbour")}</strong> said yes, {data.fix_no} said
+          no. This is a hint, not a proof.
+        </p>
+      )}
       {photo && (data.is_public || photo.is_hidden) && (
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
           <button

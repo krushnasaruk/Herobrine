@@ -28,7 +28,7 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | `/dashboard/admin` | Admin | Load data, view policy | Built |
 | `/dashboard/observatory` | Admin | AI runs, step by step | Built |
 
-The Android and iOS app is in `mobile/`. Its 21 screens are in `design/mobile-app/` and follow the same rules.
+The app in `mobile/` is for citizens and staff. Its screens are in `design/mobile-app-v2/` and follow the same rules.
 
 ## 3. Citizen intake
 

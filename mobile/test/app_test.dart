@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,8 +13,16 @@ import 'package:takrarsetu/api.dart';
 import 'package:takrarsetu/format.dart';
 import 'package:takrarsetu/main.dart';
 import 'package:takrarsetu/models.dart';
-import 'package:takrarsetu/screens/home.dart';
+import 'package:takrarsetu/language.dart';
+import 'package:takrarsetu/screens/area.dart';
+import 'package:takrarsetu/screens/camera.dart';
+import 'package:takrarsetu/screens/fixed.dart';
+import 'package:takrarsetu/screens/post.dart';
 import 'package:takrarsetu/screens/report.dart';
+import 'package:takrarsetu/screens/shell.dart';
+import 'package:takrarsetu/screens/staff.dart';
+import 'package:takrarsetu/screens/top.dart';
+import 'package:takrarsetu/screens/welcome.dart';
 import 'package:takrarsetu/state.dart';
 import 'package:takrarsetu/style.dart';
 
@@ -27,6 +36,14 @@ class FakeServer {
     'parent_name': 'Bhokar Taluka',
   };
   int upvotes = 5, downvotes = 1, myVote = 0;
+  String status = 'under_review', caseStatus = 'under_review', staffRole = 'officer';
+  String? fixedAt;
+  bool hasPhoto = false, reviewPending = false;
+  bool? myCheck;
+  int? usualDays = 6;
+  List<Map<String, dynamic>> evidence = [];
+  Map<String, dynamic>? review;
+  Map<String, dynamic>? detected;
   bool offline = false, tokenExpired = false, hasAccount = true;
 
   /// When set, votes wait for it and are then refused with its message.
@@ -38,14 +55,34 @@ class FakeServer {
     'description': 'Water leaks near the bus stand.',
     'area_name': 'Bhokar Town',
     'department_name': 'Water Supply Department',
-    'status': 'under_review',
+    'status': status,
     'created_at': '2026-12-26T05:00:00Z',
     'upvotes': upvotes,
     'downvotes': downvotes,
     'score': upvotes - downvotes,
     'my_vote': myVote,
     'is_own': false,
-    'has_photo': false,
+    'has_photo': hasPhoto,
+    'fixed_at': fixedAt,
+    'fix_yes': 3 + (myCheck == true ? 1 : 0),
+    'fix_no': 1 + (myCheck == false ? 1 : 0),
+    'my_fix_check': myCheck,
+  };
+
+  /// One roads case about 18 m from [near].
+  Map<String, dynamic> get fieldCase => {
+    'complaint_id': 'HF-2026-9RT3BXNE',
+    'category_label': 'Roads: Potholes / damaged roads',
+    'description': 'Deep potholes near the school.',
+    'area_name': 'Bhokar Town',
+    'status': caseStatus,
+    'created_at': '2026-12-29T05:11:00Z',
+    'due_at': '2026-12-30T05:11:00Z',
+    'upvotes': 48,
+    'latitude': 19.219,
+    'longitude': 77.67,
+    'is_protected': false,
+    'review_pending': reviewPending,
   };
 
   Future<http.Response> answer(http.Request request) async {
@@ -63,9 +100,56 @@ class FakeServer {
       case '/citizen/complaints':
         return _json({'items': []});
       case '/community/area-feed':
+        final isFixed = fixedAt != null;
+        final wanted = (request.url.queryParameters['sort'] == 'fixed') == isFixed;
         return _json({
-          'items': [post],
+          'items': [if (wanted) post],
         });
+      case '/community/area-summary':
+        return _json({
+          'fixed_this_month': 12,
+          'usual_days': usualDays,
+          'waiting': 9,
+          'new_this_week': 4,
+          'fixed_this_week': 3,
+        });
+      case '/community/posts/p1/fix-check':
+        myCheck = jsonDecode(request.body)['fixed'];
+        return _json(post);
+      case '/citizen/detect-area':
+        return _json({'area': detected});
+      case '/citizen/profile/area':
+        area = detected;
+        return _json({'phone': '+919876543210', 'area': area});
+      case '/hierarchy/units':
+        return _json({
+          'items': [
+            {'id': 't1', 'name': 'Bhokar Taluka'},
+          ],
+        });
+      case '/auth/login':
+        return jsonDecode(request.body)['password'] == 'right'
+            ? _json({
+                'access_token': 'staff-1',
+                'actor_id': 'OFF-ROADS-01',
+                'role': staffRole,
+                'department_code': 'd001',
+              })
+            : _json({'code': 'invalid_credentials', 'message': 'Invalid credentials.'}, 401);
+      case '/staff/field-work':
+        return _json({
+          'department_name': 'Public Works Department',
+          'items': [fieldCase],
+        });
+      case '/staff/complaints/HF-2026-9RT3BXNE/execution':
+        return _json({'available': true, 'evidence': evidence, 'latest_review': review});
+      case '/complaints/HF-2026-9RT3BXNE/status':
+        caseStatus = 'under_review';
+        return _json({});
+      case '/staff/complaints/HF-2026-9RT3BXNE/completion':
+        return _json({'review_id': 'r1'}, 201);
+      case '/staff/complaints/HF-2026-9RT3BXNE/execution/reviews/r1/decision':
+        return _json({'review_id': 'r1'});
       case '/community/posts/p1/vote':
         final refusal = await refuseVote?.future;
         if (refusal != null) return _json({'code': 'voting_closed', 'message': refusal}, 409);
@@ -124,6 +208,15 @@ void main() {
   });
 
   setUp(() {
+    // A phone whose location is switched off.
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('flutter.baseflow.com/geolocator'),
+      (call) async => switch (call.method) {
+        'isLocationServiceEnabled' => false,
+        'checkPermission' => 0,
+        _ => null,
+      },
+    );
     FlutterSecureStorage.setMockInitialValues({'token': 'token-1', 'language': 'en'});
     server = FakeServer();
     app = AppState(Api('http://test', MockClient(server.answer)));
@@ -158,16 +251,26 @@ void main() {
     expect(await apiBaseUrl(configured: ''), 'http://127.0.0.1:8000');
   });
 
-  testWidgets('first launch saves Marathi and Account can switch to Hindi', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({'token': 'token-1'});
+  testWidgets('the first page asks who you are and keeps the chosen language', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
     await openApp(tester);
-    expect(find.text('English'), findsOneWidget);
-    expect(find.text('हिन्दी'), findsOneWidget);
+    expect(find.text('I am a citizen'), findsOneWidget);
+    expect(find.text('I am an officer'), findsOneWidget);
     expect(server.requests, isEmpty);
     await tester.tap(find.text('मराठी'));
     await tester.pumpAndSettle();
+    expect(find.text('मी नागरिक आहे'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    app = AppState(Api('http://test', MockClient(server.answer)));
+    await openApp(tester);
+    expect(find.text('मी अधिकारी आहे'), findsOneWidget);
+  });
+
+  testWidgets('Account changes the language of every page', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'token': 'token-1', 'language': 'mr'});
+    await openApp(tester);
     expect(find.text('मुख्यपृष्ठ'), findsOneWidget);
-    expect(find.text('बसस्थानकाजवळ खड्डे'), findsOneWidget);
     await tester.tap(find.text('माझ्या तक्रारी'));
     await tester.pumpAndSettle();
     expect(find.text('चालू (5)'), findsOneWidget);
@@ -182,12 +285,6 @@ void main() {
     await tester.tap(find.text('बस स्टैंड के पास गड्ढे'));
     await tester.pumpAndSettle();
     expect(find.text('टिप्पणियाँ (2)'), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox());
-    app = AppState(Api('http://test', MockClient(server.answer)));
-    await openApp(tester);
-    expect(find.text('Choose your language'), findsNothing);
-    expect(find.text('बस स्टैंड के पास गड्ढे'), findsOneWidget);
   });
 
   testWidgets('five sample threads share replies across Home, Mine and restart', (tester) async {
@@ -224,47 +321,89 @@ void main() {
     expect(server.requests.every((r) => r.method == 'GET'), isTrue);
   });
 
-  Finder postScore(int score) =>
-      find.descendant(of: find.byType(PostRow), matching: find.text('$score'));
+  /// The card is below the area's numbers.
+  Future<void> showCard(WidgetTester tester) async {
+    await tester.dragUntilVisible(
+      find.textContaining('Downvote'),
+      find.byType(CustomScrollView),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('a vote shows at once, changes and can be removed', (tester) async {
     await openApp(tester);
-    expect(find.text('Pipeline leakage'), findsOneWidget);
-    expect(postScore(4), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Upvote'));
+    await showCard(tester);
+    await tester.tap(find.text('Upvote · 5'));
     await tester.pumpAndSettle();
-    expect(postScore(5), findsOneWidget);
-    await tester.tap(find.byTooltip('Downvote'));
+    expect(find.text('Upvoted · 6'), findsOneWidget);
+    await tester.tap(find.text('Downvote · 1'));
     await tester.pumpAndSettle();
-    expect(postScore(3), findsOneWidget);
-    await tester.tap(find.byTooltip('Downvote'));
+    expect(find.text('Upvote · 5'), findsOneWidget);
+    await tester.tap(find.text('Downvoted · 2'));
     await tester.pumpAndSettle();
-    expect(postScore(4), findsOneWidget);
+    expect(find.text('Downvote · 1'), findsOneWidget);
     expect(server.myVote, 0);
   });
 
   testWidgets('a refused vote is taken back with the reason', (tester) async {
     await openApp(tester);
+    await showCard(tester);
     server.refuseVote = Completer();
-    await tester.tap(find.byTooltip('Upvote'));
+    await tester.tap(find.text('Upvote · 5'));
     await tester.pump();
-    expect(postScore(5), findsOneWidget, reason: 'shown before the server answers');
+    expect(find.text('Upvoted · 6'), findsOneWidget, reason: 'shown before the server answers');
 
     server.refuseVote!.complete('Voting has ended for this complaint.');
     await tester.pumpAndSettle();
-    expect(postScore(4), findsOneWidget);
+    expect(find.text('Upvote · 5'), findsOneWidget);
     expect(find.text('Voting has ended for this complaint.'), findsOneWidget);
+  });
+
+  testWidgets('Home shows the numbers and says when there is not enough data', (tester) async {
+    await openApp(tester);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('6 days'), findsOneWidget);
+    expect(find.text('9'), findsOneWidget);
+    expect(find.text('4 new, 3 fixed, 9 still waiting.'), findsOneWidget);
+    server.usualDays = null;
+    await tester.runAsync(app.feed.refreshHome);
+    await tester.pumpAndSettle();
+    expect(find.text('Usual time: not enough data'), findsOneWidget);
+  });
+
+  testWidgets('a confirmed fix shows its days and who supported it', (tester) async {
+    server
+      ..status = 'resolved'
+      ..fixedAt = '2026-12-29T05:00:00Z'
+      ..myVote = 1;
+    await openApp(tester);
+    await tester.tap(find.text('See all'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fixed in 3 days'), findsWidgets);
+    expect(find.text('You and 4 neighbours supported this'), findsOneWidget);
+    await tester.tap(find.text('Pipeline leakage').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Not fixed'));
+    await tester.pumpAndSettle();
+    expect(server.myCheck, isFalse);
+    expect(find.text('Neighbours: 3 say fixed, 2 say not fixed'), findsOneWidget);
+    await tester.tap(find.text('Not fixed'));
+    await tester.pumpAndSettle();
+    expect(server.myCheck, isNull, reason: 'the same answer again removes it');
   });
 
   testWidgets('an expired session returns to the first page and forgets the token', (tester) async {
     await openApp(tester);
+    await showCard(tester);
+    await tester.ensureVisible(find.text('Pipeline leakage'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Pipeline leakage'));
     await tester.pumpAndSettle();
     server.tokenExpired = true;
     await tester.tap(find.text('Upvote · 5'));
     await tester.pumpAndSettle();
-    expect(find.text('Create account'), findsOneWidget);
+    expect(find.text('I am a citizen'), findsOneWidget);
     expect(await const FlutterSecureStorage().read(key: 'token'), isNull);
   });
 
@@ -283,7 +422,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({'language': 'en'});
     server.area = null;
     await openApp(tester);
-    await tester.tap(find.text('Sign in'));
+    await tester.tap(find.text('I am a citizen'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '12345');
     await tester.enterText(find.byType(TextField).last, 'secret-password');
@@ -308,9 +447,241 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Citizen 2'));
     await tester.pumpAndSettle();
-    expect(find.text('Pipeline leakage'), findsOneWidget);
+    expect(find.text('Bhokar Town'), findsOneWidget);
     expect(server.requests.take(2).map((r) => r.url.path.split('/').last), ['login', 'register']);
   });
+
+  Widget inApp(Widget home, {double textScale = 1, String language = 'en'}) => MaterialApp(
+    theme: appTheme(),
+    locale: Locale(language),
+    supportedLocales: [for (final code in languages.keys) Locale(code)],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+      child: AppScope(app: app, child: child!),
+    ),
+    home: home,
+  );
+
+  testWidgets('the village is found from the phone and saved with one tap', (tester) async {
+    usePhone(tester);
+    server.detected = {
+      'unit_id': 'u2',
+      'name': 'Takli',
+      'unit_type': 'village',
+      'parent_name': 'Umri Taluka',
+    };
+    await app.session.restore();
+    Future<PhonePlace?> phone() async => (names: ['Takli', 'Umri'], district: 'Nanded');
+    await tester.pumpWidget(inApp(AreaScreen(findPlace: phone)));
+    await tester.pumpAndSettle();
+    expect(find.text('Takli'), findsOneWidget);
+    expect(find.text('Taluka'), findsNothing, reason: 'no list to go through');
+    final asked = server.requests.lastWhere((r) => r.url.path.endsWith('/detect-area'));
+    expect(jsonDecode(asked.body), {
+      'places': ['Takli', 'Umri'],
+      'district': 'Nanded',
+    });
+    await tester.tap(find.text('Save my area'));
+    await tester.pumpAndSettle();
+    expect(app.session.profile!.area!.name, 'Takli');
+  });
+
+  testWidgets('without a position the user chooses from the list', (tester) async {
+    usePhone(tester);
+    await app.session.restore();
+    await tester.pumpWidget(inApp(AreaScreen(findPlace: () async => null)));
+    await tester.pumpAndSettle();
+    expect(find.text('We could not find your village'), findsOneWidget);
+    expect(find.text('Choose your taluka'), findsOneWidget);
+    final save = tester.widget<BusyButton>(find.byType(BusyButton));
+    expect(save.onPressed, isNull);
+  });
+
+  group('staff', () {
+    Future<void> signIn(WidgetTester tester, String role) async {
+      FlutterSecureStorage.setMockInitialValues({'language': 'en'});
+      server.staffRole = role;
+      await openApp(tester);
+      await tester.tap(find.text('I am an officer'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'officer_roads');
+      await tester.enterText(find.byType(TextField).last, 'right');
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an officer signs in, stays signed in, and cannot review', (tester) async {
+      await signIn(tester, 'officer');
+      expect(find.text('My work'), findsOneWidget);
+      expect(find.text('Public Works Department'), findsOneWidget);
+      expect(find.text('Potholes / damaged roads'), findsOneWidget);
+      expect(find.text('To check'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      app = AppState(Api('http://test', MockClient(server.answer)));
+      await openApp(tester);
+      expect(find.text('My work'), findsOneWidget);
+      expect(server.requests.any((r) => r.url.path.endsWith('/citizen/profile')), isFalse);
+
+      server.tokenExpired = true;
+      await tester.fling(find.text('My work'), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('I am an officer'), findsOneWidget);
+      expect(await const FlutterSecureStorage().read(key: 'staff'), isNull);
+    });
+
+    testWidgets('a wrong staff password is explained', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'language': 'en'});
+      await openApp(tester);
+      await tester.tap(find.text('I am an officer'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'officer_roads');
+      await tester.enterText(find.byType(TextField).last, 'wrong');
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('The username or password is wrong.'), findsOneWidget);
+      expect(app.session.isSignedIn, isFalse);
+    });
+
+    testWidgets('finished work is sent with its photo, place and note', (tester) async {
+      usePhone(tester);
+      server.caseStatus = 'awaiting_review';
+      final photo = SpotPhoto(_pixel, 19.21914, 77.67009, 6, DateTime.utc(2027, 1, 2, 10, 50));
+      await tester.pumpWidget(
+        inApp(CaseScreen(FieldCase.fromJson(server.fieldCase), takePhoto: (_, _) async => photo)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Work is finished: take photo'), findsNothing);
+      await tester.tap(find.text('Start work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Work is finished: take photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Taken 18 m from the reported photo'), findsOneWidget);
+      await tester.tap(find.widgetWithText(BusyButton, 'Submit as completed'));
+      await tester.pumpAndSettle();
+      expect(find.text('Write at least 5 characters.'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Filled the potholes.');
+      await tester.tap(find.widgetWithText(BusyButton, 'Submit as completed'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sent for checking'), findsOneWidget);
+      final sent = latin1.decode(
+        server.requests.lastWhere((r) => r.url.path.endsWith('/completion')).bodyBytes,
+      );
+      for (final part in ['19.21914', '77.67009', '2027-01-02T10:50:00.000Z', 'Filled the']) {
+        expect(sent, contains(part));
+      }
+      expect(
+        sent,
+        matches(RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')),
+      );
+    });
+
+    testWidgets('a supervisor compares both photos and decides', (tester) async {
+      server
+        ..reviewPending = true
+        ..evidence = [
+          {'evidence_id': 'e1', 'role': 'repair_before'},
+          {
+            'evidence_id': 'e2',
+            'role': 'repair_after',
+            'verification': {
+              'distance_m': 18.2,
+              'capture': {'captured_at': '2027-01-02T10:50:00Z'},
+            },
+          },
+        ]
+        ..review = {
+          'review_id': 'r1',
+          'decision': null,
+          'submitted_by': 'OFF-OTHER',
+          'resolution_summary': 'Filled the potholes.',
+          'evidence_ids': ['e1', 'e2'],
+        };
+      await signIn(tester, 'supervisor');
+      expect(find.text('No open cases. Well done.'), findsOneWidget);
+      await tester.tap(find.text('To check'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Potholes / damaged roads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve, ask the citizen'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Looks the same.');
+      await tester.tap(find.text('Approve, ask the citizen').last);
+      await tester.pumpAndSettle();
+      final decided = server.requests.lastWhere((r) => r.url.path.endsWith('/decision'));
+      expect(jsonDecode(decided.body), {'decision': 'approved', 'remarks': 'Looks the same.'});
+    });
+
+    testWidgets('nobody checks their own work', (tester) async {
+      usePhone(tester);
+      server.review = {
+        'review_id': 'r1',
+        'decision': null,
+        'submitted_by': 'OFF-ROADS-01',
+        'resolution_summary': 'Filled the potholes.',
+        'evidence_ids': <String>[],
+      };
+      await app.session.signInStaff('supervisor_roads', 'right');
+      await tester.pumpWidget(inApp(ReviewScreen(FieldCase.fromJson(server.fieldCase))));
+      await tester.pumpAndSettle();
+      expect(find.text('You sent this work, so another supervisor must check it.'), findsOneWidget);
+      expect(find.text('Approve, ask the citizen'), findsNothing);
+    });
+
+    test('100 m from the reported photo is the limit', () {
+      final target = FieldCase.fromJson(server.fieldCase);
+      expect(distanceTo(target, 19.21914, 77.67009), closeTo(18, 1));
+      expect(distanceTo(target, 19.2199, 77.67)! > maxCompletionDistance, isTrue);
+      final unknown = FieldCase.fromJson({
+        ...server.fieldCase,
+        'latitude': null,
+        'longitude': null,
+      });
+      expect(distanceTo(unknown, 19.2, 77.6), isNull);
+    });
+  });
+
+  // An overflow fails the test by itself.
+  for (final (language, scale) in [('mr', 1.0), ('hi', 1.0), ('en', 1.6), ('mr', 1.6)]) {
+    testWidgets('pages fit in $language with letters at $scale', (tester) async {
+      usePhone(tester);
+      server.hasPhoto = true;
+      await app.session.restore();
+      final post = Post.fromJson({...server.post, 'status': 'resolution_proposed'});
+      final target = FieldCase.fromJson(server.fieldCase);
+      final photo = SpotPhoto(_pixel, 19.21914, 77.67009, 6, DateTime.utc(2027, 1, 2, 10, 50));
+      app.feed.posts['p1'] = post;
+      server.status = 'resolution_proposed';
+      for (final page in [
+        const WelcomeScreen(),
+        const SignInScreen(isNew: true),
+        const StaffSignInScreen(),
+        AreaScreen(findPlace: () async => null),
+        const ShellScreen(),
+        const PostScreen('p1'),
+        const FixedScreen(),
+        const TopScreen(),
+        CheckPhotoScreen(photo),
+        CaseScreen(target),
+        CompletionScreen(target, photo),
+        SubmittedScreen(target, photo),
+      ]) {
+        await tester.pumpWidget(
+          KeyedSubtree(
+            key: ValueKey(page.runtimeType),
+            child: inApp(
+              Material(child: page),
+              textScale: scale,
+              language: language,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+      }
+    });
+  }
 
   group('report', () {
     Future<void> openReportForm(WidgetTester tester) async {
@@ -394,8 +765,8 @@ void main() {
     expect(ago(DateTime(2026, 12, 28, 23), now: now), 'Yesterday');
     expect(ago(DateTime(2026, 12, 26, 1), now: now), '3 days ago');
     expect(ago(DateTime(2026, 11, 2), now: now), '2 Nov 2026');
-    expect(coordinates(19.219, 77.67), '19.2190° N, 77.6700° E');
-    expect(coordinates(-1.5, -2), '1.5000° S, 2.0000° W');
+    expect(coordinates(19.219, 77.67), '19.21900° N, 77.67000° E');
+    expect(coordinates(-1.5, -2), '1.50000° S, 2.00000° W');
   });
 
   test('every icon can be drawn', () {

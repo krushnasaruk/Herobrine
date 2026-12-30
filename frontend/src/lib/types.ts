@@ -877,6 +877,8 @@ export interface ComplaintCommunity {
   is_public: boolean;
   upvotes: number;
   downvotes: number;
+  fix_yes: number;
+  fix_no: number;
   photo: {
     latitude: number;
     longitude: number;

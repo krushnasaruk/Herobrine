@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
 
@@ -23,8 +25,17 @@ String ago(DateTime at, {DateTime? now, String locale = 'en'}) {
 }
 
 String coordinates(double latitude, double longitude) =>
-    '${latitude.abs().toStringAsFixed(4)}° ${latitude < 0 ? 'S' : 'N'}, '
-    '${longitude.abs().toStringAsFixed(4)}° ${longitude < 0 ? 'W' : 'E'}';
+    '${latitude.abs().toStringAsFixed(5)}° ${latitude < 0 ? 'S' : 'N'}, '
+    '${longitude.abs().toStringAsFixed(5)}° ${longitude < 0 ? 'W' : 'E'}';
+
+/// How long a fix took, never less than one day.
+int daysBetween(DateTime from, DateTime to) => max(1, (to.difference(from).inHours / 24).round());
+
+String days(BuildContext context, int n) =>
+    context.language == 'en' ? count(n, 'day') : context.t('{} days', n);
+
+String distance(double metres) =>
+    metres < 1000 ? '${metres.round()} m' : '${(metres / 1000).toStringAsFixed(1)} km';
 
 String count(int n, String one) => '$n ${n == 1 ? one : '${one}s'}';
 

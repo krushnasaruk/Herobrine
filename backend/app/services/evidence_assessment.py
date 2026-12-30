@@ -107,7 +107,7 @@ def _coordinates(text: str) -> tuple[float, float] | None:
     return latitude, longitude
 
 
-def _metres_between(first: tuple[float, float], second: tuple[float, float]) -> float:
+def metres_between(first: tuple[float, float], second: tuple[float, float]) -> float:
     lat_a, lon_a, lat_b, lon_b = (math.radians(value) for value in (*first, *second))
     chord = (
         math.sin((lat_b - lat_a) / 2) ** 2
@@ -342,7 +342,7 @@ def assess(
     ):
         first, second = _coordinates(before.claimed_location), _coordinates(after.claimed_location)
         if first is not None and second is not None:
-            distance = _metres_between(first, second)
+            distance = metres_between(first, second)
             far = distance > _SAME_PLACE_METRES
             shown = f"{distance / 1000:.1f} km" if distance >= 1000 else f"{distance:.0f} m"
             result.details.append(f"The photos' GPS positions are {shown} apart.")

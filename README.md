@@ -52,8 +52,10 @@ For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEM
 | Username | Role | Sees |
 |---|---|---|
 | `officer` | Officer | All departments |
+| `officer_roads` | Officer | Public Works Department |
 | `officer_water` | Officer | Water Supply Department |
 | `supervisor` | Supervisor | All departments |
+| `supervisor_roads` | Supervisor | Public Works Department |
 | `supervisor_water` | Supervisor | Water Supply Department |
 | `admin` | Admin | Data loading, policy, AI runs |
 
