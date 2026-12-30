@@ -1696,8 +1696,9 @@ citizen_accounts_table = Table(
     "citizen_accounts",
     metadata,
     Column("id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
-    Column("phone", String(16), nullable=False),
-    Column("password_hash", String(255), nullable=False),
+    Column("phone", String(16), nullable=True),
+    Column("password_hash", String(255), nullable=True),
+    Column("google_sub", String(255), nullable=True),
     Column(
         "home_unit_id",
         PGUUID(as_uuid=True),
@@ -1714,6 +1715,9 @@ citizen_accounts_table = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("phone", name="uq_citizen_accounts_phone"),
+    UniqueConstraint("google_sub", name="uq_citizen_accounts_google_sub"),
+    CheckConstraint("(phone IS NULL) = (password_hash IS NULL)", name="phone_with_password"),
+    CheckConstraint("phone IS NOT NULL OR google_sub IS NOT NULL", name="has_sign_in_method"),
     CheckConstraint("phone ~ '^\\+91[6-9][0-9]{9}$'", name="valid_phone"),
 )
 

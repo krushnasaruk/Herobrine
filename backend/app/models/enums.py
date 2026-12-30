@@ -55,6 +55,16 @@ class CanonicalRole(StrEnum):
 
 HUMAN_CANONICAL_ROLES: frozenset[CanonicalRole] = frozenset(CanonicalRole)
 
+# Every role a person signs in with. The two senior roles have no legacy name.
+SIGNED_IN_ROLES: tuple[Role | CanonicalRole, ...] = (
+    Role.STUDENT,
+    Role.OFFICER,
+    Role.SUPERVISOR,
+    Role.ADMIN,
+    CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.COLLECTOR,
+)
+
 LEGACY_TO_CANONICAL_ROLE: dict[Role, CanonicalRole] = {
     Role.STUDENT: CanonicalRole.CITIZEN,
     Role.OFFICER: CanonicalRole.LOCAL_OFFICER,

@@ -126,6 +126,23 @@ class PostgresCommunityRepository:
         async with self._db.session_scope() as (session, _):
             return (await session.execute(stmt)).scalar_one_or_none()
 
+    async def google_account(self, google_sub: str) -> UUID | None:
+        """Return the account of a Google user, made on the first visit. None when disabled."""
+        stmt = (
+            pg_insert(_accounts)
+            .values(id=uuid4(), google_sub=google_sub)
+            .on_conflict_do_nothing(index_elements=[_accounts.c.google_sub])
+        )
+        async with self._db.session_scope() as (session, _):
+            await session.execute(stmt)
+            return (
+                await session.execute(
+                    select(_accounts.c.id).where(
+                        _accounts.c.google_sub == google_sub, _accounts.c.is_active
+                    )
+                )
+            ).scalar_one_or_none()
+
     async def begin_login(self, *, phone: str, now: datetime) -> tuple[UUID, str] | None:
         """Count the attempt before the password is checked, so parallel guesses also count.
 

@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.logging import APP_LOGGER_NAME
 from app.core.security import ActorContext
 from app.interfaces.clock import Clock
-from app.models.enums import Channel, Role
+from app.models.enums import CanonicalRole, Channel, Role
 from app.models.phase8 import RealtimeEvent
 
 if TYPE_CHECKING:
@@ -31,6 +31,10 @@ _realtime_logger = logging.getLogger(f"{APP_LOGGER_NAME}.realtime")
 
 def actor_can_receive_event(actor: ActorContext, event: RealtimeEvent) -> bool:
     """Enforce zero cross-citizen or unauthorized event leakage per subscriber."""
+    if isinstance(actor.role, CanonicalRole):
+        # Senior officers and the collector only hear about what is addressed to them.
+        return actor.actor_id in event.target_actor_ids
+
     if event.target_roles and actor.role not in event.target_roles:
         return False
 

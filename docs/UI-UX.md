@@ -14,7 +14,9 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | Route | User | Purpose | State |
 |---|---|---|---|
 | `/` | Everyone | Landing page | Built for Nanded district. States that this is a prototype on synthetic data |
-| `/login` | Everyone | Staff login, citizen code check. Developer buttons in development only | Built |
+| `/login` | Everyone | Google, phone account, code for one complaint, staff. Developer buttons in development only | Built |
+| `/features`, `/app`, `/policies` | Everyone | Capabilities and seven extensions; app; privacy and rules | Built |
+| `/dashboard/district` | Collector, senior officer, admin | Late and escalated cases by area, instructions | Built |
 | `/track/new` | Citizen | File a complaint | Built as a form. Chat and voice planned |
 | `/track` | Citizen | List of own complaints | Built |
 | `/track/[complaintId]` | Citizen | Progress, clarification, confirm or dispute | Built |

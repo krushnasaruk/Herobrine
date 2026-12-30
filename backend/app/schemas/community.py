@@ -53,7 +53,8 @@ class CitizenArea(BaseModel):
 class CitizenProfileResponse(BaseModel):
     """The caller's own account."""
 
-    phone: str
+    # None for an account that signs in with Google.
+    phone: str | None
     area: CitizenArea | None
 
 

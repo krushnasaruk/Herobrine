@@ -17,6 +17,7 @@ from app.api.dependencies import (
     get_citizen_challenge_repository,
     get_clock,
     get_complaint_repository,
+    get_container,
     get_master_data_repository,
     get_notification_service,
 )
@@ -46,7 +47,14 @@ from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.phase8 import CitizenChallengeRepository
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType, Channel, Environment, NotificationChannel, Role
+from app.models.enums import (
+    ActorType,
+    CanonicalRole,
+    Channel,
+    Environment,
+    NotificationChannel,
+    Role,
+)
 from app.models.ids import parse_complaint_id
 from app.models.phase8 import CitizenChallengeRecord
 from app.notifications.service import UnifiedNotificationService
@@ -57,14 +65,19 @@ from app.schemas.phase8 import (
     CitizenChallengeResponse,
     CitizenTrackAuthRequest,
     DevLoginRequest,
+    GoogleLoginRequest,
     PrototypeContextRequest,
+    SignInOptionsResponse,
     StaffLoginRequest,
 )
+from app.services.google_identity import GoogleIdentityVerifier
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+_StaffRole = Role | CanonicalRole
+
 # Department accounts: "water" matches the official directory (D002), "hostel" the test fixtures.
-_DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] = {
+_DEV_STAFF_DIRECTORY: dict[str, tuple[str, _StaffRole, str | None, tuple[str, ...]]] = {
     "officer": (
         "OFF-001",
         Role.OFFICER,
@@ -107,6 +120,19 @@ _DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] =
         None,
         ("complaints:read", "complaints:manage", "admin:all", "ops:read"),
     ),
+    # These two act through the assignments that scripts/seed_demo_staff.py writes.
+    "authority_head": (
+        "DEMO-SENIOR-OFFICER",
+        CanonicalRole.AUTHORITY_HEAD,
+        None,
+        ("complaints:read", "analytics:read"),
+    ),
+    "collector": (
+        "DEMO-COLLECTOR",
+        CanonicalRole.COLLECTOR,
+        None,
+        ("complaints:read", "analytics:read"),
+    ),
 }
 
 _DEV_CITIZEN_REF = "demo-citizen-1"
@@ -125,7 +151,7 @@ def _require_signing_secret(settings: Settings) -> str:
 
 
 def _staff_session(
-    account: tuple[str, Role, str | None, tuple[str, ...]],
+    account: tuple[str, _StaffRole, str | None, tuple[str, ...]],
     *,
     signing_secret: str,
     settings: Settings,
@@ -150,6 +176,87 @@ def _staff_session(
         department_code=dept_code,
         scopes=list(scopes),
     )
+
+
+def _staff_password_works(settings: Settings) -> bool:
+    return bool(
+        settings.environment != Environment.PRODUCTION
+        and settings.auth_demo_accounts_enabled
+        and settings.auth_demo_password is not None
+        and settings.auth_demo_password.get_secret_value().strip()
+    )
+
+
+@router.get("/options", response_model=SignInOptionsResponse)
+async def sign_in_options(
+    request: Request, settings: Annotated[Settings, Depends(get_app_settings)]
+) -> SignInOptionsResponse:
+    """Tell the sign-in page which ways in work on this server."""
+    has_accounts = get_container(request).database_manager is not None
+    return SignInOptionsResponse(
+        google_client_id=settings.google_client_id if has_accounts else None,
+        citizen_password=has_accounts,
+        staff_password=_staff_password_works(settings),
+        developer=settings.auth_dev_login_enabled,
+    )
+
+
+def get_google_verifier(
+    request: Request, settings: Annotated[Settings, Depends(get_app_settings)]
+) -> GoogleIdentityVerifier:
+    """Keep one verifier per app, so Google's public keys are fetched once and reused."""
+    if settings.google_client_id is None:
+        raise NotFoundError(
+            "Google sign-in is not set up on this server.", code="google_sign_in_off"
+        )
+    verifier = getattr(request.app.state, "google_verifier", None)
+    if not isinstance(verifier, GoogleIdentityVerifier):
+        verifier = GoogleIdentityVerifier(settings.google_client_id)
+        request.app.state.google_verifier = verifier
+    return verifier
+
+
+@router.post("/google", response_model=AuthTokenResponse)
+async def google_login(
+    payload: GoogleLoginRequest,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    clock: Annotated[Clock, Depends(get_clock)],
+    verifier: Annotated[GoogleIdentityVerifier, Depends(get_google_verifier)],
+    repo: Annotated[PostgresCommunityRepository, Depends(get_community_repository)],
+    audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
+) -> AuthTokenResponse:
+    """Sign in with Google. Listed staff get their role; everyone else is a citizen."""
+    signing_secret = _require_signing_secret(settings)
+    now = clock.now_utc()
+    identity = await verifier.verify(payload.credential, now=now)
+    staff = (
+        settings.google_staff_accounts.get(identity.email)
+        if identity.email is not None and identity.email_trusted
+        else None
+    )
+    if staff is not None:
+        _, role, _, scopes = _DEV_STAFF_DIRECTORY[staff.role]
+        await audit_sink.record(
+            AuditEntry(
+                actor_type=ActorType.USER,
+                actor_id=staff.actor_id,
+                action="staff_signed_in_with_google",
+                reason="A listed staff member signed in with Google.",
+                request_id=request_id_var.get(),
+                metadata={"role": staff.role, "department_code": staff.department_code or "all"},
+                timestamp=now,
+            )
+        )
+        return _staff_session(
+            (staff.actor_id, role, staff.department_code, scopes),
+            signing_secret=signing_secret,
+            settings=settings,
+            clock=clock,
+        )
+    account_id = await repo.google_account(identity.sub)
+    if account_id is None:
+        raise AuthenticationError("This account is disabled.", code="account_disabled")
+    return _app_session(account_id, settings=settings, clock=clock)
 
 
 @router.post("/login", response_model=AuthTokenResponse)
@@ -200,9 +307,9 @@ async def dev_login(
             code="dev_login_disabled",
         )
     signing_secret = _require_signing_secret(settings)
-    if payload.role != Role.STUDENT:
+    if payload.role != "student":
         return _staff_session(
-            _DEV_STAFF_DIRECTORY[payload.role.value],
+            _DEV_STAFF_DIRECTORY[payload.role],
             signing_secret=signing_secret,
             settings=settings,
             clock=clock,
@@ -249,12 +356,19 @@ async def switch_prototype_context(
             "Prototype context switcher is disabled outside development.",
             code="prototype_context_disabled",
         )
-    if payload.role not in {Role.OFFICER, Role.SUPERVISOR, Role.ADMIN}:
+    if payload.role in {Role.STUDENT, Role.AI_SYSTEM}:
         raise AuthenticationError(
-            "Prototype switcher supports officer, supervisor, or admin roles only.",
+            "Prototype switcher supports staff roles only.",
             code="invalid_prototype_role",
         )
     signing_secret = _require_signing_secret(settings)
+    if isinstance(payload.role, CanonicalRole):
+        return _staff_session(
+            _DEV_STAFF_DIRECTORY[payload.role.value],
+            signing_secret=signing_secret,
+            settings=settings,
+            clock=clock,
+        )
     dept_code = payload.department_code.strip().lower() if payload.department_code else None
     if dept_code:
         dept = await master_data_repo.get_department(dept_code)

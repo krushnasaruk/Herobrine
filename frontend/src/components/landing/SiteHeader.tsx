@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
+import { homeFor } from "@/lib/roles";
 
 const NAV = [
   { href: "#how-it-works", label: "How it works" },
+  { href: "/features", label: "Features" },
   { href: "#what-to-report", label: "What to report" },
   { href: "#questions", label: "Questions" },
   { href: "/track", label: "Track a complaint" },
@@ -24,7 +26,7 @@ export function SiteHeader() {
   }, []);
 
   const signedIn = ready && session;
-  const portalHref = !signedIn ? "/login" : session.role === "student" ? "/track" : "/dashboard";
+  const portalHref = signedIn ? homeFor(session.role) : "/login";
 
   return (
     <>

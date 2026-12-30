@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
 import PendingResolutionReviews from "@/components/PendingResolutionReviews";
 import { MasterSelect } from "@/components/MasterSelect";
+import { FlaggedLocations } from "@/components/LocationSignals";
 import {
   Disclosure,
   Field,
@@ -175,6 +176,7 @@ export default function SupervisorCommandPage() {
       )}
       {notice && <Notice tone="success">{notice}</Notice>}
       <PendingResolutionReviews />
+      {session && <FlaggedLocations token={session.accessToken} onUnauthorized={logout} />}
 
       {!ops || !drift ? (
         !error && (

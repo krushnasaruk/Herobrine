@@ -1,4 +1,4 @@
-"""Add made-up officers, supervisors and one senior officer for the demo.
+"""Add made-up officers, supervisors, one senior officer and the collector for the demo.
 
 Every person here is SYNTHETIC. The IDs equal the ones of the website's department switcher
 (DEMO-OFFICER-D001, DEMO-SUPERVISOR-D001), so each persona sees its own tasks and alerts.
@@ -39,6 +39,22 @@ SOURCE_VERSION = "demo-staff-v1"
 DISTRICT = "Nanded District"
 SENIOR_OFFICER = "DEMO-SENIOR-OFFICER"
 AREA_SUPERVISOR = "DEMO-SUPERVISOR-ALL"
+COLLECTOR = "DEMO-COLLECTOR"
+# Who sits in which kind of office. The senior officer heads the Zilla Parishad and the towns.
+_POSTS = {
+    "collectorate": (COLLECTOR, CanonicalRole.COLLECTOR, "Synthetic demo collector"),
+    "zilla_parishad": (
+        SENIOR_OFFICER,
+        CanonicalRole.AUTHORITY_HEAD,
+        "Synthetic demo senior officer",
+    ),
+    "ulb_hq": (SENIOR_OFFICER, CanonicalRole.AUTHORITY_HEAD, "Synthetic demo senior officer"),
+    "bdo_office": (
+        AREA_SUPERVISOR,
+        CanonicalRole.LOCAL_SUPERVISOR,
+        "Synthetic demo area supervisor",
+    ),
+}
 
 
 async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, int]:
@@ -62,8 +78,8 @@ async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, in
                 .join(units, units.c.id == offices.c.administrative_unit_id)
                 .where(
                     offices.c.is_active.is_(True),
-                    offices.c.office_type.in_(["zilla_parishad", "bdo_office"]),
-                    units.c.unit_type.in_(["district", "taluka"]),
+                    offices.c.office_type.in_(list(_POSTS)),
+                    units.c.unit_type.in_(["district", "taluka", "urban_local_body"]),
                 )
                 .order_by(offices.c.office_code)
             )
@@ -91,21 +107,17 @@ async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, in
         )
         duties = []
         for office_id, kind, unit_id in posts:
-            senior = kind == "zilla_parishad"
-            actor = SENIOR_OFFICER if senior else AREA_SUPERVISOR
+            actor, role, designation = _POSTS[kind]
             if (actor, office_id) in held:
                 continue
-            role = CanonicalRole.AUTHORITY_HEAD if senior else CanonicalRole.LOCAL_SUPERVISOR
             duties.append(
                 {
                     "user_actor_id": actor,
                     "canonical_role": role.value,
-                    "designation": "Synthetic demo senior officer"
-                    if senior
-                    else "Synthetic demo area supervisor",
+                    "designation": designation,
                     "office_id": office_id,
                     "jurisdiction_unit_id": unit_id,
-                    "is_primary": senior,
+                    "is_primary": kind in {"collectorate", "zilla_parishad"},
                 }
             )
         if not dry_run:

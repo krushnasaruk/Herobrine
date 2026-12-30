@@ -3,7 +3,7 @@
 ## 1. Overview
 
 ```text
-Citizen: web, app, WhatsApp, phone       Staff: officer, supervisor, admin
+Citizen: web, app, WhatsApp, phone       Staff: officer to collector, admin
               |                                       |
               v                                       v
         Channel adapters                      Next.js portal
@@ -42,6 +42,8 @@ One backend serves all channels. The worker is a second process on the same code
 | Notifications | `notifications/` | In-app, Telegram, WhatsApp, SMS; retries |
 | Repair photo checks | `services/evidence_assessment.py`, `ai/photo_comparison.py` | Reuse, cut-outs, time, GPS, same place. Advice only |
 | Area from text | `services/area_inference.py` | Finds the area for hotspots, local rules and the senior officer. Never stored, gives no access |
+| District view | `api/v1/district.py`, `services/district_overview.py` | Late and escalated cases by area; instructions from the collector or a senior officer |
+| Location checks | `services/location_signals.py` | Repeated places, impossible travel, photos from outside. Advice only |
 | Citizen app | `api/v1/citizen_community.py`, `infrastructure/postgres_community_repository.py`, `core/photos.py` | Area feed, votes, photos, staff ranking. PostgreSQL only |
 | Live updates | `realtime/` | Server-sent events and WebSocket |
 | Observability | `services/observability_service.py`, `infrastructure/observability.py` | Step records, optional Langfuse export |
@@ -85,7 +87,7 @@ The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `compone
 | Application to audit tables | Insert only; triggers refuse changes |
 | Internet to Supabase | Only the API and worker connect, over TLS. The Data API stays off |
 
-Citizens authenticate with a one-time code tied to one complaint, or in the app with phone and password. Staff use demo login in development and an external token in production. Details are in [SECURITY.md](SECURITY.md).
+Citizens authenticate with Google, with phone and password, or with a one-time code tied to one complaint. Staff use Google from a fixed list, an external token, or demo login in development. Details are in [SECURITY.md](SECURITY.md).
 
 ## 6. Data
 
@@ -133,6 +135,7 @@ Run one API process for now. Live-update events and rate limits are kept in its 
 | [04-deterministic-policy](diagrams/04-deterministic-policy.mmd) | Policy checks |
 | [05-department-routing](diagrams/05-department-routing.mmd) | Routing |
 | [06-resolution-confirmation-lifecycle](diagrams/06-resolution-confirmation-lifecycle.mmd) | Complaint states |
+| [ER-DIAGRAM.md](ER-DIAGRAM.md) | All tables and keys, generated from the code |
 
 ## 10. HackFusion 4.0 trust boundary changes
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +13,7 @@ from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
 from app.models.enums import (
     ActorType,
+    CanonicalRole,
     Channel,
     CommunicationEntryType,
     CommunicationVisibility,
@@ -58,7 +59,24 @@ class DevLoginRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role: Role
+    role: Literal["student", "officer", "supervisor", "admin", "authority_head", "collector"]
+
+
+class GoogleLoginRequest(BaseModel):
+    """The signed ID token that Google gave the browser."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    credential: str = Field(min_length=20, max_length=4096)
+
+
+class SignInOptionsResponse(BaseModel):
+    """Which ways to sign in work on this server, so the website offers no dead button."""
+
+    google_client_id: str | None
+    citizen_password: bool
+    staff_password: bool
+    developer: bool
 
 
 class PrototypeContextRequest(BaseModel):
@@ -66,7 +84,7 @@ class PrototypeContextRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role: Role = Role.OFFICER
+    role: Role | Literal[CanonicalRole.AUTHORITY_HEAD, CanonicalRole.COLLECTOR] = Role.OFFICER
     department_code: str | None = Field(default=None, max_length=64)
 
 
@@ -116,7 +134,7 @@ class AuthTokenResponse(BaseModel):
     token_type: str = "bearer"  # noqa: S105
     expires_in: int
     actor_id: str
-    role: Role
+    role: Role | CanonicalRole
     department_code: str | None = None
     scopes: list[str] = Field(default_factory=list)
 
@@ -637,6 +655,22 @@ class NotificationPreferencesUpdateRequest(BaseModel):
     whatsapp_enabled: bool = True
     email_enabled: bool = False
     sms_enabled: bool = False
+
+
+class SetupStep(BaseModel):
+    """One thing the owner has to configure. The value itself is never returned."""
+
+    setting: str
+    done: bool
+    where: str
+
+
+class WhatsAppSetupResponse(BaseModel):
+    """How far the WhatsApp connection is set up."""
+
+    ready: bool
+    webhook_path: str
+    steps: list[SetupStep]
 
 
 class OperationalStatusResponse(BaseModel):

@@ -11,6 +11,7 @@ import { RiskBadge, StatusBadge } from "@/components/StatusBadge";
 import { CommunityPanel } from "@/components/CommunityPanel";
 import ExecutionReview, { type ExecutionWorkspace } from "@/components/ExecutionReview";
 import { EscalationPanel } from "@/components/EscalationPanel";
+import { CaseLocationSignals } from "@/components/LocationSignals";
 import { MasterSelect } from "@/components/MasterSelect";
 import { Disclosure, Facts, Field, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -425,6 +426,13 @@ export default function ComplaintDetailWorkspacePage() {
               )}
             </section>
 
+            {session?.accessToken && (
+              <CaseLocationSignals
+                complaintId={complaintId}
+                token={session.accessToken}
+                onUnauthorized={logout}
+              />
+            )}
             <section>
               <SectionTitle>Location and administration</SectionTitle>
               <div className="mt-4">

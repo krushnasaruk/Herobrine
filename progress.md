@@ -20,13 +20,14 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Database**: faster reads; 13 of 15 Supabase connections.
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden; incident grouping example tab.
 - **Telegram**: talks with the AI after `/start`, asks for proof, reads voice; grounded summaries.
-- **Owner's database**: at `0027_proof_constraint_names`, with demo staff; 18 test complaints deleted after a backup; needs `alembic upgrade head`. Policy V2 is not loaded.
+- **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, collector and senior officer view, location checks, public pages, CI. Not committed yet.
+- **Owner's database**: at `0028`; needs `0029` and `seed_demo_staff.py`. Policy V2 to V4 not loaded.
 
 ## Verified
 
-- Backend, with #8 and the local work: 458 unit and 103 integration tests and `ruff` pass. One unit test fails, one is skipped and `mypy` reports 9 errors, because this machine lacks `av`, `huggingface_hub` and `faster_whisper`.
-- Frontend: types, lint, 14 tests and production build pass.
-- App: `flutter analyze`, 14 tests and the debug APK build pass.
+- Backend: 489 unit and 121 database tests, `ruff`, `mypy app`.
+- Frontend: types, lint, 16 tests, build. Proxy: 6 tests.
+- App: 14 tests, unchanged since.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
 ## Limits
@@ -37,7 +38,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names are not removed; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
-- First-time web citizens have no production sign-in. The SLA backlog feature is always 0.
+- Google sign-in needs a client ID. The SLA backlog feature is always 0.
 - A repair counts for hotspots only after every linked citizen confirms it. Differently worded places are not joined.
 - Not run: Twilio calls, app on phone. Demo: `https://takrarsetu-web.pranavms09.workers.dev`, API on temporary AWS server `https://16-112-79-200.sslip.io`.
 - Hosting the API on Cloudflare needs the Workers Paid plan.

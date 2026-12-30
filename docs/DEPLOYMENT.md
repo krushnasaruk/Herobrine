@@ -144,7 +144,7 @@ WhatsApp will replace Telegram. Both use the same intake service. Neither is reg
 - `secret_token`: the value of `TELEGRAM_WEBHOOK_SECRET`
 - `allowed_updates`: `["message","callback_query"]`
 
-**WhatsApp:** set `WHATSAPP_ENABLED=true`, `WHATSAPP_PROVIDER=cloud_api` and the Meta credentials, then register `https://<host>/api/v1/channels/whatsapp/webhook` in the Meta app. Signature checks must stay on.
+**WhatsApp:** follow [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md). Signature checks must stay on.
 
 **Phone calls (Twilio):**
 
@@ -237,7 +237,7 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 
    The API address is fixed at build time. Deploy the website again if it changes.
 
-**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff sign in with a username (`officer`, `officer_water`, `supervisor`, `admin`) and one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then cannot sign in until real staff accounts or SSO are built.
+**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff sign in with a username (`officer`, `officer_water`, `supervisor`, `admin`) and one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then sign in with Google: [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md).
 
 **Good to know**
 - A deployment or a changed secret restarts both containers. Open calls and live updates are interrupted.

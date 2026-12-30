@@ -393,7 +393,7 @@ def get_current_actor(
     return actor
 
 
-def require_roles(*allowed_roles: Role) -> Callable[..., ActorContext]:
+def require_roles(*allowed_roles: Role | CanonicalRole) -> Callable[..., ActorContext]:
     """Build a FastAPI dependency enforcing role-based access control."""
     allowed_set = frozenset(allowed_roles)
 

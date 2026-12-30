@@ -6,8 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { Bell, CheckCheck, Menu, Search, UserRound, WifiOff, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { humanize } from "@/lib/format";
 import { loadCachedDepartments } from "@/lib/masterLists";
+import { homeFor, isSenior, ROLE_LABEL } from "@/lib/roles";
+import { useSignInOptions } from "@/lib/signInOptions";
 import {
   AuthTokenResponse,
   NotificationItem,
@@ -32,11 +33,14 @@ const SUPERVISOR_NAV = [
   { href: "/dashboard/supervisor", label: "Departments" },
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
+const SENIOR_NAV = [{ href: "/dashboard/district", label: "District" }];
 const NAV: Record<Role, Array<{ href: string; label: string }>> = {
   student: CITIZEN_NAV,
   officer: OFFICER_NAV,
   supervisor: SUPERVISOR_NAV,
-  admin: [...SUPERVISOR_NAV, { href: "/dashboard/admin", label: "Admin" }],
+  admin: [...SUPERVISOR_NAV, ...SENIOR_NAV, { href: "/dashboard/admin", label: "Admin" }],
+  authority_head: SENIOR_NAV,
+  collector: SENIOR_NAV,
 };
 
 interface AppShellProps {
@@ -77,6 +81,8 @@ export function AppShell({
   const [switchingContext, setSwitchingContext] = useState(false);
   const [showReconnectNotice, setShowReconnectNotice] = useState(false);
   const allowedRolesKey = allowedRoles.join(",");
+  const options = useSignInOptions();
+  const developer = options !== null && options !== "failed" && options.developer;
 
   const loadNotifications = useCallback(async () => {
     if (!session?.accessToken) return;
@@ -99,38 +105,16 @@ export function AppShell({
   useEffect(() => {
     if (!ready) return;
     if (!session) {
-      const allowedSet = allowedRolesKey ? allowedRolesKey.split(",") : [];
-      const allowsStaff = allowedSet.some((r) => r !== "student");
-      if (allowsStaff) {
-        apiFetch<AuthTokenResponse>("/auth/prototype-context", {
-          method: "POST",
-          body: { role: "supervisor" },
-        })
-          .then((res) => {
-            setSession({
-              accessToken: res.access_token,
-              actorId: res.actor_id,
-              role: res.role,
-              departmentCode: res.department_code,
-              scopes: res.scopes,
-              expiresAtMs: Date.now() + res.expires_in * 1000,
-            });
-          })
-          .catch(() => {
-            router.replace("/login");
-          });
-      } else {
-        router.replace("/login");
-      }
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       return;
     }
     const allowedSet = allowedRolesKey ? allowedRolesKey.split(",") : [];
     if (!allowedSet.includes(session.role)) {
-      router.replace(session.role === "student" ? "/track" : "/dashboard");
+      router.replace(homeFor(session.role));
       return;
     }
     void loadNotifications();
-  }, [ready, session, allowedRolesKey, router, loadNotifications, eventSeq, setSession]);
+  }, [ready, session, allowedRolesKey, router, pathname, loadNotifications, eventSeq]);
 
   const token = session?.accessToken;
   const role = session?.role;
@@ -179,11 +163,9 @@ export function AppShell({
     setSwitchingContext(true);
     try {
       const body =
-        value === "__supervisor__"
-          ? { role: "supervisor", department_code: null }
-          : value === "__admin__"
-            ? { role: "admin", department_code: null }
-            : { role: "officer", department_code: value };
+        value.startsWith("role:")
+          ? { role: value.slice(5), department_code: null }
+          : { role: "officer", department_code: value };
       const res = await apiFetch<AuthTokenResponse>("/auth/prototype-context", {
         method: "POST",
         body,
@@ -196,7 +178,7 @@ export function AppShell({
         scopes: res.scopes,
         expiresAtMs: Date.now() + res.expires_in * 1000,
       });
-      router.refresh();
+      router.push(homeFor(res.role));
     } catch {
       // Ignore if prototype context is disabled
     } finally {
@@ -230,6 +212,7 @@ export function AppShell({
   }
 
   const isStaff = session.role !== "student";
+  const senior = isSenior(session.role);
   const nav = NAV[session.role];
   const activeHref = nav
     .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
@@ -238,7 +221,7 @@ export function AppShell({
   const departmentName =
     departments.find((d) => d.department_code === session.departmentCode)?.department_name ??
     session.departmentCode?.toUpperCase();
-  const scope = isStaff ? (departmentName ?? "All departments") : null;
+  const scope = !isStaff ? null : senior ? ROLE_LABEL[session.role] : (departmentName ?? "All departments");
   const toggle = (which: NonNullable<typeof open>) => setOpen((now) => (now === which ? null : which));
 
   return (
@@ -249,10 +232,14 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
-        <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
-        Prototype persona and department context.
-      </p>
+      {developer ? (
+        <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
+          <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
+          Prototype persona and department context.
+        </p>
+      ) : (
+        <div className="hidden h-5 md:block" />
+      )}
       <div className="canvas mx-auto flex w-full max-w-[1600px] flex-1 flex-col">
         <header
           ref={headerRef}
@@ -279,7 +266,7 @@ export function AppShell({
               })}
             </nav>
             <div className="flex items-center gap-0.5">
-              {isStaff && (
+              {isStaff && !senior && (
                 <>
                   <form
                     role="search"
@@ -352,10 +339,10 @@ export function AppShell({
                 className="absolute top-full right-3 z-20 mt-2 w-[min(320px,calc(100vw-24px))] rounded-panel border border-brand-100 bg-white p-5 shadow-pop md:right-9"
               >
                 <p className="text-[15px] font-semibold">
-                  {isStaff ? humanize(session.role) : "Citizen"}
+                  {ROLE_LABEL[session.role]}
                 </p>
-                {scope && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
-                {isStaff && (
+                {scope && !senior && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
+                {isStaff && developer && (
                   <div className="mt-4">
                     <label htmlFor="prototype-dept-switch" className="mb-1.5 block text-[13px] font-medium">
                       View as (prototype)
@@ -364,13 +351,18 @@ export function AppShell({
                       id="prototype-dept-switch"
                       disabled={switchingContext}
                       value={
-                        session.departmentCode ?? (session.role === "admin" ? "__admin__" : "__supervisor__")
+                        session.departmentCode ?? `role:${session.role}`
                       }
                       onChange={(e) => void switchPrototypeContext(e.target.value)}
                       className="input"
                     >
-                      <option value="__supervisor__">Collector / Supervisor (All)</option>
-                      <option value="__admin__">System Admin (Config)</option>
+                      {session.role === "officer" && !session.departmentCode && (
+                        <option value="role:officer">Officer (all departments)</option>
+                      )}
+                      <option value="role:supervisor">Supervisor (all departments)</option>
+                      <option value="role:authority_head">Senior officer</option>
+                      <option value="role:collector">District collector</option>
+                      <option value="role:admin">System administrator</option>
                       {departments.map((d) => (
                         <option key={d.department_code} value={d.department_code}>
                           Dept: {d.department_name}

@@ -18,6 +18,9 @@ This is a hackathon prototype on synthetic data. It is not an official governmen
 | Deadline risk and recurrence alerts | Yes, with an experimental model |
 | Citizen confirms or disputes; a dispute reopens the case | Yes |
 | Audit log of every AI decision, and a step-by-step view | Yes |
+| Collector and senior officer view, false-location checks | Yes |
+| All seven extensions, shown on `/features` | Yes, see the [compliance report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md) |
+| Sign in with Google | Needs a [client ID](docs/GOOGLE_SIGN_IN.md) |
 
 **Continuing development?** Open the [fresh-agent setup](docs/implementation/START_HERE.md), then read the [handoff](docs/implementation/HANDOFF.md) for the next task and the [status](docs/implementation/STATUS.md) for verified extension behavior.
 
@@ -39,7 +42,7 @@ flowchart LR
     Q -->|No| D
 ```
 
-More diagrams are in [docs/diagrams/](docs/diagrams/).
+More diagrams are in [docs/diagrams/](docs/diagrams/), and the tables in the [ER diagram](docs/ER-DIAGRAM.md).
 
 ## Run it locally
 
@@ -61,7 +64,7 @@ For development only. Set `AUTH_DEMO_ACCOUNTS_ENABLED=true` and choose `AUTH_DEM
 
 If you change roles often, you may see "Too many requests". Raise `RATE_LIMIT_REQUESTS_PER_MINUTE` in `backend/.env`.
 
-Complaint tracking supports complaint-scoped chat OTP. The development portal also offers a demo citizen role when local dev login is enabled.
+Citizens make an account on `/login` with a phone number, or track one complaint with a code.
 
 ## Mock APIs and data
 

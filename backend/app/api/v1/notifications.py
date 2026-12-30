@@ -9,7 +9,13 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.dependencies import get_notification_service, require_roles
 from app.core.security import ActorContext
-from app.models.enums import Channel, NotificationChannel, Role
+from app.models.enums import (
+    SIGNED_IN_ROLES,
+    CanonicalRole,
+    Channel,
+    NotificationChannel,
+    Role,
+)
 from app.notifications.service import UnifiedNotificationService
 from app.schemas.phase8 import (
     NotificationListResponse,
@@ -52,7 +58,14 @@ def _resolve_recipient_scope(
             actor.scoped_complaint_id,
             (),
         )
+    # Escalations without a named owner wait in these queues (services/complaint_escalation.py).
+    if actor.role == CanonicalRole.AUTHORITY_HEAD:
+        return actor.actor_id, None, None, ("senior-officer-queue",)
+    if actor.role == CanonicalRole.COLLECTOR:
+        return actor.actor_id, None, None, ("human-intervention-queue",)
     extra_refs: list[str] = ["officer-queue"]
+    if actor.role == Role.ADMIN:
+        extra_refs += ["senior-officer-queue", "human-intervention-queue"]
     if actor.role in {Role.SUPERVISOR, Role.ADMIN}:
         extra_refs.append("supervisor-queue")
     return actor.actor_id, None, None, tuple(extra_refs)
@@ -68,7 +81,7 @@ def _resolve_staff_department_scope(actor: ActorContext) -> str | None:
 async def list_notifications(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     notification_service: Annotated[UnifiedNotificationService, Depends(get_notification_service)],
     channel: Annotated[NotificationChannel | None, Query()] = None,
@@ -101,7 +114,7 @@ async def mark_notification_read(
     notification_id: UUID,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     notification_service: Annotated[UnifiedNotificationService, Depends(get_notification_service)],
 ) -> NotificationResponse:
@@ -122,7 +135,7 @@ async def mark_notification_read(
 async def get_notification_preferences(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     notification_service: Annotated[UnifiedNotificationService, Depends(get_notification_service)],
 ) -> NotificationPreferencesResponse:
@@ -139,7 +152,7 @@ async def update_notification_preferences(
     payload: NotificationPreferencesUpdateRequest,
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(require_roles(*SIGNED_IN_ROLES)),
     ],
     notification_service: Annotated[UnifiedNotificationService, Depends(get_notification_service)],
 ) -> NotificationPreferencesResponse:

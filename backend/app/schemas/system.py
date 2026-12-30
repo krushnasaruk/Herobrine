@@ -6,7 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.models.enums import Environment, Language, Role
+from app.models.enums import CanonicalRole, Environment, Language, Role
 
 
 class ServiceMetaResponse(BaseModel):
@@ -26,6 +26,6 @@ class ActorContextResponse(BaseModel):
     """Masked representation of the authenticated caller's RBAC context."""
 
     actor_id: str
-    role: Role
+    role: Role | CanonicalRole
     is_confidential_masked: bool
     scopes: list[str]
