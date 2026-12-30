@@ -8,6 +8,9 @@ How to show the platform to judges. Use made-up complaints only. The roles follo
 2. The database has the policy versions V2, V3 and V4, loaded in that order on the Admin page. They hold the deadlines. Without them no case moves up.
 3. `scripts/seed_demo_staff.py` has run after the policy versions. It adds made-up officers, supervisors, an authority head and a collector.
 4. Use two browser windows, one for the citizen and one private window for staff.
+5. As the citizen, choose a taluka as your area, for example Loha, and allow camera and location.
+
+**Which supervisor:** a supervisor of a department sees all its cases, also Telegram cases without an area. The supervisor for all departments has the made-up posting for the talukas and sees only cases with a taluka. A case that moves up goes to that supervisor first when its place is known.
 
 ## Ways to report
 
@@ -16,7 +19,7 @@ How to show the platform to judges. Use made-up complaints only. The roles follo
 | Website | `/login`, citizen, then **Report a problem**: type, photo with place, check, confirm | Nothing more |
 | App | The same steps in the app | An APK built with the address of the API |
 | Telegram | Write the problem to the bot in English, Marathi or Hindi, send a photo, confirm | The bot token |
-| Phone | Call, choose a language, say the problem, press the key to confirm. The number is spoken and sent by SMS | A Twilio account and number, a public API address |
+| Phone (off, a teammate adds it) | Call, choose a language, say the problem, press the key to confirm. The number is spoken and sent by SMS | A Twilio account and number, a public API address |
 | WhatsApp | The same talk as on Telegram | Meta settings ([setup](WHATSAPP_SETUP.md)) |
 
 Every way ends with one number, `HF-2026-...`, in the same list. Staff see under **Came in by** how it arrived and solve it in the same way.
@@ -37,9 +40,9 @@ The collector's sign-off and every instruction are saved on the case and in the 
 
 ## Main story, about six minutes
 
-1. **Citizen:** report a pothole. Show the number and the deadline.
-2. **Supervisor:** open **Team**. The case is under **Without an officer**. Open it, then **Give to an officer**.
-3. **Officer** of that department: open **Workspace**, start the case, add the proof photo and send the report.
+1. **Citizen:** report a pothole. Show the number and the deadline. Potholes belong to the Road Inspection Cell.
+2. **Supervisor** (all departments): open **Team**. The case is under **Without an officer**. Open it, then **Give to an officer**.
+3. **Officer** of the Road Inspection Cell: open **Workspace**, start the case, add the proof photo and send the report.
 4. **Supervisor:** check the fix if it asks for a check. Private and uncertain cases always do.
 5. **Citizen:** the message "solved" appears on the channel they used. Answer **no, not fixed**.
 6. **Supervisor:** the case is under **Moved up to you**, with the same number and history. Give it to the officer again.

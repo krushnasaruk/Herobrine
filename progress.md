@@ -23,7 +23,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Hierarchy** ([demo](docs/DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
 - **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
-- **Owner's database**: at `0030`, code needs `0032`; no collector post. Policy V2 to V4 not loaded.
+- **Owner's database**: at `0032`, policy V4 active, demo postings for every level.
 
 ## Verified
 

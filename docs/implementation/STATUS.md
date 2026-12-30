@@ -12,6 +12,8 @@ Follows `TAKRARSETU_COMPLAINT_WORKFLOW.md`: `/dashboard/team`, the human help qu
 | Website: tests, types, lint, build | 23 passed, others clean |
 | Policy V2 to V4, then demo staff, on throwaway PostgreSQL | Loaded; each of the 28 departments has an officer |
 
+**Owner's database:** at `0032`, policy V4 active, 66 demo postings added. A supervisor with 16 postings waited 33 s for the case list; areas and offices are now read once per request, and it takes 1.4 s.
+
 The channel tests set the channel of a stored complaint. They check the officers' side, not a real phone call.
 
 ## Merge of `main` and access fixes · 2026-12-31

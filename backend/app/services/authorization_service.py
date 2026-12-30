@@ -6,7 +6,8 @@ office/department UUID-to-code scoping, and explicit legacy complaint access rul
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -19,7 +20,13 @@ from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.models.audit import AuditEntry
 from app.models.enums import ActorType, CanonicalRole, Role
-from app.models.hierarchy import AdministrativeUnitType, OfficeType, UserAssignmentRecord
+from app.models.hierarchy import (
+    AdministrativeUnitRecord,
+    AdministrativeUnitType,
+    OfficeRecord,
+    OfficeType,
+    UserAssignmentRecord,
+)
 
 
 class ComplaintAccessAction(StrEnum):
@@ -104,6 +111,15 @@ class ResolvedScope:
     jurisdiction_unit_type: AdministrativeUnitType
 
 
+@dataclass(frozen=True, slots=True)
+class ActorReach:
+    """An actor's postings with the areas and offices, read once and used for one request."""
+
+    scopes: tuple[ResolvedScope, ...] = ()
+    units: Mapping[UUID, AdministrativeUnitRecord] = field(default_factory=dict)
+    offices: Mapping[UUID, OfficeRecord] = field(default_factory=dict)
+
+
 def _ensure_utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         return value.replace(tzinfo=UTC)
@@ -120,6 +136,23 @@ def _is_role_office_unit_consistent(
     if not allowed_pairs:
         return False
     return (office_type, unit_type) in allowed_pairs
+
+
+def _is_within(
+    units: Mapping[UUID, AdministrativeUnitRecord], ancestor_id: UUID, candidate_id: UUID
+) -> bool:
+    """True when the candidate is the ancestor itself or lies below it."""
+    seen: set[UUID] = set()
+    cursor: UUID | None = candidate_id
+    while cursor is not None and cursor not in seen:
+        unit = units.get(cursor)
+        if unit is None:
+            return False
+        if cursor == ancestor_id:
+            return True
+        seen.add(cursor)
+        cursor = unit.parent_id
+    return False
 
 
 class HierarchicalAuthorizationService:
@@ -179,9 +212,13 @@ class HierarchicalAuthorizationService:
         now: datetime | None = None,
     ) -> tuple[ResolvedScope, ...]:
         """Resolve all valid, active, time-bounded, structurally consistent assignments."""
+        return (await self.load_reach(actor, now=now)).scopes
+
+    async def load_reach(self, actor: ActorContext, *, now: datetime | None = None) -> ActorReach:
+        """Read the actor's postings once, to check many complaints in the same request."""
         canonical = self.resolve_canonical_role(actor)
         if canonical in (None, CanonicalRole.CITIZEN):
-            return ()
+            return ActorReach()
 
         current_utc = self._now_utc(now)
         assignments = await self._hierarchy.list_user_assignments(
@@ -189,8 +226,11 @@ class HierarchicalAuthorizationService:
             active_only=True,
         )
         if not assignments:
-            return ()
+            return ActorReach()
 
+        # Read once: a person can hold many postings, and each lookup is a network round trip.
+        units = {unit.id: unit for unit in await self._hierarchy.list_units(active_only=False)}
+        offices = {item.id: item for item in await self._hierarchy.list_offices(active_only=False)}
         dept_code_by_id: dict[UUID, str] | None = None
         scopes: list[ResolvedScope] = []
         for assignment in assignments:
@@ -204,10 +244,10 @@ class HierarchicalAuthorizationService:
             ):
                 continue
 
-            office = await self._hierarchy.get_office_by_id(assignment.office_id)
+            office = offices.get(assignment.office_id)
             if office is None or not office.is_active:
                 continue
-            jur_unit = await self._hierarchy.get_unit_by_id(assignment.jurisdiction_unit_id)
+            jur_unit = units.get(assignment.jurisdiction_unit_id)
             if jur_unit is None or not jur_unit.is_active:
                 continue
 
@@ -219,11 +259,7 @@ class HierarchicalAuthorizationService:
             ):
                 continue
 
-            valid_hierarchy = await self._hierarchy.is_unit_or_descendant(
-                ancestor_unit_id=office.administrative_unit_id,
-                candidate_unit_id=assignment.jurisdiction_unit_id,
-            )
-            if not valid_hierarchy:
+            if not _is_within(units, office.administrative_unit_id, jur_unit.id):
                 continue
 
             resolved_dept_code: str | None = None
@@ -245,7 +281,7 @@ class HierarchicalAuthorizationService:
                     jurisdiction_unit_type=jur_unit.unit_type,
                 )
             )
-        return tuple(scopes)
+        return ActorReach(tuple(scopes), units, offices)
 
     async def has_posting(self, actor: ActorContext) -> bool:
         """True when an area posting is on record, even one that ended."""
@@ -272,9 +308,10 @@ class HierarchicalAuthorizationService:
             return False
         return scope.office_department_code == complaint_department_code.strip().lower()
 
-    async def _scope_allows_complaint(
+    def _scope_allows_complaint(
         self,
         scope: ResolvedScope,
+        reach: ActorReach,
         *,
         action: ComplaintAccessAction,
         complaint_unit_id: UUID | None,
@@ -294,22 +331,18 @@ class HierarchicalAuthorizationService:
         # If a complaint only carries assigned_office_id, derive its unit from that active office.
         target_unit_id = complaint_unit_id
         if target_unit_id is None and complaint_office_id is not None:
-            complaint_office = await self._hierarchy.get_office_by_id(complaint_office_id)
+            complaint_office = reach.offices.get(complaint_office_id)
             if complaint_office is None or not complaint_office.is_active:
                 return False
             target_unit_id = complaint_office.administrative_unit_id
         if target_unit_id is None:
             return False
 
-        target_unit = await self._hierarchy.get_unit_by_id(target_unit_id)
+        target_unit = reach.units.get(target_unit_id)
         if target_unit is None:
             return False
 
-        in_subtree = await self._hierarchy.is_unit_or_descendant(
-            ancestor_unit_id=scope.jurisdiction_unit_id,
-            candidate_unit_id=target_unit_id,
-        )
-        if not in_subtree:
+        if not _is_within(reach.units, scope.jurisdiction_unit_id, target_unit_id):
             return False
 
         role = scope.assignment_role
@@ -347,6 +380,7 @@ class HierarchicalAuthorizationService:
         complaint_office_id: UUID | None = None,
         complaint_department_code: str | None = None,
         now: datetime | None = None,
+        reach: ActorReach | None = None,
     ) -> bool:
         """Evaluate whether actor may perform action on a complaint (fail closed)."""
         canonical = self.resolve_canonical_role(actor)
@@ -358,14 +392,15 @@ class HierarchicalAuthorizationService:
         if canonical is CanonicalRole.SYSTEM_ADMIN:
             return False
 
-        scopes = await self.resolve_active_scopes(actor, now=now)
-        if not scopes:
+        reach = reach or await self.load_reach(actor, now=now)
+        if not reach.scopes:
             # Unassigned staff always fail closed, regardless of actor.department_code.
             return False
 
-        for scope in scopes:
-            if await self._scope_allows_complaint(
+        for scope in reach.scopes:
+            if self._scope_allows_complaint(
                 scope,
+                reach,
                 action=action,
                 complaint_unit_id=complaint_unit_id,
                 complaint_office_id=complaint_office_id,
