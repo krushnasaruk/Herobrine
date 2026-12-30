@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -80,6 +80,10 @@ class ComplaintCommunicationRecord(BaseModel):
         ):
             raise ValueError("Internal and escalation notes must remain staff_only.")
         return self
+
+
+# Longer than the slowest intake turn; past this the process that claimed the event has died.
+ABANDONED_CLAIM_AFTER = timedelta(minutes=10)
 
 
 class WebhookEventRecord(BaseModel):

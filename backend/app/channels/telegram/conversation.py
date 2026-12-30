@@ -166,6 +166,9 @@ class ConversationSession(BaseModel):
     missing_fields: tuple[str, ...] = ()
     pending_clarification_field: str | None = None
     clarification_count: int = 0
+    asked_fields: tuple[str, ...] = ()
+    # Set while a triage runs, so only the run for the newest message may answer.
+    triage_token: str | None = None
     reported_duration: str | None = None
     category_code: str | None = None
     category_label: str | None = None
@@ -176,6 +179,10 @@ class ConversationSession(BaseModel):
     return_to_confirmation: bool = False
     # Set while a phone call waits for AI triage; identifies which run may write its result.
     pending_triage_token: str | None = None
+    # Short summaries of citizen media proofs staged on the current draft.
+    staged_proof_summaries: tuple[str, ...] = ()
+    # Target complaint ID set by /proof <HF-YYYY-XXXXXXXX> for post-submission media uploads.
+    pending_proof_complaint_id: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -228,6 +235,8 @@ class ConversationSession(BaseModel):
             submission_idempotency_key=None,
             completed_complaint_id=completed_complaint_id,
             return_to_confirmation=False,
+            staged_proof_summaries=(),
+            pending_proof_complaint_id=None,
             created_at=self.created_at,
             updated_at=now,
         )

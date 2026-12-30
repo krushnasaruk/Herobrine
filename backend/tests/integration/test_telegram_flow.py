@@ -249,4 +249,4 @@ def test_ptb_application_builder_registers_handlers_without_network(
     )
     container = make_test_container(settings, clock=fixed_clock)
     ptb_app = container.telegram_adapter.build_ptb_application()
-    assert len(ptb_app.handlers[0]) == 8  # start, triage, cancel, help, status, language, cb, msg
+    assert len(ptb_app.handlers[0]) == 9  # seven commands with /proof, then callbacks and messages

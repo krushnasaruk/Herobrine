@@ -80,7 +80,11 @@ class RequestContextMiddleware:
                     "content-security-policy",
                     "default-src 'none'; frame-ancestors 'none'",
                 )
-                if is_sensitive_cache:
+                if "/intake/" in path:
+                    # Drafts hold the citizen's own words. Set here so errors carry it too.
+                    mutable_headers.setdefault("cache-control", "private, no-store")
+                    mutable_headers.setdefault("pragma", "no-cache")
+                elif is_sensitive_cache:
                     mutable_headers.setdefault("cache-control", "no-store")
                 if self._hsts_enabled:
                     mutable_headers.setdefault(

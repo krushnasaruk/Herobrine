@@ -125,13 +125,18 @@ class UnifiedNotificationService:
             )
         )
 
+        department = (
+            await self._master_repo.get_department(department_code)
+            if department_code and self._master_repo is not None and not is_sensitive
+            else None
+        )
         rendered = render_notification_template(
             event_type=event_type,
             language=effective_lang,
             complaint_id=complaint_id,
             status_label=status_label,
             detail_summary=detail_summary,
-            department_code=department_code,
+            department=department.department_name if department else department_code,
             is_sensitive=is_sensitive,
         )
 

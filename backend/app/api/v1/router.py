@@ -17,6 +17,7 @@ from app.api.v1.historical import (
     admin_historical_router,
     historical_router,
 )
+from app.api.v1.incident_proofs import router as incident_proofs_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.master_data import (
     admin_master_data_router,
@@ -58,6 +59,7 @@ router.include_router(policy_router)
 router.include_router(admin_historical_router)
 router.include_router(admin_embeddings_router)
 router.include_router(historical_router)
+router.include_router(incident_proofs_router)
 router.include_router(incidents_router)
 router.include_router(analytics_router)
 router.include_router(recommendations_router)

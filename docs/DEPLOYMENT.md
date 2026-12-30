@@ -82,7 +82,7 @@ npm run dev
 | `PERSISTENCE_BACKEND` | `postgres` | Yes (`postgres`) | Storage engine (`memory` forbidden in production) |
 | `DATABASE_URL` | `postgresql+asyncpg://...` | Yes | Supabase session pooler address (section 6) |
 | `DATABASE_SSL_MODE` | `require` | Yes | TLS to Supabase |
-| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | `5` / `5` | Yes | Connections per process. API and worker each open their own pool |
+| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | `5` / `2` | Yes | Connections of the API. The worker and the Telegram bot use at most 3 each. Together they must stay under the pooler limit (15 on Supabase) |
 | `AUTH_SIGNING_SECRET` | `>=32-char random` | Yes | HMAC-SHA256 JWT & citizen OTP challenge signing secret |
 | `AUTH_DEMO_ACCOUNTS_ENABLED` | `false` | Must be `false` | Disables seeded demo credentials in production |
 | `AUTH_DEV_LOGIN_ENABLED` | `false` | Must be `false` | Sign-in without a password, for development only. Refused in staging too |

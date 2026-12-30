@@ -16,6 +16,7 @@ from app.models.enums import (
     WebhookProcessingStatus,
 )
 from app.models.phase8 import (
+    ABANDONED_CLAIM_AFTER,
     CitizenChallengeRecord,
     ComplaintCommunicationRecord,
     NotificationPreferenceRecord,
@@ -70,13 +71,17 @@ class InMemoryWebhookEventRepository:
         self._lock = asyncio.Lock()
 
     async def try_claim_event(self, event: WebhookEventRecord) -> bool:
-        """Atomically record claim, reclaiming previously failed deliveries for safe retry."""
+        """Atomically record claim, reclaiming failed or abandoned deliveries for safe retry."""
         key = (event.channel, event.external_message_id, event.event_kind)
         async with self._lock:
             existing = self._events.get(key)
             if (
                 existing is not None
                 and existing.processing_status != WebhookProcessingStatus.FAILED
+                and not (
+                    existing.processing_status == WebhookProcessingStatus.RECEIVED
+                    and existing.received_at < event.received_at - ABANDONED_CLAIM_AFTER
+                )
             ):
                 return False
             self._events[key] = event

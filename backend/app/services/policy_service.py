@@ -50,6 +50,7 @@ from app.policy.runtime import (
 from app.schemas.master_data import MasterDataImportRequest
 from app.services.master_data_service import MasterDataService
 from app.services.routing_service import JurisdictionRoutingService
+from app.services.work_order_workflow import WorkOrderWorkflow
 
 _policy_logger = logging.getLogger(f"{APP_LOGGER_NAME}.policy")
 
@@ -398,7 +399,7 @@ class PolicyService:
         complaints: ComplaintRepository,
         routing: JurisdictionRoutingService,
         actor_id: str,
-        work_orders: object | None = None,
+        work_orders: WorkOrderWorkflow | None = None,
     ) -> tuple[RuntimeBundle, bool, int]:
         bundle = parse_policy_bundle(payload)
         if not payload.activate:
@@ -499,16 +500,13 @@ class PolicyService:
                         case_decision.decision_id,
                         now,
                     )
-                    reroute_fn = getattr(work_orders, "reroute_for_policy", None)
-                    if reroute_fn is not None:
-                        rerouted_tasks = int(
-                            await reroute_fn(
-                                complaint_id=record.complaint_id,
-                                previous_department=record.assigned_department_code,
-                                new_department=result.department,
-                                actor_id=actor_id,
-                                policy_version=bundle.version,
-                            )
+                    if work_orders is not None:
+                        rerouted_tasks = await work_orders.reroute_for_policy(
+                            complaint_id=record.complaint_id,
+                            previous_department=record.assigned_department_code,
+                            new_department=result.department,
+                            actor_id=actor_id,
+                            policy_version=bundle.version,
                         )
                 prior_due_at = (
                     old[0].due_at

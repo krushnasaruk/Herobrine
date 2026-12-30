@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Mapping
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -16,9 +17,11 @@ from app.ai.providers.base import (
     AIProviderInvalidOutputError,
     AIProviderTimeoutError,
     AIProviderUnavailableError,
+    AITask,
     ProviderStructuredResult,
 )
 from app.core.logging import APP_LOGGER_NAME
+from app.core.security import redact_contact_details
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -27,7 +30,7 @@ _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 
 
 def _strip_markdown_json_fence(raw: str) -> str:
-    cleaned = raw.strip()
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
         if lines and lines[0].startswith("```"):
@@ -36,6 +39,17 @@ def _strip_markdown_json_fence(raw: str) -> str:
             lines = lines[:-1]
         return "\n".join(lines).strip()
     return cleaned
+
+
+def _without_contact_details(value: Any) -> Any:
+    """Remove phone or ID numbers and e-mail addresses from every text in a payload."""
+    if isinstance(value, str):
+        return redact_contact_details(value)
+    if isinstance(value, Mapping):
+        return {key: _without_contact_details(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_contact_details(item) for item in value]
+    return value
 
 
 class OpenAICompatibleAIProvider:
@@ -70,10 +84,52 @@ class OpenAICompatibleAIProvider:
         """Configured model identifier."""
         return self._model_name
 
+    def _build_request_body(
+        self,
+        *,
+        system_prompt: str,
+        input_payload: Mapping[str, Any],
+        output_schema: type[BaseModel],
+    ) -> dict[str, Any]:
+        schema = output_schema.model_json_schema()
+        body: dict[str, Any] = {"model": self._model_name, "temperature": 0.0}
+        raw_input = dict(input_payload)
+        raw_image_b64 = raw_input.pop("_image_jpeg_base64", None)
+        image_b64 = (
+            raw_image_b64.strip()
+            if isinstance(raw_image_b64, str) and raw_image_b64.strip()
+            else None
+        )
+        # json_object mode only promises valid JSON, so the model must be told the field names.
+        instructions = (
+            f"{system_prompt}\n\nReply with one JSON object that matches this JSON Schema, "
+            f"and nothing else:\n{json.dumps(schema)}"
+        )
+        # This text leaves the machine: the service never gets phone numbers or e-mails.
+        payload = _without_contact_details(raw_input)
+        body["response_format"] = {"type": "json_object"}
+        user_text = json.dumps(payload, ensure_ascii=False)
+        user_content: str | list[dict[str, Any]]
+        if image_b64 is not None:
+            user_content = [
+                {"type": "text", "text": user_text},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"},
+                },
+            ]
+        else:
+            user_content = user_text
+        body["messages"] = [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": user_content},
+        ]
+        return body
+
     async def generate_structured(
         self,
         *,
-        task: Literal["extract", "classify"],
+        task: AITask,
         prompt_version: str,
         system_prompt: str,
         input_payload: Mapping[str, Any],
@@ -85,20 +141,11 @@ class OpenAICompatibleAIProvider:
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        # json_object mode only promises valid JSON, so the model must be told the field names.
-        instructions = (
-            f"{system_prompt}\n\nReply with one JSON object that matches this JSON Schema, "
-            f"and nothing else:\n{json.dumps(output_schema.model_json_schema())}"
+        body = self._build_request_body(
+            system_prompt=system_prompt,
+            input_payload=input_payload,
+            output_schema=output_schema,
         )
-        body: dict[str, Any] = {
-            "model": self._model_name,
-            "temperature": 0.0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": json.dumps(dict(input_payload), ensure_ascii=False)},
-            ],
-        }
 
         last_error: Exception | None = None
         response: httpx.Response | None = None
@@ -111,7 +158,11 @@ class OpenAICompatibleAIProvider:
                     response = await client.post(endpoint, headers=headers, json=body)
                     if response.status_code in _RETRYABLE_STATUS_CODES:
                         last_error = AIProviderUnavailableError(
-                            f"Remote AI endpoint returned HTTP {response.status_code}."
+                            f"Remote AI endpoint returned HTTP {response.status_code}.",
+                            # Over the quota: the triage graph must not repeat these attempts.
+                            code="ai_provider_busy"
+                            if response.status_code == 429
+                            else "ai_provider_unavailable",
                         )
                         if attempt < self._max_retries:
                             await asyncio.sleep(0.15 * (attempt + 1))

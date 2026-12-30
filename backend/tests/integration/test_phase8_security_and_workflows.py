@@ -13,9 +13,10 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.core.security import create_signed_token
+from app.core.security import ActorContext, create_signed_token
 from app.main import create_app
 from app.models.enums import Channel, Language, NotificationDeliveryStatus, Role, UrgencyLevel
+from app.realtime.broker import actor_can_receive_event
 from app.schemas.complaint import ComplaintCreateRequest
 from app.worker import run_worker_iteration
 from tests.conftest import FixedClock, make_test_container
@@ -198,6 +199,27 @@ def test_phase8_auth_login_and_citizen_ownership_protection() -> None:
         cit_detail = client.get(f"/api/v1/citizen/complaints/{cid_alpha}", headers=alpha_headers)
         assert cit_detail.status_code == 200
         assert "CONFIDENTIAL INTERNAL" not in cit_detail.text
+
+        # Other staff see the note live; the citizen is not told, and the text is not sent
+        note_events = [
+            e for e in container.realtime_broker._history if e.event_type == "complaint.note_added"
+        ]
+        assert [e.complaint_id for e in note_events] == [cid_alpha]
+        assert note_events[0].payload == {"complaint_id": cid_alpha}
+
+        def receives(role: Role, actor_id: str, department: str | None = None) -> bool:
+            actor = ActorContext(
+                actor_id=actor_id,
+                role=role,
+                department_code=department,
+                scoped_complaint_id=cid_alpha if role == Role.STUDENT else None,
+            )
+            return actor_can_receive_event(actor, note_events[0])
+
+        assert receives(Role.ADMIN, "admin-1")
+        assert receives(Role.OFFICER, "officer-1", "facilities")
+        assert not receives(Role.OFFICER, "officer-2", "hostel")
+        assert not receives(Role.STUDENT, "tg-stu-alpha")
 
         # Cross-citizen access blocked cleanly (403)
         assert (

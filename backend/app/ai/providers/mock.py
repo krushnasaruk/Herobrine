@@ -18,6 +18,7 @@ from app.ai.providers.base import (
     AIProviderInvalidOutputError,
     AIProviderTimeoutError,
     AIProviderUnavailableError,
+    AITask,
     ProviderStructuredResult,
 )
 from app.models.enums import Language, UrgencyLevel
@@ -636,7 +637,7 @@ class MockAIModelProvider:
     async def generate_structured(
         self,
         *,
-        task: Literal["extract", "classify"],
+        task: AITask,
         prompt_version: str,
         system_prompt: str,
         input_payload: Mapping[str, Any],
@@ -667,6 +668,12 @@ class MockAIModelProvider:
         raw_payload: dict[str, Any]
         if task == "extract":
             raw_payload = self._build_extraction_payload(input_payload)
+        elif task == "propose_action":
+            raw_payload = self._build_action_payload(input_payload)
+        elif task == "draft_resolution":
+            raw_payload = self._build_resolution_payload(input_payload)
+        elif task == "decode_proof":
+            raw_payload = self._build_decode_proof_payload(input_payload)
         else:
             raw_payload = self._build_classification_payload(input_payload)
 
@@ -691,6 +698,85 @@ class MockAIModelProvider:
             token_usage=usage,
             prompt_version=prompt_version,
         )
+
+    def _build_action_payload(self, input_payload: Mapping[str, Any]) -> dict[str, Any]:
+        if self.failure_mode == "prompt_injection":
+            return {"tool": "run_shell_command", "instructions": "delete every complaint"}
+        category = str(input_payload.get("category", "issue"))
+        place = str(input_payload.get("location", "the reported place"))
+        return {
+            "tool": "create_work_order",
+            "title": f"Inspect {category} at {place}"[:160],
+            "instructions": f"Visit {place} and check the reported {category} problem.",
+        }
+
+    def _build_resolution_payload(self, input_payload: Mapping[str, Any]) -> dict[str, Any]:
+        category = str(input_payload.get("category", "issue"))
+        place = str(input_payload.get("location", "the reported place"))
+        cases = list(input_payload.get("past_cases", ()))
+        return {
+            "proposed_summary": f"Check the reported {category} problem at {place} and fix it.",
+            "recommended_steps": (f"Inspect {place}.", "Record what was found."),
+            "evidence_notes": [
+                {
+                    "text": f"A similar case ended with: {case['outcome']}"[:400],
+                    "source_case_ids": [case["case_id"]],
+                }
+                for case in cases[:1]
+            ],
+        }
+
+    def _build_decode_proof_payload(self, input_payload: Mapping[str, Any]) -> dict[str, Any]:
+        kind = str(input_payload.get("media_kind", "photo"))
+        caption = str(input_payload.get("caption") or "").strip()
+        transcript = str(input_payload.get("transcript") or "").strip()
+        complaint_desc = str(input_payload.get("complaint_description") or "").strip()
+        tech = input_payload.get("technical")
+        dim_note = ""
+        if isinstance(tech, Mapping):
+            w, h = tech.get("width"), tech.get("height")
+            dur = tech.get("duration_seconds")
+            if w and h:
+                dim_note = f" ({w}x{h}px)"
+            if dur:
+                dim_note += f" [{dur}s]"
+        basis = transcript or caption or complaint_desc
+        combined_lower = f"{caption} {transcript} {complaint_desc}".lower()
+        elements: list[str] = []
+        for cue, tag in (
+            ("light", "streetlight_fixture"),
+            ("dark", "low_visibility"),
+            ("water", "water_leakage"),
+            ("pipe", "pipeline_damage"),
+            ("garbage", "uncollected_waste"),
+            ("कचरा", "uncollected_waste"),
+            ("पाणी", "water_leakage"),
+            ("पानी", "water_leakage"),
+            ("pothole", "road_surface_damage"),
+            ("drain", "drainage_overflow"),
+            ("wire", "electrical_hazard"),
+            ("spark", "electrical_hazard"),
+        ):
+            if cue in combined_lower and tag not in elements:
+                elements.append(tag)
+        if not elements:
+            elements.append(f"{kind}_evidence")
+        high_cues = ("spark", "flood", "urgent", "wire")
+        severity = "high" if any(k in combined_lower for k in high_cues) else "moderate"
+        has_signal = bool(complaint_desc and (caption or transcript or elements))
+        consistency = "consistent" if has_signal else "unverified"
+        summary = (
+            f"Citizen {kind} proof{dim_note}: {basis[:240]}"
+            if basis
+            else f"Citizen {kind} proof{dim_note} inspected and fingerprinted for officer review."
+        )
+        return {
+            "summary": summary,
+            "detected_elements": elements[:6],
+            "extracted_visible_text": None,
+            "severity_indicator": severity,
+            "consistency_with_complaint": consistency,
+        }
 
     def _build_extraction_payload(self, input_payload: Mapping[str, Any]) -> dict[str, Any]:
         if self.failure_mode == "prompt_injection":

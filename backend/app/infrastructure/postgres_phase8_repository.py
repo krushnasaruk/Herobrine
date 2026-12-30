@@ -35,6 +35,7 @@ from app.models.enums import (
     WebhookProcessingStatus,
 )
 from app.models.phase8 import (
+    ABANDONED_CLAIM_AFTER,
     CitizenChallengeRecord,
     ComplaintCommunicationRecord,
     NotificationPreferenceRecord,
@@ -211,7 +212,7 @@ class PostgreSQLWebhookEventRepository:
         self._db = db_manager
 
     async def try_claim_event(self, event: WebhookEventRecord) -> bool:
-        """Atomically insert webhook claim, allowing reclaim only of previously FAILED events."""
+        """Atomically insert webhook claim, reclaiming only FAILED or abandoned events."""
         insert_stmt = pg_insert(webhook_events_table).values(
             id=event.id,
             channel=event.channel.value,
@@ -235,8 +236,14 @@ class PostgreSQLWebhookEventRepository:
                 "processed_at": None,
                 "received_at": insert_stmt.excluded.received_at,
             },
-            where=(
-                webhook_events_table.c.processing_status == WebhookProcessingStatus.FAILED.value
+            where=or_(
+                webhook_events_table.c.processing_status == WebhookProcessingStatus.FAILED.value,
+                and_(
+                    webhook_events_table.c.processing_status
+                    == WebhookProcessingStatus.RECEIVED.value,
+                    webhook_events_table.c.received_at
+                    < event.received_at - ABANDONED_CLAIM_AFTER,
+                ),
             ),
         ).returning(webhook_events_table.c.id)
         try:

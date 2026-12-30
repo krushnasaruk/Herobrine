@@ -10,7 +10,7 @@ from app.ai.prompts.grievance_extraction import (
     EXTRACTION_PROMPT_VERSION,
 )
 
-PROMPT_BUNDLE_VERSION = "2026.1.0"
+PROMPT_BUNDLE_VERSION = "2026.1.1"
 
 __all__ = [
     "CLARIFICATION_PROMPT_VERSION",

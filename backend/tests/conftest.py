@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.ai.providers.base import AIModelProvider
 from app.ai.providers.factory import build_ai_provider
 from app.ai.services.ai_triage_service import AITriageService
-from app.api.container import ServiceContainer
+from app.api.container import ServiceContainer, build_agent_services
 from app.channels.intake_service import UnifiedChannelIntakeService
 from app.channels.telegram.adapter import TelegramBotAdapter
 from app.channels.telegram.conversation import InMemoryConversationStore
@@ -32,6 +32,7 @@ from app.historical.services.duplicate_detection_service import DuplicateDetecti
 from app.historical.services.import_service import HistoricalImportService
 from app.historical.services.incident_service import IncidentService
 from app.historical.services.retrieval_service import HistoricalRetrievalService
+from app.infrastructure.agent_job_repository import InMemoryAgentJobRepository
 from app.infrastructure.audit import InMemoryAuditSink
 from app.infrastructure.auth import FailClosedAuthVerifier, build_auth_verifier
 from app.infrastructure.complaint_repository import (
@@ -52,8 +53,10 @@ from app.infrastructure.phase8_repository import (
 from app.infrastructure.policy_repository import InMemoryPolicyRepository
 from app.infrastructure.prediction_repository import InMemoryPredictionRepository
 from app.infrastructure.telemetry_repository import InMemoryTelemetryRepository
+from app.infrastructure.work_order_repository import InMemoryWorkOrderRepository
 from app.interfaces.auth import AuthVerifier
 from app.interfaces.database import DatabaseHealthResult, DatabaseProbe
+from app.interfaces.work_orders import WebhookDispatcher
 from app.main import create_app
 from app.models.enums import HealthStatus, NotificationChannel
 from app.notifications.channels import (
@@ -145,6 +148,7 @@ def make_test_container(
     embedding_provider: EmbeddingProvider | None = None,
     telegram_dispatcher: TelegramDispatchCallable | None = None,
     sms_transport: SmsTransport | None = None,
+    webhook_dispatcher: WebhookDispatcher | None = None,
 ) -> ServiceContainer:
     """Build a ServiceContainer with explicit test doubles."""
     resolved_clock = clock or FixedClock()
@@ -197,6 +201,7 @@ def make_test_container(
     transaction_manager = NoOpTransactionManager()
     realtime_broker = RealtimeEventBroker(clock=resolved_clock)
     telemetry_repository = InMemoryTelemetryRepository()
+    agent_job_repository = InMemoryAgentJobRepository()
     observability_service = ObservabilityService(
         telemetry_repo=telemetry_repository,
         settings=settings,
@@ -340,6 +345,7 @@ def make_test_container(
         policy_service=policy_service,
         notification_service=notification_service,
         realtime_broker=realtime_broker,
+        agent_jobs=agent_job_repository,
     )
     complaint_workflow_service = ComplaintWorkflowService(
         complaint_repository=complaint_repository,
@@ -357,6 +363,31 @@ def make_test_container(
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         transaction_manager=transaction_manager,
+    )
+    agents = build_agent_services(
+        settings=settings,
+        clock=resolved_clock,
+        transaction_manager=transaction_manager,
+        agent_job_repository=agent_job_repository,
+        work_order_repository=InMemoryWorkOrderRepository(),
+        complaint_repository=complaint_repository,
+        policy_repository=policy_repository,
+        historical_repository=historical_repository,
+        master_data_repository=master_data_repository,
+        policy_service=policy_service,
+        ai_triage_service=ai_triage_service,
+        duplicate_detection_service=duplicate_detection_service,
+        incident_service=incident_service,
+        sla_prediction_service=sla_prediction_service,
+        recurrence_prediction_service=recurrence_prediction_service,
+        prioritization_service=prioritization_service,
+        historical_retrieval_service=historical_retrieval_service,
+        notification_service=notification_service,
+        observability_service=observability_service,
+        ai_provider=resolved_ai_provider,
+        audit_sink=audit_sink,
+        realtime_broker=realtime_broker,
+        webhook_dispatcher=webhook_dispatcher,
     )
     intake_service = UnifiedChannelIntakeService(
         complaint_service=complaint_service,
@@ -432,6 +463,7 @@ def make_test_container(
         policy_repository=policy_repository,
         historical_repository=historical_repository,
         prediction_repository=prediction_repository,
+        agent_job_repository=agent_job_repository,
         ai_provider=resolved_ai_provider,
         embedding_provider=resolved_embedding_provider,
         embedding_service=embedding_service,
@@ -447,6 +479,10 @@ def make_test_container(
         recurrence_prediction_service=recurrence_prediction_service,
         prioritization_service=prioritization_service,
         ai_triage_service=ai_triage_service,
+        work_order_service=agents.work_orders,
+        agent_tools=agents.tools,
+        post_submission_workflow=agents.workflow,
+        resolution_draft_service=agents.resolution_drafts,
         realtime_broker=realtime_broker,
         notification_service=notification_service,
         complaint_service=complaint_service,

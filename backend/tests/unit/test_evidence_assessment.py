@@ -62,9 +62,13 @@ def test_assess_flags_missing_and_mismatched_metadata_without_auto_rejection() -
         visual_hash="ffffffffffffffff",
     )
     missing_res = assess([before, after_missing], "before_after")
+    assert missing_res.metadata_warnings == [
+        "missing_capture_timestamp_metadata",
+        "missing_location_metadata",
+    ]
+    # `missing` blocks the review, so it holds only the photos the policy asks for.
     assert missing_res.missing == []
-    assert "missing_capture_timestamp_metadata" in missing_res.metadata_warnings
-    assert "missing_location_metadata" in missing_res.metadata_warnings
+    assert assess([before], "before_after").missing == ["repair_after"]
 
 
 def test_assess_same_file_and_near_identical_flags() -> None:

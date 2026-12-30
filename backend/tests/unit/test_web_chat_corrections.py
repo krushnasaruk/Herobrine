@@ -40,10 +40,11 @@ def _send(client: TestClient, action: str, message: str | None = None) -> dict[s
 
 def test_corrected_complaint_replaces_the_old_place() -> None:
     with _client() as client:
-        assert _send(client, "message", FIRST)["draft"]["location"] == "Vazirabad"
+        first = _send(client, "message", FIRST)
+        assert first["draft"]["location"] == "Ganesh temple, Vazirabad, Nanded"
         corrected = _send(client, "message", FIRST.replace("Vazirabad", "Shrinagar"))
         assert "Vazirabad" not in str(corrected)
-        assert corrected["draft"]["location"] == "Shrinagar"
+        assert corrected["draft"]["location"] == "Ganesh temple, Shrinagar, Nanded"
         assert "Shrinagar" in corrected["draft"]["description"]
 
 
@@ -70,3 +71,12 @@ def test_resending_after_confirmation_does_not_file_twice() -> None:
         filed = _send(client, "confirm")["complaint_id"]
         _send(client, "message", FIRST)
         assert _send(client, "confirm")["complaint_id"] == filed
+
+
+def test_a_second_grievance_in_the_same_chat_is_filed_separately() -> None:
+    with _client() as client:
+        _send(client, "message", FIRST)
+        first = _send(client, "confirm")["complaint_id"]
+        _send(client, "message", "The street light at Shrinagar, Nanded is broken since Monday")
+        second = _send(client, "confirm")["complaint_id"]
+        assert second and second != first

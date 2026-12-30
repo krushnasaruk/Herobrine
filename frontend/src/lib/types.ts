@@ -406,6 +406,7 @@ export interface ProactiveRecommendation {
 }
 
 export interface StaffComplaintDetail {
+  ai_summary: string | null;
   complaint_id: string;
   originating_channel: Channel;
   masked_reporter_ref: string;
@@ -769,7 +770,7 @@ export interface WorkOrderItem {
     mandatory: boolean;
     due_at: string | null;
     transfer_frozen: boolean;
-    assigned_officer_id?: string | null;
+    assigned_officer_id: string | null;
   } | null;
   created_at: string;
 }
@@ -781,6 +782,7 @@ export interface WebhookDeliveryItem {
   event_type: string;
   endpoint_url: string;
   delivery_status: string;
+  is_simulated: boolean;
   attempt_count: number;
   http_status: number | null;
   error_code: string | null;
@@ -797,6 +799,7 @@ export interface AIResolutionDraft {
   source: string;
   proposed_summary: string;
   recommended_steps: string[];
+  evidence_notes: { text: string; source_case_ids: string[] }[];
   precedent_refs: string[];
   requires_supervisor_closure: boolean;
   disclaimer: string;
@@ -875,4 +878,95 @@ export interface ComplaintCommunity {
     is_hidden: boolean;
     flags: number;
   } | null;
+}
+
+export type ProofMediaKind = "photo" | "video" | "audio";
+export type ProofDecodeStatus = "pending" | "decoded" | "partial" | "failed";
+
+export interface ProofTechnicalMetadata {
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  fps: number | null;
+  has_audio_track: boolean | null;
+  visual_hash: string | null;
+  crop_hash: string | null;
+  claimed_capture_time: string | null;
+}
+
+export interface DecodedProofAnalysis {
+  summary: string;
+  transcript: string | null;
+  detected_language: string | null;
+  extracted_visible_text: string | null;
+  detected_elements: string[];
+  severity_indicator: "low" | "moderate" | "high" | "critical" | "unknown";
+  consistency_with_complaint: "consistent" | "unclear" | "mismatch" | "unverified";
+  authenticity_notes: string[];
+  decode_mode: string;
+  provider: string | null;
+  model: string | null;
+  prompt_injection_filtered: boolean;
+  technical: ProofTechnicalMetadata;
+}
+
+export interface IncidentProofRecord {
+  proof_id: string;
+  complaint_id: string | null;
+  draft_session_key: string | null;
+  originating_channel: string;
+  masked_uploader_ref: string;
+  external_file_id: string | null;
+  media_kind: ProofMediaKind;
+  filename: string;
+  media_type: string;
+  byte_count: number;
+  sha256: string;
+  caption: string | null;
+  decode_status: ProofDecodeStatus;
+  decoded_analysis: DecodedProofAnalysis;
+  has_preview: boolean;
+  uploaded_at: string;
+  decoded_at: string | null;
+}
+
+export interface ComplaintSummaryReport {
+  complaint_id: string;
+  generated_at: string;
+  status: ComplaintStatus;
+  category_code: string;
+  category_label: string;
+  assigned_department_code: string | null;
+  location: string;
+  urgency: UrgencyLevel;
+  originating_channel: Channel;
+  language: Language;
+  created_at: string;
+  masked_citizen_ref: string;
+  identity_protected: boolean;
+  executive_headline: string;
+  executive_summary: string;
+  citizen_statement_excerpt: string;
+  policy_verdict: string;
+  requires_human_review: boolean;
+  is_sensitive: boolean;
+  sla_days: number | null;
+  sla_risk_level: RiskLevel | null;
+  sla_breach_probability: number | null;
+  predicted_resolution_days: number | null;
+  priority_score: number | null;
+  sentiment_label: string | null;
+  proof_counts: Record<string, number>;
+  decoded_proof_highlights: string[];
+  linked_incident_reference: string | null;
+  duplicate_candidate_count: number;
+  similar_historical_count: number;
+  historical_precedent_note: string | null;
+  active_work_order_count: number;
+  completed_work_order_count: number;
+  dispute_count: number;
+  recommended_officer_next_steps: string[];
+  proofs: IncidentProofRecord[];
 }

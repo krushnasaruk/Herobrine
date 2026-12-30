@@ -252,6 +252,58 @@ class PrioritizationService:
 
         return created_or_existing
 
+    async def refresh_for_complaint(
+        self,
+        complaint: ComplaintRecord,
+        *,
+        request_id: str | None = None,
+    ) -> tuple[ProactiveRecommendationRecord, ...]:
+        """Apply the same rules as the background sweep to one new complaint."""
+        async with self._tx.transaction():
+            workload = await self._sla_service.load_workload()
+            return tuple(
+                await self._evaluate_complaint_rules(
+                    complaint,
+                    actor_id=f"ai_system:{PRIORITIZATION_COMPONENT_ID}",
+                    now=self._clock.now_utc(),
+                    request_id=request_id,
+                    workload=workload,
+                )
+            )
+
+    async def request_human_follow_up(
+        self,
+        complaint_id: str,
+        *,
+        reason: str,
+        department_code: str | None,
+        request_id: str | None = None,
+    ) -> tuple[ProactiveRecommendationRecord, bool]:
+        """Ask a person to take a complaint; an open request is returned instead of repeated."""
+        now = self._clock.now_utc()
+        async with self._tx.transaction():
+            return await self._emit_if_new(
+                ProactiveRecommendationRecord(
+                    recommendation_id=uuid4(),
+                    recommendation_type=RecommendationType.HUMAN_FOLLOW_UP,
+                    target_type=RecommendationTargetType.COMPLAINT,
+                    target_id=complaint_id,
+                    complaint_id=complaint_id,
+                    department_code=department_code,
+                    risk_level=RiskLevel.INSUFFICIENT_EVIDENCE,
+                    title=f"Please review complaint {complaint_id}",
+                    reason=reason,
+                    supporting_evidence={"rule_id": "RULE_AGENT_HANDOVER"},
+                    requires_human_authorization=True,
+                    status=RecommendationStatus.PENDING_REVIEW,
+                    source_component=PRIORITIZATION_COMPONENT_ID,
+                    model_version=None,
+                    created_at=now,
+                    updated_at=now,
+                ),
+                request_id=request_id,
+            )
+
     async def refresh_recommendations(
         self,
         *,

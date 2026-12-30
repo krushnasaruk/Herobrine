@@ -236,6 +236,13 @@ class InMemoryComplaintRepository:
             self._by_id[complaint_id] = updated
             return updated
 
+    async def set_ai_summary(self, *, complaint_id: str, summary: str) -> None:
+        """Store the model's summary without touching anything the citizen or staff wrote."""
+        async with self._lock:
+            existing = self._by_id.get(complaint_id)
+            if existing is not None:
+                self._by_id[complaint_id] = existing.model_copy(update={"ai_summary": summary})
+
     async def set_initial_routing(
         self,
         *,

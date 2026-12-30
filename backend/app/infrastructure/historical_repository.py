@@ -11,6 +11,7 @@ from app.core.errors import ConflictError, NotFoundError
 from app.infrastructure.complaint_repository import InMemoryComplaintRepository
 from app.interfaces.historical import (
     ComplaintVectorSearchHit,
+    EmbeddingTarget,
     HistoricalImportApplyResult,
     VectorEmbeddingUpsert,
 )
@@ -45,6 +46,10 @@ class InMemoryHistoricalRepository:
         self._cases: dict[str, HistoricalCaseRecord] = {}
         self._case_embeddings: dict[str, tuple[tuple[float, ...], str, int, str]] = {}
         self._complaint_embeddings: dict[str, tuple[tuple[float, ...], str, int, str]] = {}
+        # (kind, target_id, model) -> stored vector
+        self._staged: dict[
+            tuple[str, str, str], tuple[tuple[float, ...], str, int, str]
+        ] = {}
         self._duplicate_candidates: dict[str, list[DuplicateCandidateRecord]] = {}
         self._incidents: dict[UUID, IncidentRecord] = {}
         self._incident_links: dict[tuple[UUID, str], IncidentComplaintLink] = {}
@@ -140,6 +145,7 @@ class InMemoryHistoricalRepository:
                 rows = [
                     r for r in rows if r.department_code and r.department_code.lower() == norm_dept
                 ]
+            rows.sort(key=lambda r: r.historical_case_id)
             rows.sort(key=lambda r: r.reported_at, reverse=True)
             return tuple(rows[offset : offset + limit])
 
@@ -180,6 +186,7 @@ class InMemoryHistoricalRepository:
         jurisdiction: str | None = None,
         resolution_status: ResolutionStatus | None = None,
         department_code: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 10,
         min_similarity: float = 0.0,
     ) -> Sequence[HistoricalVectorMatch]:
@@ -188,7 +195,7 @@ class InMemoryHistoricalRepository:
             scored: list[HistoricalVectorMatch] = []
             for cid, emb_data in self._case_embeddings.items():
                 case = self._cases.get(cid)
-                if case is None:
+                if case is None or (embedding_model is not None and emb_data[1] != embedding_model):
                     continue
                 if category_code is not None and case.category_code != category_code:
                     continue
@@ -258,6 +265,7 @@ class InMemoryHistoricalRepository:
         query_vector: tuple[float, ...],
         *,
         exclude_complaint_id: str | None = None,
+        embedding_model: str | None = None,
         limit: int = 20,
         min_similarity: float = 0.0,
     ) -> Sequence[ComplaintVectorSearchHit]:
@@ -270,6 +278,8 @@ class InMemoryHistoricalRepository:
             hits: list[ComplaintVectorSearchHit] = []
             for comp_id, emb_data in self._complaint_embeddings.items():
                 if exclude_complaint_id is not None and comp_id == exclude_complaint_id:
+                    continue
+                if embedding_model is not None and emb_data[1] != embedding_model:
                     continue
                 found_rec = complaints_by_id.get(comp_id)
                 if found_rec is None:
@@ -286,6 +296,43 @@ class InMemoryHistoricalRepository:
             hits.sort(key=lambda h: (-h.similarity_score, h.complaint.complaint_id))
             return tuple(hits[:limit])
 
+    async def stage_embeddings(
+        self, kind: EmbeddingTarget, items: Sequence[VectorEmbeddingUpsert]
+    ) -> int:
+        async with self._lock:
+            for item in items:
+                if len(item.vector) != self._schema_dimensions:
+                    raise ValueError("Vector dimensions mismatch in staged embedding.")
+                self._staged[(kind, item.target_id, item.embedding_model)] = (
+                    item.vector,
+                    item.embedding_model,
+                    item.embedding_dimensions,
+                    item.content_hash,
+                )
+        return len(items)
+
+    async def list_staged_versions(self, kind: EmbeddingTarget, model: str) -> dict[str, str]:
+        async with self._lock:
+            return {t: v[3] for (k, t, m), v in self._staged.items() if k == kind and m == model}
+
+    async def activate_staged_embeddings(
+        self, kind: EmbeddingTarget, model: str, target_ids: Sequence[str], *, now: datetime
+    ) -> int:
+        del now
+        store = self._case_embeddings if kind == "historical" else self._complaint_embeddings
+        async with self._lock:
+            moved = 0
+            for target in target_ids:
+                staged = self._staged.pop((kind, target, model), None)
+                if staged is None:
+                    continue
+                previous = store.get(target)
+                if previous is not None and previous[1] != model:
+                    self._staged[(kind, target, previous[1])] = previous
+                store[target] = staged
+                moved += 1
+            return moved
+
     async def list_complaints_for_indexing(
         self, *, limit: int = 500, offset: int = 0
     ) -> Sequence[ComplaintRecord]:
@@ -293,7 +340,7 @@ class InMemoryHistoricalRepository:
             return ()
         records = sorted(
             self._complaint_repo._by_id.values(),
-            key=lambda r: r.created_at,
+            key=lambda r: (r.created_at, r.complaint_id),
         )
         return tuple(records[offset : offset + limit])
 

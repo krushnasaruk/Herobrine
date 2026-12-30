@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +19,8 @@ from app.core.logging import APP_LOGGER_NAME, configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.rate_limit import RateLimitMiddleware
 from app.infrastructure.observability import LangfuseCompatibleTracer
+from app.models.enums import Environment
+from app.worker import run_agent_jobs_until
 
 
 @asynccontextmanager
@@ -43,9 +46,22 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         context = {"container_initialized": False}
 
     logger.info("Starting TakrarSetu backend service", extra={"context": context})
+    stop_agents = asyncio.Event()
+    agent_jobs: asyncio.Task[None] | None = None
+    if (
+        isinstance(container, ServiceContainer)
+        and container.database_manager is None
+        and container.settings.environment != Environment.TEST
+    ):
+        # Memory mode has no separate worker that could see the queue, so it runs here.
+        agent_jobs = asyncio.create_task(run_agent_jobs_until(container, stop_agents))
     try:
         yield
     finally:
+        if agent_jobs is not None:
+            agent_jobs.cancel()
+            with suppress(asyncio.CancelledError):
+                await agent_jobs
         logger.info("Shutting down TakrarSetu backend service")
         if isinstance(container, ServiceContainer):
             await container.realtime_broker.aclose()
@@ -104,23 +120,6 @@ def create_app(
                 "X-Evidence-Filename",
             ],
         )
-
-    # Ensure verified WhatsApp draft links and errors are never cached by browsers or proxies.
-    @fastapi_app.middleware("http")
-    async def whatsapp_draft_no_store(request: object, call_next: object) -> object:
-        from collections.abc import Awaitable, Callable
-
-        from fastapi import Request, Response
-
-        req: Request = request  # type: ignore[assignment]
-        nxt: Callable[[Request], Awaitable[Response]] = call_next  # type: ignore[assignment]
-        response = await nxt(req)
-        if str(getattr(getattr(req, "url", None), "path", "")).startswith(
-            "/api/v1/intake/whatsapp-draft"
-        ):
-            response.headers["Cache-Control"] = "private, no-store"
-            response.headers["Pragma"] = "no-cache"
-        return response
 
     # Added after CORS so RequestContextMiddleware runs outermost and guarantees
     # X-Request-ID correlation and baseline security headers on every HTTP response.

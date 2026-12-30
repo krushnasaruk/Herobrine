@@ -1,4 +1,4 @@
-"""Graceful background worker entrypoint for notification retries, SLA refresh, and trace flush."""
+"""Background worker: agent jobs, notification retries, SLA refresh, and trace flush."""
 
 from __future__ import annotations
 
@@ -104,11 +104,32 @@ async def record_worker_error_heartbeat(container: ServiceContainer) -> None:
         )
 
 
+async def run_agent_jobs_until(
+    container: ServiceContainer,
+    stop_event: asyncio.Event,
+    *,
+    poll_seconds: float = 5.0,
+) -> None:
+    """Run due agent jobs until stopped; a slow model never delays the heartbeat."""
+    while not stop_event.is_set():
+        try:
+            counts = await container.post_submission_workflow.run_due()
+            if any(counts.values()):
+                _worker_logger.info("Agent jobs processed", extra={"context": counts})
+        except Exception as exc:
+            _worker_logger.error(
+                "Agent job queue could not be processed",
+                extra={"context": {"error_type": type(exc).__name__}},
+            )
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop_event.wait(), timeout=poll_seconds)
+
+
 async def run_worker_loop(*, interval_seconds: float = 75.0) -> None:
     """Run supervised worker loop until SIGTERM/SIGINT graceful shutdown."""
     settings = get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
-    container = build_default_container(settings)
+    container = build_default_container(settings.for_background_process())
     if container.database_manager is not None:
         container.database_manager.initialize()
 
@@ -119,6 +140,7 @@ async def run_worker_loop(*, interval_seconds: float = 75.0) -> None:
             loop.add_signal_handler(sig, stop_event.set)
 
     _worker_logger.info("Started TakrarSetu background worker")
+    agent_jobs = asyncio.create_task(run_agent_jobs_until(container, stop_event))
     try:
         while not stop_event.is_set():
             try:
@@ -136,6 +158,10 @@ async def run_worker_loop(*, interval_seconds: float = 75.0) -> None:
                 continue
     finally:
         _worker_logger.info("Stopping TakrarSetu background worker gracefully")
+        # A job cut off here is picked up again when its lease ends.
+        agent_jobs.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await agent_jobs
         await container.aclose()
 
 

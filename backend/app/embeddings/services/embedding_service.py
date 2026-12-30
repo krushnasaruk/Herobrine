@@ -22,6 +22,7 @@ from app.embeddings.providers.base import (
     EmbeddingProvider,
     EmbeddingProviderError,
     EmbeddingProviderTimeoutError,
+    SemanticEmbeddingProvider,
 )
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
@@ -65,6 +66,28 @@ class EmbeddingService:
         return self._provider.provider_name
 
     @property
+    def uses_category_labels(self) -> bool:
+        """Whether the model reads category wording better than bare category codes."""
+        return isinstance(self._provider, SemanticEmbeddingProvider)
+
+    @property
+    def _similarity_floor(self) -> float:
+        provider = self._provider
+        if isinstance(provider, SemanticEmbeddingProvider):
+            return provider.similarity_floor
+        return 0.0
+
+    def calibrate(self, cosine: float) -> float:
+        """Rescale a raw cosine so unrelated texts score about zero for this model."""
+        floor = self._similarity_floor
+        return max(0.0, min(1.0, (cosine - floor) / (1.0 - floor)))
+
+    def raw_cutoff(self, similarity: float) -> float:
+        """The raw cosine that corresponds to a calibrated similarity."""
+        floor = self._similarity_floor
+        return floor + similarity * (1.0 - floor)
+
+    @property
     def dimensions(self) -> int:
         """Validated expected vector dimension count."""
         return self._settings.embedding_dimensions
@@ -101,6 +124,7 @@ class EmbeddingService:
         actor_id: str = "system:embedding_service",
         request_id: str | None = None,
         record_audit: bool = True,
+        as_query: bool = False,
     ) -> EmbeddingGenerationResult:
         """Generate and validate a single embedding vector without logging raw text."""
         cleaned = text.strip()
@@ -114,6 +138,7 @@ class EmbeddingService:
             actor_id=actor_id,
             request_id=request_id,
             record_audit=record_audit,
+            as_query=as_query,
         )
         return EmbeddingGenerationResult(
             execution_id=batch.execution_id,
@@ -133,9 +158,19 @@ class EmbeddingService:
         actor_id: str = "system:embedding_service",
         request_id: str | None = None,
         record_audit: bool = True,
+        as_query: bool = False,
     ) -> BatchEmbeddingResult:
-        """Chunk inputs, enforce timeouts and dimensions, and audit execution metadata."""
+        """Chunk inputs, enforce timeouts and dimensions, and audit execution metadata.
+
+        ``as_query`` marks search text, which some models embed differently from stored text.
+        """
         self.validate_compatible_dimensions()
+        provider = self._provider
+        embed = (
+            provider.generate_query_embeddings
+            if as_query and isinstance(provider, SemanticEmbeddingProvider)
+            else provider.generate_embeddings
+        )
         cleaned_texts: list[str] = []
         hashes: list[str] = []
         for raw in texts:
@@ -163,7 +198,7 @@ class EmbeddingService:
             for idx in range(0, len(cleaned_texts), batch_size):
                 chunk = cleaned_texts[idx : idx + batch_size]
                 vectors = await asyncio.wait_for(
-                    self._provider.generate_embeddings(chunk),
+                    embed(chunk),
                     timeout=self._settings.embedding_request_timeout_seconds,
                 )
                 if len(vectors) != len(chunk):

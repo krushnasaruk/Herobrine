@@ -21,7 +21,7 @@ import {
   shortCategory,
 } from "@/lib/format";
 import { PendingPolicyQuestions } from "@/components/PolicyQuestions";
-import { CitizenComplaintDetail, CitizenComplaintSummary } from "@/lib/types";
+import { CitizenComplaintDetail, CitizenComplaintSummary, IncidentProofRecord } from "@/lib/types";
 
 const MY_UPDATE_LABEL: Record<string, string> = {
   ...UPDATE_LABEL,
@@ -46,6 +46,9 @@ export default function CitizenComplaintDetailPage() {
   const [fbSubmitted, setFbSubmitted] = useState<{ rating: number; comment: string | null } | null>(
     null,
   );
+  const [citizenProofs, setCitizenProofs] = useState<IncidentProofRecord[]>([]);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofCaption, setProofCaption] = useState("");
 
   const loadDetail = useCallback(async () => {
     if (!session?.accessToken || !complaintId) return;
@@ -56,6 +59,11 @@ export default function CitizenComplaintDetailPage() {
       });
       setDetail(res);
       setError(null);
+      apiFetch<IncidentProofRecord[]>(`/citizen/complaints/${complaintId}/proofs`, {
+        token: session.accessToken,
+      })
+        .then((items) => setCitizenProofs(items))
+        .catch(() => {});
       if (res.status === "resolved" || res.status === "closed") {
         apiFetch<{ rating: number; comment: string | null } | null>(
           `/citizen/complaints/${complaintId}/feedback`,
@@ -418,6 +426,81 @@ export default function CitizenComplaintDetailPage() {
                   </div>
                 ))}
               </dl>
+              <div className="mt-6 border-t border-brand-200 pt-5 space-y-4">
+                <h3 className="text-[18px] font-bold">
+                  Attached incident proofs ({citizenProofs.length})
+                </h3>
+                {citizenProofs.length > 0 ? (
+                  <ul className="space-y-2 text-[15px]">
+                    {citizenProofs.map((p) => (
+                      <li key={p.proof_id} className="rounded border border-brand-100 bg-brand-50/40 p-3">
+                        <div className="font-semibold">
+                          {humanize(p.media_kind)} · {p.filename} ({Math.max(1, Math.round(p.byte_count / 1024))} KB)
+                        </div>
+                        <div className="mt-0.5 text-iron">{p.decoded_analysis.summary}</div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[15px] text-iron">
+                    No media proofs uploaded yet. You can attach a photo, video, or audio recording below or via Telegram <code>/proof {complaintId}</code>.
+                  </p>
+                )}
+                {detail.status !== "closed" && detail.status !== "rejected" && citizenProofs.length < 5 && (
+                  <form
+                    className="space-y-2.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!session?.accessToken || !proofFile || submitting) return;
+                      void (async () => {
+                        setSubmitting(true);
+                        setError(null);
+                        try {
+                          const form = new FormData();
+                          form.append("file", proofFile);
+                          if (proofCaption.trim()) form.append("caption", proofCaption.trim());
+                          await apiFetch(`/complaints/${encodeURIComponent(complaintId)}/proofs`, {
+                            method: "POST",
+                            token: session.accessToken,
+                            body: form,
+                            onUnauthorized: logout,
+                          });
+                          setProofFile(null);
+                          setProofCaption("");
+                          setNotice("Proof uploaded and decoded for the reviewing officer.");
+                          await loadDetail();
+                        } catch (err) {
+                          setError(err instanceof ApiError ? err.message : "Could not upload proof.");
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      })();
+                    }}
+                  >
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/*"
+                      required
+                      disabled={submitting}
+                      onChange={(e) => setProofFile(e.currentTarget.files?.[0] ?? null)}
+                      className="input text-[15px]"
+                    />
+                    <input
+                      type="text"
+                      value={proofCaption}
+                      disabled={submitting}
+                      onChange={(e) => setProofCaption(e.target.value)}
+                      placeholder="Optional caption"
+                      maxLength={300}
+                      className="input text-[15px]"
+                    />
+                    <button type="submit" disabled={!proofFile || submitting} className="btn btn-ghost text-[15px]">
+                      {submitting ? "Uploading…" : "Attach proof"}
+                    </button>
+                  </form>
+                )}
+              </div>
+
               <div className="mt-6 border-t border-brand-200 pt-5">
                 <Link
                   href={`/track/${complaintId}/trace`}

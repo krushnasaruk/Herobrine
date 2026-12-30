@@ -994,6 +994,15 @@ class ComplaintWorkflowService:
                     metadata={"communication_id": str(saved.id), "visibility": "staff_only"},
                 )
             )
+        if self._realtime is not None:
+            # Staff only, and without the text: the citizen must not learn that a note exists.
+            await self._realtime.publish(
+                event_type="complaint.note_added",
+                complaint_id=cleaned,
+                department_code=routed_department_code_for(record, decs),
+                target_roles=(Role.OFFICER, Role.SUPERVISOR, Role.ADMIN),
+                payload={"complaint_id": cleaned},
+            )
         return saved
 
     async def request_clarification(
@@ -1663,6 +1672,15 @@ class ComplaintWorkflowService:
             all_matches = [r for r in all_matches if r.complaint_id == actor.scoped_complaint_id]
         all_matches.sort(key=lambda item: item.created_at, reverse=True)
         return tuple(all_matches[offset : offset + limit])
+
+    async def is_protected(self, complaint_id: str) -> bool:
+        """Return True when staff views must hide the story and place of a complaint."""
+        if self._policy_repo is None:
+            return True
+        decisions = await self._policy_repo.list_decisions_for_complaints([complaint_id])
+        return any(
+            d.sensitive or d.identity_hiding_required for d in decisions.get(complaint_id, ())
+        )
 
     async def get_citizen_complaint_detail(
         self,

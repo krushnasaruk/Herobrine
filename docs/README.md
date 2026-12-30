@@ -4,6 +4,7 @@ For a fresh coding session, start at [implementation/START_HERE.md](implementati
 
 | Document | Read it for |
 |---|---|
+| [PROJECT_REPORT.md](PROJECT_REPORT.md) | Everything built so far, test results, open gaps |
 | [PRD.md](PRD.md) | What we build, for whom, and what is done or planned |
 | [TRD.md](TRD.md) | Stack, API, data loading, quality requirements |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, flows, trust boundaries |

@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.ai.action_planner import ActionPlanner
+from app.ai.orchestration.post_submission import (
+    PostSubmissionServices,
+    PostSubmissionWorkflow,
+)
+from app.ai.proof_decoder import IncidentProofDecoder
 from app.ai.providers.base import AIModelProvider
 from app.ai.providers.factory import build_ai_provider
+from app.ai.resolution_draft import ResolutionDraftService
 from app.ai.services.ai_triage_service import AITriageService
+from app.ai.stt import build_stt_provider
+from app.ai.tools import AgentToolRegistry
 from app.channels.intake_service import UnifiedChannelIntakeService
 from app.channels.telegram.adapter import PTBBotReplySender, TelegramBotAdapter
 from app.channels.telegram.conversation import ConversationStore, InMemoryConversationStore
@@ -35,8 +44,13 @@ from app.embeddings.providers.factory import build_embedding_provider
 from app.embeddings.services.embedding_service import EmbeddingService
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.historical.services.import_service import HistoricalImportService
+from app.historical.services.incident_grouping import AutomaticIncidentGrouping
 from app.historical.services.incident_service import IncidentService
 from app.historical.services.retrieval_service import HistoricalRetrievalService
+from app.infrastructure.agent_job_repository import (
+    InMemoryAgentJobRepository,
+    PostgreSQLAgentJobRepository,
+)
 from app.infrastructure.audit import InMemoryAuditSink
 from app.infrastructure.auth import build_auth_verifier
 from app.infrastructure.clock import SharedDemoClock, SystemClock
@@ -46,6 +60,10 @@ from app.infrastructure.complaint_repository import (
 )
 from app.infrastructure.hierarchy_repository import InMemoryHierarchyRepository
 from app.infrastructure.historical_repository import InMemoryHistoricalRepository
+from app.infrastructure.incident_proof_repository import (
+    InMemoryIncidentProofRepository,
+    PostgreSQLIncidentProofRepository,
+)
 from app.infrastructure.master_data_repository import InMemoryMasterDataRepository
 from app.infrastructure.observability import LangfuseCompatibleTracer, NoOpObservabilityTracer
 from app.infrastructure.phase8_repository import (
@@ -81,6 +99,12 @@ from app.infrastructure.telemetry_repository import (
     InMemoryTelemetryRepository,
     PostgreSQLTelemetryRepository,
 )
+from app.infrastructure.work_order_repository import (
+    InMemoryWorkOrderRepository,
+    PostgreSQLWorkOrderRepository,
+    SimulatedWebhookDispatcher,
+)
+from app.interfaces.agent_jobs import AgentJobRepository
 from app.interfaces.audit import AuditSink
 from app.interfaces.auth import AuthVerifier
 from app.interfaces.clock import Clock
@@ -88,6 +112,7 @@ from app.interfaces.complaint import CategoryRepository, ComplaintRepository
 from app.interfaces.database import DatabaseProbe
 from app.interfaces.hierarchy import HierarchyRepository
 from app.interfaces.historical import HistoricalRepository
+from app.interfaces.incident_proofs import IncidentProofRepository
 from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.observability import ObservabilityTracer
 from app.interfaces.phase8 import (
@@ -100,6 +125,7 @@ from app.interfaces.phase8 import (
 from app.interfaces.policy import PolicyRepository
 from app.interfaces.prediction import PredictionRepository
 from app.interfaces.telemetry import TelemetryRepository
+from app.interfaces.work_orders import WebhookDispatcher, WorkOrderRepository
 from app.models.enums import Channel, Environment, NotificationChannel
 from app.notifications.channels import (
     EmailNotificationSender,
@@ -120,10 +146,12 @@ from app.services.authorization_service import HierarchicalAuthorizationService
 from app.services.complaint_escalation import ComplaintEscalation
 from app.services.complaint_service import ComplaintService, resolve_category_catalogue
 from app.services.complaint_workflow_service import ComplaintWorkflowService
+from app.services.incident_proof_service import IncidentProofService
 from app.services.master_data_service import MasterDataService
 from app.services.observability_service import ObservabilityService
 from app.services.policy_service import PolicyService
 from app.services.routing_service import JurisdictionRoutingService
+from app.services.work_order_service import WorkOrderService
 from app.services.work_order_workflow import WorkOrderWorkflow
 
 
@@ -152,6 +180,7 @@ class ServiceContainer:
     policy_repository: PolicyRepository
     historical_repository: HistoricalRepository
     prediction_repository: PredictionRepository
+    agent_job_repository: AgentJobRepository
     ai_provider: AIModelProvider
     embedding_provider: EmbeddingProvider
     embedding_service: EmbeddingService
@@ -167,6 +196,10 @@ class ServiceContainer:
     recurrence_prediction_service: RecurrencePredictionService
     prioritization_service: PrioritizationService
     ai_triage_service: AITriageService
+    work_order_service: WorkOrderService
+    agent_tools: AgentToolRegistry
+    post_submission_workflow: PostSubmissionWorkflow
+    resolution_draft_service: ResolutionDraftService
     realtime_broker: RealtimeEventBroker
     telemetry_repository: TelemetryRepository
     observability_service: ObservabilityService
@@ -185,11 +218,111 @@ class ServiceContainer:
     web_conversation_store: ConversationStore | None = None
     verified_whatsapp_drafts: VerifiedWhatsAppDrafts | None = None
     work_order_workflow: WorkOrderWorkflow | None = None
+    incident_proof_repository: IncidentProofRepository | None = None
+    incident_proof_service: IncidentProofService | None = None
 
     async def aclose(self) -> None:
         """Release managed database connection pools on shutdown."""
         if self.database_manager is not None:
             await self.database_manager.dispose()
+
+
+@dataclass(frozen=True, slots=True)
+class AgentServices:
+    """The post-submission agents, all sharing the one configured AI provider."""
+
+    work_orders: WorkOrderService
+    tools: AgentToolRegistry
+    workflow: PostSubmissionWorkflow
+    resolution_drafts: ResolutionDraftService
+
+
+def build_agent_services(
+    *,
+    settings: Settings,
+    clock: Clock,
+    transaction_manager: TransactionManager,
+    agent_job_repository: AgentJobRepository,
+    work_order_repository: WorkOrderRepository,
+    complaint_repository: ComplaintRepository,
+    policy_repository: PolicyRepository,
+    historical_repository: HistoricalRepository,
+    master_data_repository: MasterDataRepository,
+    policy_service: PolicyService,
+    ai_triage_service: AITriageService,
+    duplicate_detection_service: DuplicateDetectionService,
+    incident_service: IncidentService,
+    sla_prediction_service: SLAPredictionService,
+    recurrence_prediction_service: RecurrencePredictionService,
+    prioritization_service: PrioritizationService,
+    historical_retrieval_service: HistoricalRetrievalService,
+    notification_service: UnifiedNotificationService,
+    observability_service: ObservabilityService,
+    ai_provider: AIModelProvider,
+    audit_sink: AuditSink,
+    realtime_broker: RealtimeEventBroker,
+    webhook_dispatcher: WebhookDispatcher | None = None,
+    work_tasks: WorkOrderWorkflow | None = None,
+    proof_service: IncidentProofService | None = None,
+) -> AgentServices:
+    """Connect the agents to services that already exist; tests use the same wiring."""
+    work_orders = WorkOrderService(
+        repository=work_order_repository,
+        dispatcher=webhook_dispatcher or SimulatedWebhookDispatcher(),
+        master_repo=master_data_repository,
+        audit_sink=audit_sink,
+        clock=clock,
+        transaction_manager=transaction_manager,
+        realtime_broker=realtime_broker,
+        workflow=work_tasks,
+        policy_service=policy_service,
+    )
+    tools = AgentToolRegistry(
+        complaint_repo=complaint_repository,
+        policy_repo=policy_repository,
+        work_order_service=work_orders,
+        prioritization_service=prioritization_service,
+        notification_service=notification_service,
+        audit_sink=audit_sink,
+        clock=clock,
+    )
+    workflow = PostSubmissionWorkflow(
+        PostSubmissionServices(
+            settings=settings,
+            clock=clock,
+            transaction_manager=transaction_manager,
+            jobs=agent_job_repository,
+            complaint_repo=complaint_repository,
+            policy_repo=policy_repository,
+            historical_repo=historical_repository,
+            policy_service=policy_service,
+            triage_service=ai_triage_service,
+            duplicate_service=duplicate_detection_service,
+            grouping=AutomaticIncidentGrouping(
+                historical_repo=historical_repository,
+                complaint_repo=complaint_repository,
+                incident_service=incident_service,
+                min_semantic=settings.duplicate_auto_group_min_semantic,
+                transaction_manager=transaction_manager,
+            ),
+            sla_service=sla_prediction_service,
+            recurrence_service=recurrence_prediction_service,
+            prioritization_service=prioritization_service,
+            retrieval_service=historical_retrieval_service,
+            work_order_service=work_orders,
+            planner=ActionPlanner(provider=ai_provider, settings=settings),
+            tools=tools,
+            audit_sink=audit_sink,
+            observability=observability_service,
+            proof_service=proof_service,
+        )
+    )
+    return AgentServices(
+        work_orders=work_orders,
+        tools=tools,
+        workflow=workflow,
+        resolution_drafts=ResolutionDraftService(provider=ai_provider, settings=settings),
+    )
 
 
 def _build_whatsapp_transport(settings: Settings) -> WhatsAppCloudTransport | None:
@@ -287,6 +420,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
     web_conversation_store: ConversationStore
     voice_conversation_store: ConversationStore
     telemetry_repository: TelemetryRepository
+    agent_job_repository: AgentJobRepository
+    work_order_repository: WorkOrderRepository
+    incident_proof_repository: IncidentProofRepository
     schema_dimensions: int
 
     if backend == "postgres":
@@ -310,6 +446,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         )
         prediction_repository = PostgreSQLPredictionRepository(database_manager)
         telemetry_repository = PostgreSQLTelemetryRepository(database_manager)
+        agent_job_repository = PostgreSQLAgentJobRepository(database_manager)
+        work_order_repository = PostgreSQLWorkOrderRepository(database_manager)
+        incident_proof_repository = PostgreSQLIncidentProofRepository(database_manager)
         conversation_store = PostgreSQLConversationStore(
             database_manager,
             channel=Channel.TELEGRAM,
@@ -362,6 +501,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         web_conversation_store = InMemoryConversationStore()
         voice_conversation_store = InMemoryConversationStore()
         telemetry_repository = InMemoryTelemetryRepository()
+        agent_job_repository = InMemoryAgentJobRepository()
+        work_order_repository = InMemoryWorkOrderRepository()
+        incident_proof_repository = InMemoryIncidentProofRepository()
         schema_dimensions = settings.embedding_dimensions
 
     observability_tracer: ObservabilityTracer = (
@@ -473,6 +615,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         settings=settings,
         complaint_repo=complaint_repository,
         tracer=observability_tracer,
+        master_repo=master_data_repository,
     )
     duplicate_detection_service = DuplicateDetectionService(
         complaint_repo=complaint_repository,
@@ -482,6 +625,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         clock=clock,
         settings=settings,
         tracer=observability_tracer,
+        master_repo=master_data_repository,
     )
     incident_service = IncidentService(
         historical_repo=historical_repository,
@@ -546,8 +690,9 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         realtime_broker=realtime_broker,
         observability_service=observability_service,
         duplicate_service=duplicate_detection_service,
+        agent_jobs=agent_job_repository,
     )
-    work_order_workflow = WorkOrderWorkflow(database_manager, clock) if database_manager else None
+    work_tasks = WorkOrderWorkflow(database_manager, clock) if database_manager else None
     complaint_workflow_service = ComplaintWorkflowService(
         complaint_repository=complaint_repository,
         communication_repository=communication_repository,
@@ -564,7 +709,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         transaction_manager=transaction_manager,
-        work_tasks=work_order_workflow,
+        work_tasks=work_tasks,
         policy_service=policy_service,
         escalation=(
             ComplaintEscalation(
@@ -583,6 +728,51 @@ def build_default_container(settings: Settings) -> ServiceContainer:
             PostgreSQLExecutionRepository(database_manager) if database_manager else None
         ),
     )
+    stt_provider = build_stt_provider(settings)
+    proof_decoder = IncidentProofDecoder(
+        ai_provider=ai_provider,
+        stt_provider=stt_provider,
+        settings=settings,
+    )
+    incident_proof_service = IncidentProofService(
+        proof_repo=incident_proof_repository,
+        complaint_repo=complaint_repository,
+        workflow_service=complaint_workflow_service,
+        work_order_repo=work_order_repository,
+        decoder=proof_decoder,
+        audit_sink=audit_sink,
+        observability_service=observability_service,
+        realtime_broker=realtime_broker,
+        transaction_manager=transaction_manager,
+        clock=clock,
+        settings=settings,
+    )
+    agents = build_agent_services(
+        settings=settings,
+        clock=clock,
+        transaction_manager=transaction_manager,
+        agent_job_repository=agent_job_repository,
+        work_order_repository=work_order_repository,
+        complaint_repository=complaint_repository,
+        policy_repository=policy_repository,
+        historical_repository=historical_repository,
+        master_data_repository=master_data_repository,
+        policy_service=policy_service,
+        ai_triage_service=ai_triage_service,
+        duplicate_detection_service=duplicate_detection_service,
+        incident_service=incident_service,
+        sla_prediction_service=sla_prediction_service,
+        recurrence_prediction_service=recurrence_prediction_service,
+        prioritization_service=prioritization_service,
+        historical_retrieval_service=historical_retrieval_service,
+        notification_service=notification_service,
+        observability_service=observability_service,
+        ai_provider=ai_provider,
+        audit_sink=audit_sink,
+        realtime_broker=realtime_broker,
+        work_tasks=work_tasks,
+        proof_service=incident_proof_service,
+    )
     intake_service = UnifiedChannelIntakeService(
         complaint_service=complaint_service,
         clock=clock,
@@ -597,6 +787,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         settings=settings,
         ai_triage_service=ai_triage_service,
         intake_service=intake_service,
+        proof_service=incident_proof_service,
     )
     telegram_reply_sender = (
         PTBBotReplySender(bot_token=settings.telegram_bot_token)
@@ -612,10 +803,14 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         bot_token=settings.telegram_bot_token,
         reply_sender=telegram_reply_sender,
         settings=settings,
+        stt_provider=stt_provider,
+        event_repository=webhook_event_repository,
+        clock=clock,
     )
     verified_whatsapp_drafts = (
         VerifiedWhatsAppDrafts(database_manager, clock, complaint_service)
-        if database_manager and settings.whatsapp_evidence_origin else None
+        if database_manager and settings.whatsapp_evidence_origin
+        else None
     )
     whatsapp_handler = WhatsAppUpdateHandler(
         intake_service=intake_service,
@@ -659,6 +854,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         policy_repository=policy_repository,
         historical_repository=historical_repository,
         prediction_repository=prediction_repository,
+        agent_job_repository=agent_job_repository,
         ai_provider=ai_provider,
         embedding_provider=embedding_provider,
         embedding_service=embedding_service,
@@ -674,6 +870,10 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         recurrence_prediction_service=recurrence_prediction_service,
         prioritization_service=prioritization_service,
         ai_triage_service=ai_triage_service,
+        work_order_service=agents.work_orders,
+        agent_tools=agents.tools,
+        post_submission_workflow=agents.workflow,
+        resolution_draft_service=agents.resolution_drafts,
         realtime_broker=realtime_broker,
         telemetry_repository=telemetry_repository,
         observability_service=observability_service,
@@ -691,5 +891,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
         whatsapp_adapter=whatsapp_adapter,
         voice_handler=voice_handler,
         verified_whatsapp_drafts=verified_whatsapp_drafts,
-        work_order_workflow=work_order_workflow,
+        work_order_workflow=work_tasks,
+        incident_proof_repository=incident_proof_repository,
+        incident_proof_service=incident_proof_service,
     )

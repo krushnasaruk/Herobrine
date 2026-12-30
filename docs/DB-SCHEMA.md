@@ -1,6 +1,6 @@
 # Database Schema
 
-PostgreSQL 16 or newer with `pgvector`, hosted on Supabase. Change the schema only through Alembic, not the Supabase dashboard. Migrations are in `backend/alembic/versions/`, `0001` to `0017`. Never edit an applied migration; add a new one. This page describes the schema after `0009`, plus `0016` and `0017`.
+PostgreSQL 16 or newer with `pgvector`, hosted on Supabase. Change the schema only through Alembic, not the Supabase dashboard. Migrations are in `backend/alembic/versions/`, `0001` to `0027`. Never edit an applied migration; add a new one. This page describes the schema after `0009`, plus the voice, citizen app and agent changes. The rest is in `ARCH.md` section 8.
 
 ## 1. Relations
 
@@ -110,16 +110,13 @@ The history file has no Devanagari text, so search with Hindi or Marathi complai
 
 `complaints.is_public` is false by default, so older complaints stay private.
 
-## 8. Planned additive migrations
+## 8. Agent runtime
 
-| Change | For |
+| Change | Purpose |
 |---|---|
-| `complaints.sentiment`, `severity`, `affected_population` | Officer view and priority |
-| `complaints.taluka` | Filters and hotspot map |
-| `work_orders` | Mock work orders |
-| `webhook_deliveries` | Outgoing webhook attempts and results |
-
-Column names may change when the work starts.
+| `agent_jobs` (`0016_agent_jobs_and_staging`) | One durable job for each saved complaint, with lease, attempts and checkpoint |
+| `embedding_staging` (same migration) | New vectors wait here until all are ready; replaced ones stay for a rollback |
+| `complaints.ai_summary` (`0017_complaint_ai_summary`) | The model's summary. Staff only, may be empty, hidden for protected cases |
 
 ## 9. Rules for changes
 
@@ -128,4 +125,4 @@ Column names may change when the work starts.
 3. No raw personal data in audit, trace or prediction tables.
 4. Test the migration up and down on an empty database (`tests/integration/test_migrations.py`).
 
-Two lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, and `0016_resolution_review` to `0023_incident_community`. `0024_merge_heads` joins them and changes no table. It is the only head.
+Three lines start from `0015`: `0016_voice_channel` with `0017_citizen_community`, `0016_resolution_review` to `0023_incident_community`, and the two agent migrations above. `0024_merge_heads` and `0025_merge_agent_heads` join them and change no table. `0026_citizen_incident_proofs` adds `complaint_incident_proofs`: a citizen's photo, video or voice proof, its hash and the model's reading. `0027_proof_constraint_names` renames its checks and is the only head.

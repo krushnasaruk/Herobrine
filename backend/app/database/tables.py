@@ -120,6 +120,7 @@ complaints_table = Table(
     Column("sentiment_analyzed_at", DateTime(timezone=True), nullable=True),
     # Shown to neighbours in the area feed, unless a policy decision marks it sensitive.
     Column("is_public", Boolean, nullable=False, server_default=text("false")),
+    Column("ai_summary", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("complaint_id", name="uq_complaints_complaint_id"),
@@ -1987,4 +1988,122 @@ Index(
     "ix_community_incident",
     incident_community_interactions_table.c.incident_id,
     incident_community_interactions_table.c.kind,
+)
+
+# --- Agent runtime: durable post-submission jobs and staged re-embedding ---
+
+agent_jobs_table = Table(
+    "agent_jobs",
+    metadata,
+    Column("job_id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
+    Column("job_type", String(64), nullable=False),
+    Column(
+        "complaint_id",
+        String(16),
+        ForeignKey(
+            "complaints.complaint_id", name="fk_agent_jobs_complaint_id", ondelete="CASCADE"
+        ),
+        nullable=False,
+    ),
+    Column("idempotency_key", String(160), nullable=False),
+    Column("status", String(16), nullable=False, server_default=text("'pending'")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("max_attempts", Integer, nullable=False, server_default=text("5")),
+    Column("run_after", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("lease_token", PGUUID(as_uuid=True), nullable=True),
+    Column("lease_expires_at", DateTime(timezone=True), nullable=True),
+    Column("checkpoint", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("correlation_id", String(64), nullable=True),
+    Column("last_error_code", String(64), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("completed_at", DateTime(timezone=True), nullable=True),
+    UniqueConstraint("idempotency_key", name="uq_agent_jobs_idempotency_key"),
+    CheckConstraint(
+        "status IN ('pending', 'running', 'succeeded', 'failed')", name="valid_agent_job_status"
+    ),
+    CheckConstraint("attempts >= 0 AND max_attempts >= 1", name="valid_agent_job_attempts"),
+)
+
+Index("ix_agent_jobs_due", agent_jobs_table.c.status, agent_jobs_table.c.run_after)
+Index("ix_agent_jobs_complaint", agent_jobs_table.c.complaint_id)
+
+embedding_staging_table = Table(
+    "embedding_staging",
+    metadata,
+    Column("id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
+    Column("target_kind", String(16), nullable=False),
+    Column("target_id", String(64), nullable=False),
+    Column("embedding", Vector(PGVECTOR_EMBEDDING_DIMENSIONS), nullable=False),
+    Column("embedding_model", String(128), nullable=False),
+    Column("embedding_dimensions", Integer, nullable=False),
+    Column("content_hash", String(64), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint(
+        "target_kind", "target_id", "embedding_model", name="uq_embedding_staging_target_model"
+    ),
+    CheckConstraint(
+        "target_kind IN ('historical', 'complaint')", name="valid_staging_target_kind"
+    ),
+    CheckConstraint(
+        f"embedding_dimensions = {PGVECTOR_EMBEDDING_DIMENSIONS}", name="valid_staging_dimensions"
+    ),
+)
+
+complaint_incident_proofs_table = Table(
+    "complaint_incident_proofs",
+    metadata,
+    Column("proof_id", PGUUID(as_uuid=True), primary_key=True, default=uuid4),
+    Column(
+        "complaint_id",
+        String(16),
+        ForeignKey(
+            "complaints.complaint_id",
+            name="fk_incident_proofs_complaint_id",
+            ondelete="CASCADE",
+        ),
+        nullable=True,
+    ),
+    Column("draft_session_key", String(160), nullable=True),
+    Column("originating_channel", String(32), nullable=False),
+    Column("uploader_ref", String(128), nullable=False),
+    Column("external_file_id", String(255), nullable=True),
+    Column("media_kind", String(16), nullable=False),
+    Column("filename", String(160), nullable=False),
+    Column("media_type", String(64), nullable=False),
+    Column("byte_count", Integer, nullable=False),
+    Column("sha256", String(64), nullable=False),
+    Column("caption", Text, nullable=True),
+    Column("decode_status", String(32), nullable=False, server_default="pending"),
+    Column("decoded_analysis", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("preview_jpeg", LargeBinary, nullable=True),
+    Column("content", LargeBinary, nullable=False),
+    Column("uploaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("decoded_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(
+        "complaint_id IS NOT NULL OR draft_session_key IS NOT NULL",
+        name="owner_anchor",
+    ),
+    CheckConstraint(
+        "media_kind IN ('photo', 'video', 'audio')",
+        name="media_kind",
+    ),
+    CheckConstraint(
+        "decode_status IN ('pending', 'decoded', 'partial', 'failed')",
+        name="decode_status",
+    ),
+    CheckConstraint(
+        "octet_length(content) BETWEEN 1 AND 15728640",
+        name="content_size",
+    ),
+)
+Index(
+    "ix_incident_proofs_complaint_uploaded",
+    complaint_incident_proofs_table.c.complaint_id,
+    complaint_incident_proofs_table.c.uploaded_at,
+)
+Index(
+    "ix_incident_proofs_draft_key",
+    complaint_incident_proofs_table.c.draft_session_key,
+    complaint_incident_proofs_table.c.uploaded_at,
 )

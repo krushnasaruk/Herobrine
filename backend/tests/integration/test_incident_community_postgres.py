@@ -38,6 +38,15 @@ def _community_headers(user_ref: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+_DEPARTMENT = {
+    "department_code": "d001",
+    "department_name": "Synthetic Works",
+    "jurisdiction": "Nanded",
+    "priority": 1,
+    "is_primary": True,
+}
+
+
 def _policy_decision_row(
     *,
     complaint_id: str,
@@ -53,15 +62,13 @@ def _policy_decision_row(
         "confidence_input": 0.9,
         "confidence_threshold": 0.8,
         "sla_days": 5,
-        "department_candidates": ["d001"],
-        "selected_department": {"department_code": "d001"},
+        "department_candidates": [_DEPARTMENT],
+        "selected_department": _DEPARTMENT,
         "requires_human_review": sensitive,
         "identity_hiding_required": sensitive,
         "sensitive": sensitive,
         "auto_resolution_allowed": False,
-        "permitted_actions": (
-            ["request_human_review"] if sensitive else ["route_to_department"]
-        ),
+        "permitted_actions": ["request_human_review"] if sensitive else ["route_to_department"],
         "blocked_actions": ["auto_reject_complaint"],
         "decision_reasons": ["sensitive_category"] if sensitive else ["routine_category"],
         "requested_by_actor_id": "com01-seed",
@@ -106,6 +113,7 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
                     effective_at=now,
                     created_at=now,
                     created_by="com01-seed",
+                    # The app already activated its own version, and only one may be active.
                     is_active=False,
                 )
                 .on_conflict_do_nothing(index_elements=["version"])
@@ -219,13 +227,12 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
 
     # Anonymous user and ordinary non-WhatsApp citizen token cannot interact.
     interact_url = f"/api/v1/community/incidents/{inc_public}/interactions"
-    assert (
-        client.post(interact_url, json={"kind": "vote", "active": True}).status_code == 403
-    )
+    assert client.post(interact_url, json={"kind": "vote", "active": True}).status_code == 403
     plain_citizen = _headers("com01-plain", Role.STUDENT)
     assert (
-        client.post(interact_url, headers=plain_citizen, json={"kind": "vote", "active": True})
-        .status_code
+        client.post(
+            interact_url, headers=plain_citizen, json={"kind": "vote", "active": True}
+        ).status_code
         == 403
     )
 
@@ -346,9 +353,7 @@ def test_community_feed_interactions_moderation_and_sibling_privacy(
     async def verify_db_state() -> tuple[str, str | None, int]:
         async with db.session_scope() as (session, _):
             comp_status = await session.scalar(
-                select(complaints_table.c.status).where(
-                    complaints_table.c.complaint_id == cid_pub
-                )
+                select(complaints_table.c.status).where(complaints_table.c.complaint_id == cid_pub)
             )
             follow_state = await session.scalar(
                 select(incident_community_interactions_table.c.state).where(

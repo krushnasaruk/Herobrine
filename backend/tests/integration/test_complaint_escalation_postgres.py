@@ -204,13 +204,37 @@ def test_dispute_and_deadline_advance_to_scoped_owners_once(
     assert sorted(row["recipient_user_ref"] for row in notifications) == sorted(
         [supervisor, senior]
     )
-    renewed = create_signed_token(
-        actor_id="synthetic-escalation-citizen",
-        role=Role.STUDENT,
-        signing_secret=_TEST_SIGNING_SECRET,
-        now=container.clock.now_utc(),
-    )
-    fetched = client.get(citizen_path, headers={"Authorization": f"Bearer {renewed}"})
+
+    def renewed(actor_id: str, role: Role, department: str | None = None) -> dict[str, str]:
+        token = create_signed_token(
+            actor_id=actor_id,
+            role=role,
+            signing_secret=_TEST_SIGNING_SECRET,
+            department_code=department,
+            now=container.clock.now_utc(),
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    # Staff see who holds the case; the citizen sees the steps but no staff identity.
+    fresh = renewed("synthetic-escalation-citizen", Role.STUDENT)
+    staff_view = f"/api/v1/staff/complaints/{cid}/escalations"
+    seen_by_staff = client.get(staff_view, headers=renewed(supervisor, Role.SUPERVISOR, "d001"))
+    assert seen_by_staff.is_success, seen_by_staff.text
+    assert [row["owner_id"] for row in seen_by_staff.json()["items"]] == [supervisor, senior]
+    outsider = renewed("other-supervisor", Role.SUPERVISOR, "d999")
+    assert client.get(staff_view, headers=outsider).status_code == 403
+    assert client.get(staff_view, headers=fresh).status_code == 403
+    seen_by_citizen = client.get(f"{citizen_path}/escalations", headers=fresh)
+    assert seen_by_citizen.is_success, seen_by_citizen.text
+    assert [row["trigger_reason"] for row in seen_by_citizen.json()["items"]] == [
+        "citizen_dispute",
+        "deadline_missed",
+    ]
+    assert not any(name in seen_by_citizen.text for name in (supervisor, senior, duty))
+    stranger = renewed("another-citizen", Role.STUDENT)
+    assert client.get(f"{citizen_path}/escalations", headers=stranger).status_code == 403
+
+    fetched = client.get(citizen_path, headers=fresh)
     assert fetched.is_success, fetched.text
     remaining = fetched.json()
     assert remaining["complaint_id"] == cid
@@ -218,9 +242,7 @@ def test_dispute_and_deadline_advance_to_scoped_owners_once(
     assert remaining["status"] == "reopened"
 
     # SLA-02: Citizen escalations endpoint hides private staff identities.
-    cit_esc = client.get(
-        f"{citizen_path}/escalations", headers={"Authorization": f"Bearer {renewed}"}
-    )
+    cit_esc = client.get(f"{citizen_path}/escalations", headers=fresh)
     assert cit_esc.is_success, cit_esc.text
     assert len(cit_esc.json()["items"]) == 2
     assert supervisor not in cit_esc.text
