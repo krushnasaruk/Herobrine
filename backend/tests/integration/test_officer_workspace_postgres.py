@@ -117,6 +117,11 @@ async def _solve(api: Api, case: str) -> None:
 async def test_a_citizen_report_reaches_everyone_responsible_and_nobody_else(pg_uri: str) -> None:
     async with district(pg_uri) as api:
         case = await api.reported(await api.citizen("tal-loha"))
+        # Officers see a complaint when the agents have checked it.
+        assert case not in {c["complaint_id"] for c in await _get(api, "/staff/workspace", ROADS)}
+        await api.container.post_submission_workflow.run_due()
+        filing = await _get(api, "/staff/filing", COLLECTOR_LOGIN)
+        assert case in {item["complaint_id"] for item in filing["items"]}
         for headers in (ROADS, ROADS_HEAD):
             for path in ("/staff/complaints?limit=200", "/staff/workspace"):
                 answer = await _get(api, path, headers)

@@ -411,6 +411,7 @@ async def test_postgres_department_queue_uses_intake_decision_then_assignment(
         supervisor = ActorContext(actor_id="SUP-1", role=Role.SUPERVISOR, department_code="d001")
         await workflow.assign_complaint(supervisor, complaint_id=road, department_code="d002")
         assert await queue("d002") == {water, road}
+        await container.post_submission_workflow.run_due()
         officer = ActorContext(actor_id="OFF-W", role=Role.OFFICER, department_code="d002")
         assert len(await workflow.list_staff_complaints(officer)) == 2
         assert (await workflow.get_dashboard_summary(officer)).total_complaints == 2

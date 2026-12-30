@@ -43,8 +43,10 @@ const SENIOR_NAV = [
   { href: "/dashboard/district", label: "District" },
   { href: "/dashboard/team", label: "Team" },
 ];
+const FILING = { href: "/dashboard/filing", label: "Currently filing" };
 const ADMIN_NAV = [
   { href: "/dashboard/admin", label: "Admin" },
+  FILING,
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
 const NAV: Record<Role, Array<{ href: string; label: string }>> = {
@@ -53,7 +55,7 @@ const NAV: Record<Role, Array<{ href: string; label: string }>> = {
   supervisor: SUPERVISOR_NAV,
   admin: ADMIN_NAV,
   authority_head: SENIOR_NAV,
-  collector: SENIOR_NAV,
+  collector: [SENIOR_NAV[0], FILING, ...SENIOR_NAV.slice(1)],
 };
 
 interface AppShellProps {
