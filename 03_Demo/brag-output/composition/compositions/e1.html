@@ -1,0 +1,58 @@
+<template>
+<style>
+#e1-h{left:160px;top:270px}
+#e1-live{left:990px;top:150px;width:760px;height:236px;border-radius:18px;background:#17191d;color:#fff}
+#e1-live .l{position:absolute;left:74px;top:30px;font-size:23px;font-weight:700}
+#e1-live .v{position:absolute;left:34px;top:76px;font-size:140px;line-height:1;font-weight:700;letter-spacing:-.05em}
+#e1-live .m{position:absolute;left:270px;top:112px;font-size:25px;line-height:1.45}
+#e1-ch{left:990px;top:404px;width:760px;height:246px}
+#e1-ch h3{position:absolute;left:32px;top:20px;font-size:25px;letter-spacing:-.02em}
+.e1-row{position:absolute;left:32px;right:32px;height:84px;border-top:2px solid #e5e7eb;display:flex;align-items:center;font-size:25px}
+.e1-row>span:first-child{width:320px;font-weight:700;line-height:1.2}
+.e1-row small{display:block;font-size:22px;font-weight:400;color:#5d636c}
+.e1-row del{color:#5d636c;margin-right:14px}
+.e1-row ins{text-decoration:none;font-weight:700;background:#eaf0ff;border-radius:8px;padding:6px 14px}
+#e1-case{left:990px;top:668px;width:760px;height:78px;border-color:#2457c5}
+#e1-case b{position:absolute;left:74px;top:22px;font-size:25px}
+#e1-case span{position:absolute;right:30px;top:23px;font-size:23px;color:#1f7a4d;font-weight:700}
+</style>
+<div id="root" data-composition-id="e1" data-width="1920" data-height="1080">
+<div class="stage" id="e1-stage" style="background:#f0f1f3">
+  <div class="cam" id="e1-cam" data-layout-allow-overflow>
+    <h2 class="h" id="e1-h"><span class="q">What if</span><br />the rules<br />change<br />mid-case?</h2>
+    <div class="abs" id="e1-live">
+      <p class="l">Live. This page follows every change by itself.</p>
+      <p class="v" id="e1-v2">V2</p><p class="v" id="e1-v3">V3</p>
+      <p class="m" id="e1-m2">In force<br />40 types of problem, 28 departments</p>
+      <p class="m" id="e1-m3">In force, no restart<br />50 types of problem, 28 departments</p>
+    </div>
+    <div class="panel" id="e1-ch"><h3>What changed since V2</h3>
+      <p class="e1-row" id="e1-r1" style="top:68px"><span>Potholes<small>Deadline</small></span><del>4 days</del><ins>2 days</ins></p>
+      <p class="e1-row" id="e1-r2" style="top:154px"><span>Potholes<small>New question</small></span><ins>Is access blocked?</ins></p>
+    </div>
+    <div class="panel" id="e1-case"><b>HF-2026-7KQ4WMXP</b><span>Same number, same first date</span></div>
+  </div>
+  <p class="code" id="e1-code"><b>parse_policy_bundle()</b>All 24,000 supplied cases match</p>
+</div>
+</div>
+<script>
+(() => {
+const T = 7.7, a = (t) => t - T, F = window.FX, C = F.CAMS, tl = gsap.timeline({ paused: true });
+tl.fromTo("#e1-stage", { x: 1920 }, { x: 0, duration: .5, ease: "power3.inOut" }, a(7.78));
+F.words(tl, document.querySelector("#e1-h"), a(8.05), .06);
+tl.fromTo("#e1-cam", C.full, { ...C.e1, duration: .7, ease: "power2.inOut" }, a(9.9));
+F.out(tl, "#e1-h", a(9.95), .3);
+// The flip
+tl.fromTo("#e1-v2", { y: 0, opacity: 1 }, { y: -60, opacity: 0, duration: .22, ease: "power3.in" }, a(10.8));
+tl.fromTo("#e1-m2", { opacity: 1 }, { opacity: 0, duration: .15 }, a(10.8));
+tl.fromTo("#e1-v3", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: .5, ease: "expo.out" }, a(11.0));
+tl.fromTo("#e1-m3", { opacity: 0 }, { opacity: 1, duration: .2 }, a(11.0));
+tl.fromTo("#e1-ch", { opacity: .35 }, { opacity: 1, duration: .25 }, a(11.2));
+[["#e1-r1", 11.35], ["#e1-r2", 11.85]].forEach(([r, t]) => tl.fromTo(r, { opacity: 0, x: 40 }, { opacity: 1, x: 0, duration: .4, ease: "power4.out" }, a(t)));
+tl.fromTo("#e1-case span", { opacity: 0 }, { opacity: 1, duration: .25 }, a(12.45));
+tl.fromTo("#e1-case", { backgroundColor: "#ffffff" }, { backgroundColor: "#eaf0ff", duration: .3 }, a(12.4));
+F.code(tl, "#e1-code", a(12.0));
+window.__timelines["e1"] = tl;
+})();
+</script>
+</template>

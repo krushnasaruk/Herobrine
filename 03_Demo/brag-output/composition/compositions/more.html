@@ -1,0 +1,36 @@
+<template>
+<style>
+#more-stage{background:#2457c5;color:#fff}
+.more-r{position:absolute;left:160px;width:1600px;height:146px;border-bottom:2px solid #6f92de}
+.more-r b{position:absolute;left:100px;top:16px;width:300px;font-size:116px;line-height:1;letter-spacing:-.055em}
+.more-r p{position:absolute;left:400px;top:42px;font-size:54px;line-height:1.15;font-weight:700;letter-spacing:-.035em;white-space:nowrap}
+.more-r p span{font-weight:400;letter-spacing:-.02em}
+</style>
+<div id="root" data-composition-id="more" data-width="1920" data-height="1080">
+<div class="stage" id="more-stage"><div class="abs" id="more-list" style="inset:0">
+  <div class="more-r" style="top:130px"><b>3</b><p>languages: <span style="font-family:'Noto Sans Devanagari';font-weight:700">मराठी, हिन्दी,</span> English</p></div>
+  <div class="more-r" style="top:290px"><b>6</b><p>agents suggest. The rules decide.</p></div>
+  <div class="more-r" style="top:450px"><b>5</b><p>sensitive topics always go to a person</p></div>
+  <div class="more-r" style="top:610px"><b>1</b><p>public trace, without private details</p></div>
+  <div class="more-r" style="top:770px;border:0"><b>701</b><p>backend tests on GitHub</p></div>
+</div></div>
+</div>
+<script>
+(() => {
+const T = 49.8, a = (t) => t - T, tl = gsap.timeline({ paused: true });
+tl.fromTo("#more-stage", { clipPath: "circle(0px at 1560px 284px)" }, { clipPath: "circle(2000px at 1560px 284px)", duration: .55, ease: "power2.in" }, a(49.8));
+// beat-grid: 50.52, 51.01, 51.51, 52.01, 52.51; the full list then holds
+document.querySelectorAll(".more-r").forEach((r, i) => {
+  const t = a([50.45, 51.0, 51.5, 52.0, 52.5][i]);
+  tl.fromTo(r, { opacity: 0 }, { opacity: 1, duration: .1 }, t);
+  tl.fromTo(r.querySelector("b"), { y: 50 }, { y: 0, duration: .4, ease: "expo.out" }, t);
+  tl.fromTo(r.querySelector("p"), { x: 90 }, { x: 0, duration: .45, ease: "expo.out" }, t);
+});
+tl.to("#more-list", { opacity: 0, duration: .16 }, a(54.75));
+// The blue world folds into the button of the next page.
+tl.set("#more-stage", { clipPath: "inset(0px 0px 0px 0px round 0px)" }, a(54.8));
+tl.to("#more-stage", { clipPath: "inset(520px 990px 420px 420px round 14px)", duration: .55, ease: "power3.inOut" }, a(54.82));
+window.__timelines["more"] = tl;
+})();
+</script>
+</template>

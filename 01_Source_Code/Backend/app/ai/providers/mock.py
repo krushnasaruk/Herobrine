@@ -352,6 +352,61 @@ _DURATION_REGEXES: tuple[re.Pattern[str], ...] = (
 )
 
 
+# Messages made only of these words are chat. The real model judges everything else.
+_SMALL_TALK_WORDS = frozenset(
+    [
+        "hi",
+        "hello",
+        "hey",
+        "good",
+        "morning",
+        "afternoon",
+        "evening",
+        "night",
+        "how",
+        "are",
+        "you",
+        "what",
+        "is",
+        "your",
+        "name",
+        "who",
+        "thanks",
+        "thank",
+        "very",
+        "much",
+        "ok",
+        "okay",
+        "bye",
+        "tell",
+        "me",
+        "a",
+        "joke",
+        "test",
+        "testing",
+        "नमस्ते",
+        "नमस्कार",
+        "धन्यवाद",
+        "शुभ",
+        "सकाळ",
+        "प्रभात",
+        "रात्री",
+        "कैसे",
+        "हैं",
+        "हो",
+        "आप",
+        "कसे",
+        "आहात",
+        "तुम्ही",
+    ]
+)
+
+
+def _is_small_talk(message: str) -> bool:
+    words = [word.strip(".,;:!?।\"'()").casefold() for word in message.split()]
+    return bool(words) and all(word in _SMALL_TALK_WORDS for word in words if word)
+
+
 def detect_language_heuristic(
     text: str, *, fallback_hint: Language | None = None
 ) -> tuple[Language, bool]:
@@ -877,6 +932,7 @@ class MockAIModelProvider:
         return {
             "language": detected_lang.value,
             "language_uncertain": lang_uncertain,
+            "is_grievance": not _is_small_talk(message),
             "summary": summary_text,
             "description": message,
             "category_candidate": (

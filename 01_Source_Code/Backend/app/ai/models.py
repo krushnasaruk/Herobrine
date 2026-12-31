@@ -113,6 +113,8 @@ class StructuredGrievanceExtraction(BaseModel):
 
     language: Language
     language_uncertain: bool = False
+    # True unless the model says otherwise, so an omitted answer never blocks a real complaint.
+    is_grievance: bool = True
     summary: str = Field(min_length=1, max_length=500)
     description: str = Field(min_length=1, max_length=2500)
     category_candidate: str | None = Field(default=None, max_length=64)

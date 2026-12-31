@@ -1,6 +1,6 @@
 """Versioned extraction prompt template preserving original facts cleanly."""
 
-EXTRACTION_PROMPT_VERSION = "extract-v1.4.0"
+EXTRACTION_PROMPT_VERSION = "extract-v1.5.0"
 
 EXTRACTION_PROMPT_TEMPLATE = (
     "Extract factual grievance details from the citizen message into strict JSON. "
@@ -21,6 +21,11 @@ EXTRACTION_PROMPT_TEMPLATE = (
     "reported_duration in missing_information. "
     "When the message names no problem, such as only a place, a time or a yes, put "
     "description in missing_information. "
+    "Set is_grievance to false only when the message clearly reports no problem that a public "
+    "office could act on: a greeting, thanks, small talk, a joke, a test, an advertisement, random "
+    "letters, a general question or a private matter. A short, unclear, angry or incomplete "
+    "report, a reply with only a place, a time or a yes, and anything about the safety of a "
+    "person is a grievance. When unsure, set it to true. "
     "Set urgency to urgent when someone is in danger now, high when people could be hurt "
     "or are being threatened, low when nothing is getting worse, otherwise normal. "
     "Set sensitive_content_detected to true when the message is about harassment, stalking, "

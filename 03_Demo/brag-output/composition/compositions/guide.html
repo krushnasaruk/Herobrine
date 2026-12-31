@@ -1,0 +1,113 @@
+<template>
+<style>
+#guide-dot{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px}
+#guide-core{position:absolute;inset:0;border-radius:50%;background:#2457c5;border:5px solid #fff;box-shadow:0 0 0 2px rgba(23,25,29,.22)}
+#guide-halo{position:absolute;inset:-26px;border-radius:50%;background:#2457c5;opacity:0}
+#guide-pill{position:absolute;left:510px;top:968px;width:900px;height:60px;border-radius:30px;background:#fff;border:2px solid #dfe2e7}
+#guide-pill b{position:absolute;left:30px;top:12px;font-size:28px;letter-spacing:-.02em;white-space:nowrap}
+.guide-m{position:absolute;top:8px;width:42px;height:42px;border-radius:21px;text-align:center;font-size:28px;line-height:42px;font-weight:700;color:#5d636c}
+.guide-m i{position:absolute;inset:0;border-radius:21px;background:#2457c5}.guide-m em{position:relative;font-style:normal}
+</style>
+<div id="root" data-composition-id="guide" data-width="1920" data-height="1080">
+  <div id="guide-pill"><b>HF-2026-7KQ4WMXP</b><div id="guide-ms"></div></div>
+  <div id="guide-dot" data-layout-ignore><i id="guide-halo"></i><i id="guide-core"></i></div>
+</div>
+<script>
+(() => {
+const F = window.FX, C = F.CAMS, tl = gsap.timeline({ paused: true }), D = "#guide-dot";
+document.querySelector("#guide-ms").innerHTML = [1,2,3,4,5,6,7].map((n, i) => `<span class="guide-m" style="left:${400 + i * 66}px"><i></i><em>${n}</em></span>`).join("");
+gsap.set(".guide-m i", { opacity: 0 });
+const go = (t, d, p, ease = "power2.inOut", more = {}) => tl.to(D, { x: p[0], y: p[1], duration: d, ease, ...more }, t);
+// Curved move, sampled into short straight ones. f(u) gives a screen point, u goes 0 to 1 with the given ease.
+const curve = (t, d, f, ease = "none", n = Math.max(8, Math.round(d * 30))) => {
+  const e = gsap.parseEase(ease);
+  for (let i = 1; i <= n; i++) go(t + d * (i - 1) / n, d / n, f(e(i / n), i / n), "none");
+};
+const mix = (a, b, u) => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, scale: a.scale + (b.scale - a.scale) * u });
+const lerp = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+const BUL = [496, 898]; // bullet of the code line
+
+// Hook: lands in the puddle, then the camera dives after it.
+gsap.set(D, { x: 745, y: 497, scale: 0 });
+tl.fromTo(D, { y: 120, scale: .4, opacity: 0 }, { y: 497, scale: 1, opacity: 1, duration: .42, ease: "power3.in" }, 1.6);
+go(2.65, 1.05, [960, 540], "power3.in", { scale: 1.3 });
+// Title: out to the left bank, then over the bridge.
+go(3.95, .5, [240, 640], "power3.inOut", { scale: 1 });
+curve(4.53, 2.4, (u) => { const s = u * 6, k = Math.min(5, Math.floor(s)); return [240 + u * 1440, 640 + 42 * Math.sin(Math.PI * (s - k))]; }, "none", 72);
+// 1 Rules: it becomes the "Live" light.
+const live = [1042, 193];
+go(7.78, .55, live, "power3.inOut", { scale: .62 });
+curve(9.9, .7, (u) => F.on(live, mix(C.full, C.e1, u)), "power2.inOut");
+const e1 = (p) => F.on(p, C.e1);
+go(11.05, .3, e1([1700, 514]), "power3.inOut", { scale: .8 });
+go(11.62, .28, e1([1700, 600]), "power3.inOut");
+go(12.1, .35, e1([1042, 707]), "power3.inOut");
+go(13.35, .4, BUL, "power3.inOut");
+// 2 Orders: sits beside the message, then crosses the order out.
+go(14.35, .5, [1042, 218], "power3.inOut", { scale: .7 });
+curve(16.15, .6, (u) => F.on([1042, 218], mix(C.full, C.e2, u)), "power2.inOut");
+const e2 = (p) => F.on(p, C.e2);
+go(16.78, .24, e2([1026, 346]), "power3.inOut");
+go(17.02, .24, e2([1652, 346]), "power1.inOut");
+go(17.26, .1, e2([1026, 397]), "none");
+go(17.36, .24, e2([1532, 397]), "power1.inOut");
+go(17.85, .4, e2([1690, 596]), "power3.inOut");
+go(18.75, .4, BUL, "power3.inOut");
+// 3 Order of work: down the chain, then round the loop until it is stopped.
+go(19.85, .5, [1036, 214], "power3.inOut");
+curve(21.95, .6, (u) => F.on([1036, 214], mix(C.full, C.e3, u)), "power2.inOut");
+go(22.7, .55, F.on([1053, 458], C.e3), "power2.inOut");
+const ring = (th) => [1370 + 250 * Math.cos(th * Math.PI), 1060 + 140 * Math.sin(th * Math.PI)];
+curve(23.95, .6, (u) => F.on(lerp([1053, 458], ring(1.12), u), mix(C.e3, C.e3loop, u)), "power2.inOut");
+curve(24.6, .92, (u) => F.on(ring(1.12 + u * 1.62), C.e3loop), "power1.in", 30);
+// 4 Proof: walks to the place on the phone.
+go(26.75, .6, [1242, 621], "power3.inOut", { scale: .8 });
+go(28.1, 1.0, [1470, 621], "power2.inOut");
+go(29.12, .16, [1370, 757], "power2.inOut");
+go(29.45, .5, [888, 370], "power4.out");
+go(30.02, .4, [324, 383], "power3.inOut");
+go(30.95, .35, [530, 716], "power3.inOut");
+// 5 No signal: grey and still, then sent.
+go(32.4, .5, [1238, 558], "power2.inOut", { scale: .7 });
+tl.to("#guide-core", { backgroundColor: "#8c929c", duration: .25 }, 32.5);
+tl.to("#guide-core", { backgroundColor: "#2457c5", duration: .12 }, 34.72);
+curve(34.86, .42, (u) => { const p = lerp([1238, 558], [214, 395], u); return [p[0], p[1] - 150 * Math.sin(Math.PI * u)]; }, "power2.inOut");
+go(36.8, .3, [1240, 215], "power3.inOut");
+go(37.15, .3, [190, 546], "power3.inOut", { scale: .8 });
+go(38.7, .42, [1200, 470], "power2.inOut", { scale: 1 });
+// 6 Returns: it is the place on the map, then presses the button.
+curve(40.85, .6, (u) => F.on([1200, 470], mix(C.full, C.e6, u)), "power2.inOut");
+go(42.05, .42, [1660, 590], "power3.inOut", { scale: .8 });
+go(42.52, .08, [1660, 594], "none", { scale: .66 });
+go(42.6, .12, [1660, 590], "none", { scale: .8 });
+// 7 Climb.
+const top7 = [[570, 672], [900, 542], [1230, 412], [1560, 282]], cs = [C.e7a, C.e7b, C.e7c, C.full];
+go(43.85, .5, top7[0], "power3.inOut", { scale: 1 });
+curve(45.2, .5, (u) => F.on(top7[0], mix(C.full, C.e7a, u)), "power2.inOut");
+[[46.05, .45], [46.8, .45], [47.55, .5]].forEach(([t, d], i) => curve(t, d, (u) => {
+  const p = lerp(top7[i], top7[i + 1], u); p[1] -= 90 * Math.sin(Math.PI * u);
+  return F.on(p, mix(cs[i], cs[i + 1], u));
+}, "power2.inOut"));
+// More: white on blue, one line at a time.
+tl.to("#guide-core", { backgroundColor: "#ffffff", borderColor: "#8fb0ff", duration: .1 }, 49.85);
+[130, 290, 450, 610, 770].forEach((y, i) => go([50.05, 50.78, 51.28, 51.78, 52.28][i], i ? .22 : .4, [200, y + 74], "power3.inOut", { scale: .8 }));
+// End: presses yes.
+tl.to("#guide-core", { backgroundColor: "#2457c5", borderColor: "#ffffff", duration: .15 }, 55.2);
+go(54.82, .55, [1420, 372], "power3.inOut", { scale: 1 });
+go(55.95, .5, [870, 620], "power3.inOut");
+go(56.5, .09, [870, 624], "none", { scale: .8 });
+go(56.59, .15, [870, 620], "none", { scale: 1 });
+go(56.95, .8, [1680, 640], "power3.inOut", { scale: 1.64 });
+tl.to(D, { opacity: 0, duration: .15 }, 57.95);
+
+// Halo answers the strongest beats of the music, only while the dot rests.
+[14.02, 17.02, 25.52, 34.8, 48.02, 56.52].forEach((t) => tl.fromTo("#guide-halo", { opacity: .5, scale: .5 }, { opacity: 0, scale: 1.7, duration: .7, ease: "power2.out", immediateRender: false }, t));
+
+tl.fromTo("#guide-pill", { y: 130 }, { y: 0, duration: .5, ease: "expo.out" }, 8.1);
+[8, 14, 20, 26.5, 32.5, 39.1, 44].forEach((t, i) => tl.to(document.querySelectorAll(".guide-m i")[i], { opacity: 1, duration: .2 }, t + .15));
+[8, 14, 20, 26.5, 32.5, 39.1, 44].forEach((t, i) => tl.to(document.querySelectorAll(".guide-m em")[i], { color: "#ffffff", duration: .1 }, t + .2));
+tl.to("#guide-pill", { y: 130, duration: .3, ease: "power3.in" }, 49.6);
+window.__timelines["guide"] = tl;
+})();
+</script>
+</template>

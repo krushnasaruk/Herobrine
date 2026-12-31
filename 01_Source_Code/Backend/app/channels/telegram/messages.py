@@ -586,6 +586,31 @@ def idle_prompt(language: Language) -> str:
     return prompts[language]
 
 
+def not_a_complaint_message(language: Language) -> str:
+    """Say that the message was not taken as a complaint, and what can be reported."""
+    prompts = {
+        Language.EN: (
+            "That does not look like a complaint, so I have not written one.\n"
+            "I take complaints about public problems, such as water, roads, garbage or street "
+            "lights. Tell me the problem and where it is.\n"
+            "/status shows your earlier complaints, and /help shows what I can do."
+        ),
+        Language.HI: (
+            "यह शिकायत नहीं लगती, इसलिए मैंने कुछ दर्ज नहीं किया।\n"
+            "मैं पानी, सड़क, कचरा या स्ट्रीट लाइट जैसी सार्वजनिक समस्याओं की शिकायत लेता हूँ। "
+            "बताइए, क्या समस्या है और कहाँ है?\n"
+            "पुरानी शिकायतें: /status, मदद: /help"
+        ),
+        Language.MR: (
+            "ही तक्रार वाटत नाही, म्हणून मी काहीही नोंदवलेलं नाही.\n"
+            "मी पाणी, रस्ते, कचरा किंवा पथदिवे अशा सार्वजनिक समस्यांच्या तक्रारी घेतो. "
+            "सांगा, काय समस्या आहे आणि कुठे आहे?\n"
+            "जुन्या तक्रारी: /status, मदत: /help"
+        ),
+    }
+    return prompts[language]
+
+
 def expired_session_prompt(language: Language) -> str:
     """Inform user that an inactive draft expired and was cleared."""
     prompts = {

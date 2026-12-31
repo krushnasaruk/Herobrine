@@ -1,0 +1,66 @@
+<template>
+<style>
+.e4-phone{left:1170px;top:70px;width:400px;height:780px;border:12px solid #0b0c0e;border-radius:52px;overflow:hidden;box-shadow:0 0 0 2px #4a4f57}
+#e4-bg{position:absolute;left:0;top:-60px;width:1920px;height:1280px;object-fit:cover}
+#e4-dim{position:absolute;inset:0;background:#17191d;opacity:.66}
+#e4-h{left:160px;top:270px}
+#e4-view{position:absolute;left:-150px;top:0;width:900px;height:756px;object-fit:cover}
+#e4-top{position:absolute;left:0;top:0;width:376px;height:92px;background:#17191d;color:#fff;font-size:26px;letter-spacing:-.02em;font-weight:700;padding:42px 0 0 20px}
+#e4-card{position:absolute;left:20px;top:290px;width:336px;height:290px;border-radius:16px;background:#fff}
+#e4-m{position:absolute;left:24px;top:14px;font-size:72px;font-weight:700;letter-spacing:-.05em;color:#b42318;font-variant-numeric:tabular-nums}
+#e4-card p{position:absolute;left:24px;font-size:28px;letter-spacing:-.02em;font-weight:700;white-space:nowrap}
+#e4-card p.s{font-size:28px;font-weight:400;color:#5d636c;line-height:1.3}
+#e4-track{position:absolute;left:40px;top:246px;width:256px;height:6px;border-radius:3px;background:#cfd4db}
+#e4-goal{position:absolute;left:280px;top:233px;width:32px;height:32px;border-radius:50%;background:#1f7a4d}
+#e4-shut{position:absolute;left:143px;top:630px;width:90px;height:90px;border-radius:50%;background:#fff;border:8px solid #17191d;box-shadow:0 0 0 5px #fff}
+#e4-flash{position:absolute;inset:0;background:#fff;opacity:0}
+.e4-ph{width:456px;height:380px;top:150px;overflow:hidden}
+.e4-ph b{position:absolute;left:22px;top:14px;font-size:30px;letter-spacing:-.02em}
+.e4-ph div{position:absolute;left:6px;top:66px;width:440px;height:304px;border-radius:10px;overflow:hidden}
+#e4-r img{position:absolute;left:-46px;top:0;width:541px;height:304px}
+#e4-c img{position:absolute;left:-290px;top:-262px;width:1352px;height:760px}
+#e4-box{position:absolute;left:70px;top:105px;width:176px;height:122px;border:5px solid #2457c5;box-shadow:0 0 0 3px #fff}
+#e4-say{left:160px;top:560px;width:956px;height:206px}
+#e4-say b{position:absolute;left:34px;top:28px;width:880px;font-size:46px;line-height:1.2;letter-spacing:-.03em;color:#b42318}
+#e4-say p{position:absolute;left:34px;top:136px;font-size:34px;font-weight:700}
+</style>
+<div id="root" data-composition-id="e4" data-width="1920" data-height="1080">
+<div class="stage dark" id="e4-stage" style="background:#17191d">
+  <img id="e4-bg" src="assets/img/broken-drain.jpg" alt="" data-layout-allow-overflow /><div id="e4-dim"></div>
+  <h2 class="h" id="e4-h"><span class="q">What if</span><br />the photo proves<br />nothing?</h2>
+  <div class="panel e4-ph" id="e4-r" style="left:160px"><b>Reported photo</b><div><img src="assets/img/pothole-lane.jpg" alt="" /><i id="e4-box"></i></div></div>
+  <div class="panel e4-ph" id="e4-c" style="left:660px"><b>Completed</b><div><img src="assets/img/pothole-lane.jpg" alt="" /></div></div>
+  <div class="panel" id="e4-say"><b>This photo looks like a cut-out.</b><p id="e4-person">A person decides.</p></div>
+  <div class="abs e4-phone" id="e4-phone"><img id="e4-view" src="assets/img/broken-drain.jpg" alt="" data-layout-allow-overflow />
+    <p id="e4-top">Photo of the finished work</p>
+    <div id="e4-card"><span id="e4-m">420 m</span><p style="top:104px" id="e4-far">You are too far away</p><p class="s" id="e4-go" style="top:144px">Go within 100 m.</p><p style="top:112px;color:#1f7a4d" id="e4-near">Within 100 m</p><i id="e4-track"></i><i id="e4-goal"></i></div>
+    <i id="e4-shut"></i><i id="e4-flash"></i></div>
+  <p class="code" id="e4-code"><b>is_crop_of_other()</b><b>is_near_copy()</b></p>
+</div>
+</div>
+<script>
+(() => {
+const T = 26.4, a = (t) => t - T, F = window.FX, tl = gsap.timeline({ paused: true });
+tl.fromTo("#e4-stage", { clipPath: "circle(0px at 741px 570px)" }, { clipPath: "circle(1500px at 741px 570px)", duration: .5, ease: "power2.in" }, a(26.45));
+tl.fromTo("#e4-bg", { scale: 1.12 }, { scale: 1, duration: 5.5, ease: "power1.out" }, a(26.45));
+tl.fromTo("#e4-phone", { y: 900 }, { y: 0, duration: .7, ease: "expo.out" }, a(26.8));
+F.words(tl, document.querySelector("#e4-h"), a(26.85), .06);
+const m = document.querySelector("#e4-m"), n = { v: 420 };
+tl.fromTo(n, { v: 420 }, { v: 40, duration: 1.0, ease: "power2.inOut", onUpdate: () => { m.textContent = Math.round(n.v / 10) * 10 + " m"; m.style.color = n.v > 100 ? "#b42318" : "#1f7a4d"; } }, a(28.1));
+tl.to("#e4-far, #e4-go", { opacity: 0, duration: .12 }, a(28.72));
+tl.fromTo("#e4-near", { opacity: 0 }, { opacity: 1, duration: .15 }, a(28.85));
+F.out(tl, "#e4-h", a(28.8), .25);
+tl.fromTo("#e4-r", { opacity: 0, x: -60 }, { opacity: 1, x: 0, duration: .45, ease: "expo.out" }, a(29.05));
+tl.fromTo("#e4-shut", { scale: 1 }, { scale: .82, duration: .08, yoyo: true, repeat: 1 }, a(29.3));
+tl.fromTo("#e4-flash", { opacity: 0 }, { opacity: .95, duration: .05 }, a(29.36));
+tl.to("#e4-flash", { opacity: 0, duration: .3 }, a(29.42));
+// The new photo leaves the phone and lands next to the reported one.
+tl.fromTo("#e4-c", { x: 482, y: 120, scale: .5, opacity: 0 }, { x: 0, y: 0, scale: 1, opacity: 1, duration: .5, ease: "power4.out" }, a(29.45));
+tl.fromTo("#e4-box", { opacity: 0, scale: 2.4 }, { opacity: 1, scale: 1, duration: .45, ease: "power4.out" }, a(30.02));
+tl.fromTo("#e4-say", { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: .4, ease: "expo.out" }, a(30.4));
+tl.fromTo("#e4-person", { opacity: 0 }, { opacity: 1, duration: .2 }, a(31.0));
+F.code(tl, "#e4-code", a(30.8));
+window.__timelines["e4"] = tl;
+})();
+</script>
+</template>

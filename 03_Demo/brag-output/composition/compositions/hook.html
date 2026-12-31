@@ -1,0 +1,32 @@
+<template>
+<style>
+#hook-stage{background:#f0f1f3}
+#hook-photo{position:absolute;left:0;top:0;width:1920px;height:1080px;object-fit:cover}
+#hook-dim{position:absolute;inset:0;background:#17191d;opacity:0}
+#hook-h{left:160px;top:640px;font-size:172px;line-height:.98;color:#fff}
+#hook-flat{position:absolute;inset:0;background:#f0f1f3;opacity:0}
+</style>
+<div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+<div class="stage" id="hook-stage">
+  <div class="cam" id="hook-cam" data-layout-allow-overflow><img id="hook-photo" src="assets/img/pothole-lane.jpg" alt="" /></div>
+  <div id="hook-dim"></div>
+  <h1 class="h" id="hook-h">Something not<br />working?</h1>
+  <div id="hook-flat"></div>
+</div>
+</div>
+<script>
+(() => {
+const F = window.FX, tl = gsap.timeline({ paused: true });
+// The puddle's bright reflection sits at (745,497).
+const c = (s, q) => ({ x: q[0] - 745 * s, y: q[1] - 497 * s, scale: s });
+tl.fromTo("#hook-cam", c(1.16, [745, 497]), { ...c(1, [745, 497]), duration: 1.7, ease: "power3.out" }, 0);
+tl.fromTo("#hook-dim", { opacity: .42 }, { opacity: .5, duration: .5 }, 0);
+F.words(tl, document.querySelector("#hook-h"), .12, .13);
+F.out(tl, "#hook-h", 2.55, .25);
+tl.to("#hook-dim", { opacity: 0, duration: .5 }, 2.6);
+tl.to("#hook-cam", { ...c(15, [960, 540]), duration: 1.05, ease: "power3.in" }, 2.65);
+tl.to("#hook-flat", { opacity: 1, duration: .35, ease: "power1.in" }, 3.35);
+window.__timelines["hook"] = tl;
+})();
+</script>
+</template>

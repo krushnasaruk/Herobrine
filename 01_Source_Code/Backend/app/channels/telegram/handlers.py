@@ -61,6 +61,7 @@ from app.channels.telegram.messages import (
     language_updated_message,
     location_prompt,
     no_active_draft_message,
+    not_a_complaint_message,
     proof_attached_to_complaint_message,
     proof_attached_to_draft_message,
     proof_question_message,
@@ -1808,6 +1809,13 @@ class TelegramUpdateHandler:
             )
 
         extracted = result.extraction
+        if (
+            extracted is not None
+            and not extracted.is_grievance
+            and not extracted.sensitive_content_detected
+        ):
+            return (await self._refuse_non_complaint(event, session=session, lang=detected_lang),)
+
         extracted_loc_text: str | None = known_location
         if extracted_loc_text is None and extracted is not None and extracted.location.is_usable():
             extracted_loc_text = extracted.location.formatted()
@@ -1967,6 +1975,26 @@ class TelegramUpdateHandler:
         )
         await self._store.save(updated)
         return await self._first_review(event, updated)
+
+    async def _refuse_non_complaint(
+        self, event: IncomingTelegramEvent, *, session: ConversationSession, lang: Language
+    ) -> OutgoingTelegramAction:
+        """Drop chat, spam and other text that reports no problem, and ask for a complaint."""
+        now = self._clock.now_utc()
+        cleared = session.clear_draft(now=now, next_state=ConversationState.IDLE)
+        if session.language_chosen or session.staged_proof_summaries:
+            # They began a complaint with /start or a photo, so only the text is dropped.
+            cleared = cleared.model_copy(
+                update={
+                    "state": ConversationState.DESCRIPTION,
+                    "intake_mode": "ai",
+                    "language_chosen": session.language_chosen,
+                    "staged_proof_summaries": session.staged_proof_summaries,
+                    "submission_idempotency_key": session.submission_idempotency_key,
+                }
+            )
+        await self._store.save(cleared)
+        return OutgoingTelegramAction(chat_id=event.chat_id, text=not_a_complaint_message(lang))
 
     async def _fallback_to_manual_category(
         self,

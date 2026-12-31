@@ -1,0 +1,44 @@
+<template>
+<style>
+#e7-h{left:160px;top:180px}
+#e7-n{left:160px;top:190px;font-size:76px;line-height:1.12}
+.e7-col{width:312px;margin-left:-156px;border-radius:18px 18px 0 0;border-bottom:0}
+.e7-col b{position:absolute;left:26px;top:26px;font-size:29px;line-height:1.1;letter-spacing:-.035em;white-space:nowrap}
+.e7-col span{position:absolute;left:26px;top:66px;font-size:28px;letter-spacing:-.025em;color:#5d636c;white-space:nowrap}
+#e7-base{left:0;top:850px;width:1920px;height:900px;background:#dfe2e7}
+</style>
+<div id="root" data-composition-id="e7" data-width="1920" data-height="1080">
+<div class="stage" id="e7-stage" style="background:#f0f1f3">
+  <div class="cam" id="e7-cam" data-layout-allow-overflow>
+    <i class="abs" id="e7-base" data-layout-ignore></i>
+    <div class="panel e7-col" id="e7-1" style="left:570px;top:700px;height:150px"><b>Officer</b><span id="e7-s1">Deadline running</span><span id="e7-s2" style="color:#b42318;font-weight:700">Deadline missed</span></div>
+    <div class="panel e7-col" id="e7-2" style="left:900px;top:570px;height:280px"><b>Supervisor</b><span>24 hours</span></div>
+    <div class="panel e7-col" id="e7-3" style="left:1230px;top:440px;height:410px"><b>Senior officer</b><span>12 hours</span></div>
+    <div class="panel e7-col" id="e7-4" style="left:1560px;top:310px;height:540px"><b>Human help queue</b><span id="e7-s4">A person takes over</span></div>
+    <h2 class="h" id="e7-h"><span class="q">What if</span><br />nobody acts?</h2>
+    <h2 class="h" id="e7-n">New deadline each time.<br /><span class="q">The citizen is told.</span></h2>
+  </div>
+  <p class="code" id="e7-code"><b>ComplaintEscalation.advance()</b></p>
+</div>
+</div>
+<script>
+(() => {
+const T = 43.8, a = (t) => t - T, F = window.FX, C = F.CAMS, tl = gsap.timeline({ paused: true });
+tl.fromTo("#e7-stage", { y: -1080 }, { y: 0, duration: .5, ease: "power3.inOut" }, a(43.85));
+F.words(tl, document.querySelector("#e7-h"), a(44.15), .07);
+F.out(tl, "#e7-h", a(45.35), .22);
+const c = (o, n, t, d) => tl.fromTo("#e7-cam", o, { ...n, duration: d, ease: "power2.inOut", immediateRender: false }, a(t));
+gsap.set("#e7-cam", C.full);
+c(C.full, C.e7a, 45.2, .5); c(C.e7a, C.e7b, 46.05, .45); c(C.e7b, C.e7c, 46.8, .45); c(C.e7c, C.full, 47.55, .5);
+tl.fromTo("#e7-s1", { opacity: 1 }, { opacity: 0, duration: .1 }, a(45.55));
+tl.fromTo("#e7-s2", { opacity: 0 }, { opacity: 1, duration: .15 }, a(45.6));
+[["#e7-1", 45.55, "#b42318"], ["#e7-2", 46.5, "#2457c5"], ["#e7-3", 47.25, "#2457c5"]].forEach(([s, t, col]) => tl.fromTo(s, { borderColor: "#dfe2e7" }, { borderColor: col, duration: .12 }, a(t)));
+// beat-locked: 48.02, the last step
+tl.fromTo("#e7-4", { backgroundColor: "#ffffff", color: "#17191d" }, { backgroundColor: "#2457c5", color: "#ffffff", duration: .15 }, a(48.02));
+tl.fromTo("#e7-s4", { color: "#5d636c" }, { color: "#ffffff", duration: .15 }, a(48.02));
+F.words(tl, document.querySelector("#e7-n"), a(48.1), .04);
+F.code(tl, "#e7-code", a(48.4));
+window.__timelines["e7"] = tl;
+})();
+</script>
+</template>

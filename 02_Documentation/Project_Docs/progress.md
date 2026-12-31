@@ -24,7 +24,7 @@ Run the six-agent workflow on one shared model for all channels.
 - **Hierarchy** ([demo](DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Currently filing** (admin, collector): live agent checks.
 - **Collector pages**: critical matters, taluka map. Audit has example data only.
-- **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
+- **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. Telegram refuses unrelated chat. WhatsApp tested without Meta.
 - **Audit** ([report](PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
 - **Owner's database**: at `0032`, policy V4 active, demo postings for every level.
 
@@ -39,7 +39,7 @@ Run the six-agent workflow on one shared model for all channels.
 - Photos do not affect the pre-submission duplicate check.
 - Department webhooks are simulated. Real Telegram bot: webhook set on the demo server; voice and closing untested.
 - Marathi and Hindi speech is not verified.
-- Sarvam agent: not deployed, no phone number. Marathi passed by voice, others by text. Its prompt must speak each `reply`.
+- Sarvam agent: Marathi passed by voice, others by text. App lists its calls after [setup](DEPLOYMENT.md), section 5.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
 - The SLA backlog feature is always 0.

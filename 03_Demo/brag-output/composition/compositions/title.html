@@ -1,0 +1,47 @@
+<template>
+<style>
+#title-stage{background:#f0f1f3}
+#title-brand{left:160px;top:108px;font-size:44px;font-weight:700;letter-spacing:-.03em}
+#title-brand .sub{color:#5d636c;font-weight:400;margin-left:18px}
+#title-a,#title-b{left:160px;font-size:104px}
+#title-a{top:270px}#title-b{top:392px}
+.title-post{position:absolute;top:640px;width:12px;height:92px;margin-left:-6px;border-radius:6px;background:#2457c5;transform-origin:50% 0}
+.title-n{position:absolute;top:752px;width:120px;margin-left:-60px;text-align:center;font-size:44px;font-weight:700;letter-spacing:-.03em;color:#2457c5}
+</style>
+<div id="root" data-composition-id="title" data-width="1920" data-height="1080">
+<div class="stage" id="title-stage"><div class="abs" id="title-world" style="inset:0">
+  <p class="abs" id="title-brand">TakrarSetu<span class="sub">HackFusion 4.0</span></p>
+  <h2 class="h" id="title-a">One complaint.</h2>
+  <h2 class="h" id="title-b">Seven things that could go wrong.</h2>
+  <svg class="abs" width="1920" height="1080" style="left:0;top:0" fill="none"><path id="title-arc" stroke="#2457c5" stroke-width="10" stroke-linecap="round" /></svg>
+  <div id="title-posts"></div>
+</div></div>
+</div>
+<script>
+(() => {
+const T = 3.5, a = (t) => t - T, F = window.FX, tl = gsap.timeline({ paused: true });
+const X = [240, 480, 720, 960, 1200, 1440, 1680], box = document.querySelector("#title-posts");
+box.innerHTML = X.map((x, i) => `<i class="title-post" style="left:${x}px"></i><b class="title-n" style="left:${x}px">${i + 1}</b>`).join("");
+let d = "M240 640";
+for (let i = 0; i < 6; i++) for (let k = 1; k <= 12; k++) d += ` L${240 + (i + k / 12) * 240} ${(640 + 42 * Math.sin(Math.PI * k / 12)).toFixed(1)}`;
+const arc = document.querySelector("#title-arc"); arc.setAttribute("d", d);
+const L = 1650; arc.setAttribute("stroke-dasharray", `${L} ${L}`);
+tl.fromTo("#title-stage", { opacity: 0 }, { opacity: 1, duration: .2 }, .05);
+F.words(tl, document.querySelector("#title-brand"), a(4.0));
+F.words(tl, document.querySelector("#title-a"), a(4.15), .12);
+F.words(tl, document.querySelector("#title-b"), a(4.8), .2);
+const len = arc.getTotalLength ? arc.getTotalLength() : 1500;
+tl.fromTo(arc, { opacity: 0 }, { opacity: 1, duration: .05 }, a(4.52));
+tl.fromTo(arc, { strokeDashoffset: L }, { strokeDashoffset: L - len, duration: 2.4, ease: "none" }, a(4.53));
+// beat-grid: seven posts, one every 0.4 s
+document.querySelectorAll(".title-post").forEach((p, i) => {
+  tl.fromTo(p, { scaleY: 0 }, { scaleY: 1, duration: .3, ease: "back.out(1.6)" }, a(4.53 + i * .4));
+});
+document.querySelectorAll(".title-n").forEach((p, i) => {
+  tl.fromTo(p, { opacity: 0 }, { opacity: 1, duration: .16 }, a(4.6 + i * .4));
+});
+tl.to("#title-world", { x: -1920, duration: .5, ease: "power3.inOut" }, a(7.78));
+window.__timelines["title"] = tl;
+})();
+</script>
+</template>
