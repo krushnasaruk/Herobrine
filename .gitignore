@@ -80,3 +80,6 @@ node_modules/
 
 # Organisers' brief: not ours to publish
 02_Documentation/Project_Docs/Extensions 1.pdf
+
+# Private pitch notes: never publish
+.team-notes/
