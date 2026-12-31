@@ -18,8 +18,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Staff accounts** (`0033`, [rules](STAFF_ACCOUNTS.md)): each level creates the one below; officers matched by area and department.
 - **[Firebase sign-in](FIREBASE_SIGN_IN.md)** (`0034`), phone-call complaints in the app (`0035`): not deployed; old accounts end.
 - **Audit fixes**: status locking, department scope, sends, worker.
-- **Database**: faster reads; 13 of 15 Supabase connections.
-- **New web design** ([tokens](DESIGN-TOKENS.md)); practice data hidden.
+- [Web design tokens](DESIGN-TOKENS.md).
 - **Web**: citizen dashboard; officer workspace with proof, transfers, solved messages.
 - **Hierarchy** ([demo](DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Currently filing** (admin, collector): live agent checks.
@@ -30,7 +29,8 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Verified
 
-- 663 backend, 33 website and 35 app tests pass; one more needs `av`.
+- 702 backend, 36 website and 35 app tests pass; one more needs `av`.
+- AI type check (Gemini, texts by an AI assistant): 120 of 120 clear, 38 of 40 hard.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
 ## Limits

@@ -20,7 +20,7 @@ Core architectural invariant enforced across all intake and staff flows:
 * **Frontend (`01_Source_Code/Frontend/src/`):** Next.js `15.5.0` App Router + React 19 + TypeScript `5.8.0` + Tailwind CSS `4.1.0` + `lucide-react` (`15` pages). Communicates with FastAPI via `apiFetch` (`01_Source_Code/Frontend/src/lib/api.ts`) and receives real-time updates over authenticated SSE (`/api/v1/events/stream`).
 * **Database (`01_Source_Code/Backend/alembic/versions/`):** PostgreSQL 16 + `pgvector` (`0.3.6+`), `50` SQLAlchemy tables managed via `33` Alembic migrations (one head, `0029_google_citizen_accounts`), drawn in [ER-DIAGRAM.md](ER-DIAGRAM.md), with an in-memory fallback (`persistence_backend="memory"`) for credential-free unit tests.
 * **Background & Channels:** Standalone background worker (`python -m app.worker`), standalone Telegram long-polling process (`python -m app.channels.telegram.polling`), plus FastAPI webhook routes for Telegram and WhatsApp. Cross-process events synchronize via PostgreSQL `realtime_events` polled by `RealtimeEventBroker`.
-* **Current Runtime Mode (Active Local Configuration):** Persistence runs against remote Supabase PostgreSQL (`persistence_backend="postgres"`), Telegram polling runs live (`telegram_bot_token` configured), while LLM triage (`ai_provider="mock"`), embeddings (`embedding_provider="mock"`), STT (`stt_provider="mock"`), WhatsApp (`whatsapp_provider="mock"`), and external Langfuse (`langfuse_enabled=False`, `observability_enabled=False`) run in local/mock modes.
+* **Current Runtime Mode (demo server, 31 December 2026):** Gemini `gemini-3.5-flash-lite` for triage (`ai_provider="openai_compatible"`), local e5 embeddings (`embedding_provider="local_e5"`), PostgreSQL, Telegram and WhatsApp by webhook. Langfuse is off. Without settings, a local copy starts with mock providers.
 
 ---
 
@@ -32,7 +32,7 @@ Core architectural invariant enforced across all intake and staff flows:
 | **Orchestration** | LangGraph `>=1.2.0` (`StateGraph`) | [`01_Source_Code/Backend/app/ai/orchestration/graph.py`](../../01_Source_Code/Backend/app/ai/orchestration/graph.py) |
 | **Validation & Config** | Pydantic `>=2.9.0`, `pydantic-settings >=2.5.0` | [`01_Source_Code/Backend/app/core/config.py`](../../01_Source_Code/Backend/app/core/config.py), [`01_Source_Code/Backend/app/schemas/`](../../01_Source_Code/Backend/app/schemas/) |
 | **Database & Vector** | PostgreSQL 16 + `pgvector >=0.3.6`, SQLAlchemy `>=2.0.0` async, `asyncpg`, Alembic `>=1.13.0` | [`01_Source_Code/Backend/app/database/engine.py`](../../01_Source_Code/Backend/app/database/engine.py), [`01_Source_Code/Backend/app/database/tables.py`](../../01_Source_Code/Backend/app/database/tables.py), [`01_Source_Code/Backend/alembic/versions/`](../../01_Source_Code/Backend/alembic/versions/) |
-| **ML / Predictive** | `xgboost >=2.1.0`, `scikit-learn >=1.5.0`, `numpy >=2.0.0`, `joblib` | [`01_Source_Code/Backend/app/prediction/`](../../01_Source_Code/Backend/app/prediction/), [`01_Source_Code/Backend/app/prediction/artifacts/sla-model-1.0.0/`](../../01_Source_Code/Backend/app/prediction/artifacts/sla-model-1.0.0/manifest.json) |
+| **ML / Predictive** | `xgboost >=2.1.0`, `scikit-learn >=1.5.0`, `numpy >=2.0.0`, `joblib` | [`01_Source_Code/Backend/app/prediction/`](../../01_Source_Code/Backend/app/prediction/), [`01_Source_Code/Backend/app/prediction/artifacts/sla-model-2.0.0/`](../../01_Source_Code/Backend/app/prediction/artifacts/sla-model-2.0.0/manifest.json) |
 | **Messaging SDKs** | `python-telegram-bot >=22.0`, `httpx >=0.27.0` | [`01_Source_Code/Backend/app/channels/telegram/`](../../01_Source_Code/Backend/app/channels/telegram/), [`01_Source_Code/Backend/app/channels/whatsapp/`](../../01_Source_Code/Backend/app/channels/whatsapp/) |
 | **Frontend** | Next.js `^15.5.0`, React `^19.0.0`, TypeScript `^5.8.0`, Tailwind CSS `^4.1.0`, `lucide-react ^0.511.0` | [`01_Source_Code/Frontend/package.json`](../../01_Source_Code/Frontend/package.json), [`01_Source_Code/Frontend/src/`](../../01_Source_Code/Frontend/src/) |
 | **Quality & Testing** | `ruff`, `mypy` (strict + `pydantic.mypy`), `pytest`, `pytest-asyncio`, `pgserver`, ESLint, `tsc`, `node --test` | [`01_Source_Code/Backend/pyproject.toml`](../../01_Source_Code/Backend/pyproject.toml), [`01_Source_Code/Backend/tests/`](../../01_Source_Code/Backend/tests/), [`01_Source_Code/Frontend/tests/`](../../01_Source_Code/Frontend/tests/) |
@@ -46,7 +46,6 @@ Core architectural invariant enforced across all intake and staff flows:
 HackFusion 2.0/
 ├── .env.example                      # Master env template (placeholders only)
 ├── AGENTS.md                         # OpenCode multi-agent development governance
-├── OPENCODE_SETUP_README.md          # OpenCode bootstrap documentation
 ├── setup-hackfusion.ps1              # PowerShell script generating .opencode/agent/*.md
 ├── docker-compose.yml                # 4-service stack: postgres, backend, worker, frontend
 ├── .opencode/agent/                  # 6 dev-time OpenCode subagent specs (NOT runtime AI)
@@ -98,7 +97,7 @@ flowchart LR
   Worker["Background Worker Process"]
   PG["PostgreSQL 16 + pgvector"]
   TG["Telegram Bot API (External)"]
-  LLM["OpenAI-Compatible LLM / Whisper / Langfuse (Optional; currently Mock/Disabled)"]
+  LLM["OpenAI-Compatible LLM / Whisper / Langfuse (Gemini on the demo server; Langfuse off)"]
 
   Citizen -->|"HTTP/SSE"| Next
   Citizen -->|"Bot Chat / Voice"| TG
@@ -207,7 +206,7 @@ They are roles in one backend, not six models. Three use the one shared LLM; the
 | `DeterministicPolicyEngine` | Deterministic rule engine | Source-of-truth category/department/sensitive/identity-hiding gate | `PolicyEvaluationInput` + master data -> `PolicyDecision` | `internal` (`policy_version="2026.1.0"`) | `IMPLEMENTED` | [`engine.py`](../../01_Source_Code/Backend/app/policy/engine.py) |
 | `HistoricalRetrievalService` | RAG retriever | Embeds query, searches `pgvector` HNSW, sanitizes & re-ranks top-k | Complaint -> `HistoricalEvidencePackage` (`top_k=5`) | `embedding_provider="mock"` (`mock-grievance-embedding`); `openai_compatible` available | `MOCK` *(embeddings)* + `IMPLEMENTED` *(pgvector)* | [`retrieval_service.py`](../../01_Source_Code/Backend/app/historical/services/retrieval_service.py) |
 | `DuplicateDetectionService` | Deterministic + vector scorer | Multi-signal scoring (`0.45*sem + 0.30*geo + 0.15*time + 0.10*cat`) | Complaint -> `DuplicateCheckResponse` + optional `IncidentRecord` | Uses `EmbeddingService` + `pgvector` | `IMPLEMENTED` | [`duplicate_detection_service.py`](../../01_Source_Code/Backend/app/historical/services/duplicate_detection_service.py) |
-| `SLAPredictionService` | ML inference + heuristic fallback | Predicts resolution days & SLA breach risk | Point-in-time features -> `SLAPredictionRecord` | `sla-model-1.0.0` (`xgboost` `joblib` bundle) | `IMPLEMENTED` | [`sla_prediction_service.py`](../../01_Source_Code/Backend/app/prediction/services/sla_prediction_service.py) |
+| `SLAPredictionService` | ML inference + heuristic fallback | Predicts resolution days & SLA breach risk | Point-in-time features -> `SLAPredictionRecord` | `sla-model-2.0.0` (`xgboost` `joblib` bundle) | `IMPLEMENTED` | [`sla_prediction_service.py`](../../01_Source_Code/Backend/app/prediction/services/sla_prediction_service.py) |
 | `RecurrencePredictionService` | Deterministic analytics | Chronic area/category recurrence & backlog spike detection | Historical + active workload -> `ProactiveRecommendationRecord` | `internal` | `IMPLEMENTED` | [`recurrence_prediction_service.py`](../../01_Source_Code/Backend/app/prediction/services/recurrence_prediction_service.py) |
 
 ---
@@ -362,7 +361,7 @@ flowchart LR
 ## 15. Predictive Intelligence
 
 * **Predictive Intelligence ([`01_Source_Code/Backend/app/prediction/`](../../01_Source_Code/Backend/app/prediction/)):**
-  * `train_sla_model.py` trains `xgboost` vs `median_heuristic_baseline`, `ridge_logistic_baseline`, and `hist_gradient_boosting` on chronological splits (`595/198/199`) and saves SHA-256 checksummed `model_bundle.joblib` + `manifest.json` (`sla-model-1.0.0`).
+  * `train_sla_model.py` trains `xgboost` vs `median_heuristic_baseline`, `ridge_logistic_baseline`, and `hist_gradient_boosting` on chronological splits (`297/99/100`, official Nanded cases) and saves SHA-256 checksummed `model_bundle.joblib` + `manifest.json` (`sla-model-2.0.0`).
   * `SLAPredictionService` loads the verified bundle (a missing or corrupt bundle gives a prediction marked `unavailable`, never an invented number), computes breach probability & risk bands (`moderate >= 0.35`, `high >= 0.65`, `critical >= 0.85`), and tracks feature drift (`GET /api/v1/analytics/drift`).
   * `RecurrencePredictionService` detects chronic area/category recurrence and backlog spikes during background worker sweeps.
 
@@ -449,7 +448,7 @@ flowchart TB
 
 ## 20. OpenCode Development Agent Architecture
 
-Defined in [`AGENTS.md`](../../.claude/AGENTS.md), [`.opencode/agent/`](../../.opencode/agent/), [`setup-hackfusion.ps1`](../../01_Source_Code/Other_Files/setup-hackfusion.ps1), and [`OPENCODE_SETUP_README.md`](OPENCODE_SETUP_README.md). These are **development-time engineering governance roles**, completely separate from runtime application execution.
+Defined in [`AGENTS.md`](../../.claude/AGENTS.md), [`.opencode/agent/`](../../.opencode/agent/), [`setup-hackfusion.ps1`](../../01_Source_Code/Other_Files/setup-hackfusion.ps1). These are **development-time engineering governance roles**, completely separate from runtime application execution.
 
 | OpenCode Agent | Edit Scope | Denied Paths / Tools | Role |
 |---|---|---|---|
@@ -484,8 +483,8 @@ flowchart LR
 | Integration | Active Setting | Available Modes | Notes |
 |---|---|---|---|
 | PostgreSQL + `pgvector` | `postgres` (Supabase pooler) | `postgres`, `memory` | Live DB (`49` tables, `1,600` historical cases) |
-| AI LLM Triage | `mock` | `mock`, `disabled`, `openai_compatible` | `OpenAICompatibleAIProvider` (Gemini, `SIX_AGENT_CONTRACTS`) (`IMPLEMENTED BUT NOT ACTIVE`) |
-| Embeddings | `mock` | `mock`, `disabled`, `openai_compatible`, `local_e5`, `local_disk` | `LocalE5EmbeddingProvider` and `OpenAICompatibleEmbeddingProvider` (`IMPLEMENTED BUT NOT ACTIVE`) |
+| AI LLM Triage | `mock` | `mock`, `disabled`, `openai_compatible` | `OpenAICompatibleAIProvider` (`IMPLEMENTED`, Gemini on the demo server) |
+| Embeddings | `mock` | `mock`, `disabled`, `openai_compatible`, `local_e5`, `local_disk` | `LocalE5EmbeddingProvider` (`IMPLEMENTED`, active on the demo server) |
 | Speech-to-Text | `mock` | `mock`, `openai`, `local_whisper`, `disabled` | Local faster-whisper `small` and `OpenAIWhisperSTTProvider` (`IMPLEMENTED BUT NOT ACTIVE`); Marathi and Hindi speech not yet verified |
 | Telegram Bot | Token configured | Long polling + signed webhook | **Active** live bot polling |
 | WhatsApp Cloud API | `mock` | `mock`, `disabled`, `cloud_api` | Meta HMAC webhook & client implemented (`MOCK` active) |
@@ -496,7 +495,7 @@ flowchart LR
 
 ## 22. Architectural Gaps and Technical Debt
 
-1. **Mock Providers Active by Default (`High`):** `ai_provider`, `embedding_provider`, `stt_provider`, and `whatsapp_provider` all default to `mock`, and `langfuse_enabled` defaults to `false`. Unseen metaphorical/inflected Marathi complaints fail keyword extraction (`cat=None`).
+1. **Mock Providers by Default (`High`):** a copy without settings uses mock AI, embeddings, speech and WhatsApp, and Langfuse is off. The demo server uses Gemini and e5.
 2. **Unused Placeholder Package (`Low`):** [`01_Source_Code/Backend/app/agents/__init__.py`](../../01_Source_Code/Backend/app/agents/__init__.py) exists as an empty directory while live agents reside in `01_Source_Code/Backend/app/ai/`.
 3. **Remote WAN DB Latency (`Medium`):** Current `.env` targets Tokyo Supabase (`aws-0-ap-northeast-1`), adding ~`400–650 ms` WAN RTT per SQL statement on multi-query routes.
 4. **Latest Migrations Required (`High`):** complaints can no longer be saved on a database without the tables up to `0026_citizen_incident_proofs`. Run `alembic upgrade head` before starting this version.
@@ -537,5 +536,5 @@ flowchart LR
 * **`DeterministicPolicyEngine`:** Non-AI rule evaluator enforcing `grievance_category_master` safety, sensitivity, identity-hiding, and routing rules.
 * **`AI_SYSTEM`:** Reserved `ActorType` in `audit_logs` distinguishing AI-initiated actions from `USER` and `SYSTEM` actions.
 * **`realtime_events`:** PostgreSQL append-only event table enabling cross-process SSE delivery from Telegram/worker processes to FastAPI clients.
-* **`sla-model-1.0.0`:** Trained `xgboost` artifact bundle (`model_bundle.joblib`) predicting SLA resolution duration and breach probability.
+* **`sla-model-2.0.0`:** Trained `xgboost` artifact bundle (`model_bundle.joblib`) predicting SLA resolution duration and breach probability.
 * **OpenCode Subagents:** Development-time engineering personas in `.opencode/agent/` governing code edits; never invoked at runtime.
