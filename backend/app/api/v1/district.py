@@ -29,6 +29,7 @@ from app.models.enums import (
     NotificationEventType,
 )
 from app.models.phase8 import ComplaintCommunicationRecord
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 from app.services.district_overview import DistrictOverview
 from app.services.location_signals import LocationSignals
@@ -459,7 +460,9 @@ async def complaint_location_signals(
     workflow: Annotated[ComplaintWorkflowService, Depends(get_complaint_workflow_service)],
 ) -> dict[str, Any]:
     """Location findings of one complaint in the caller's department."""
-    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    record = await workflow.enforce_complaint_department_scope(
+        actor, complaint_id, action=ComplaintAccessAction.VIEW
+    )
     found = await signals.for_complaint(record.complaint_id)
     # A department-scoped officer learns that there are others, not which ones.
     show_ids = actor.department_code is None

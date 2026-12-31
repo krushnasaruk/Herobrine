@@ -125,6 +125,7 @@ class StaffComplaintDetail:
     related_candidates: Any
     incidents: tuple[Any, ...]
     recommendations: tuple[Any, ...]
+    can_manage: bool = False
 
 
 # The department has to act. A proposed fix waits for the citizen instead.
@@ -287,6 +288,29 @@ class ComplaintWorkflowService:
             and await self._auth.has_posting(actor)
         )
 
+    @staticmethod
+    def _may_view_unplaced(
+        actor: ActorContext,
+        record: ComplaintRecord,
+        decisions: tuple[PolicyDecision, ...],
+        reach: ActorReach,
+    ) -> bool:
+        """A supervisor for all departments may look at ordinary cases without a confirmed area."""
+        return (
+            actor.canonical_role is CanonicalRole.LOCAL_SUPERVISOR
+            and not actor.department_code
+            and record.administrative_unit_id is None
+            and record.assigned_office_id is None
+            and any(
+                scope.assignment_role is CanonicalRole.LOCAL_SUPERVISOR
+                and scope.office_department_id is None
+                for scope in reach.scopes
+            )
+            # Without a stored decision nobody knows yet whether the case is sensitive.
+            and bool(decisions)
+            and not any(d.sensitive or d.identity_hiding_required for d in decisions)
+        )
+
     async def _can_access_staff_record(
         self,
         actor: ActorContext,
@@ -299,6 +323,10 @@ class ComplaintWorkflowService:
         canonical = actor.canonical_role
         if canonical is None or canonical is CanonicalRole.CITIZEN:
             return False
+        viewing = action is ComplaintAccessAction.VIEW
+        if viewing:
+            # Whoever may read a case may also look at it.
+            action = ComplaintAccessAction.READ
         dept = routed_department_code_for(record, decisions)
         if canonical is CanonicalRole.SYSTEM_ADMIN:
             # Administrators may look a case up for support. They never change or decide one.
@@ -308,6 +336,8 @@ class ComplaintWorkflowService:
             if self._auth is None:
                 return False
             reach = reach or await self._auth.load_reach(actor)
+            if viewing and self._may_view_unplaced(actor, record, decisions, reach):
+                return True
             if (
                 record.assigned_officer_id == actor.actor_id
                 and canonical is not CanonicalRole.COLLECTOR
@@ -409,6 +439,20 @@ class ComplaintWorkflowService:
         )
         return record
 
+    async def enforce_change_without_department(
+        self, actor: ActorContext, complaint_id: str | None
+    ) -> None:
+        """Check the area for staff whom the department check of a task or suggestion skips."""
+        if (
+            complaint_id
+            and not actor.department_code
+            and actor.canonical_role
+            in {CanonicalRole.LOCAL_OFFICER, CanonicalRole.LOCAL_SUPERVISOR}
+        ):
+            await self.enforce_complaint_department_scope(
+                actor, complaint_id, action=ComplaintAccessAction.MANAGE
+            )
+
     async def is_protected_case(self, complaint_id: str) -> bool:
         """True when any recorded decision marks the case sensitive or hides the identity."""
         if self._policy_repo is None:
@@ -485,7 +529,7 @@ class ComplaintWorkflowService:
             decisions_by_cid: dict[str, tuple[PolicyDecision, ...]] = {}
             async for rec, decs in self._scan_with_decisions(routed_department_code=scoped_dept):
                 if use_hierarchy and not await self._can_access_staff_record(
-                    actor, rec, decisions=decs, reach=reach
+                    actor, rec, decisions=decs, action=ComplaintAccessAction.VIEW, reach=reach
                 ):
                     continue
                 records.append(rec)
@@ -693,6 +737,7 @@ class ComplaintWorkflowService:
         created_before: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        action: ComplaintAccessAction = ComplaintAccessAction.READ,
     ) -> tuple[StaffComplaintSummaryItem, ...]:
         """List operational complaints with policy, incident, and SLA enrichment.
 
@@ -739,7 +784,7 @@ class ComplaintWorkflowService:
                 if rec.complaint_id in in_checks and rec.status == ComplaintStatus.AWAITING_REVIEW:
                     continue
                 if use_hierarchy and not await self._can_access_staff_record(
-                    actor, rec, decisions=decs, reach=reach
+                    actor, rec, decisions=decs, action=action, reach=reach
                 ):
                     continue
                 if requires_human_review is not None:
@@ -865,7 +910,10 @@ class ComplaintWorkflowService:
                 else ()
             )
             await self._enforce_staff_department_scope(
-                actor, record, decisions=decs, action=ComplaintAccessAction.READ
+                actor, record, decisions=decs, action=ComplaintAccessAction.VIEW
+            )
+            can_manage = await self._can_access_staff_record(
+                actor, record, decisions=decs, action=ComplaintAccessAction.MANAGE
             )
 
         is_sensitive, _, _ = _is_sensitive_or_review_protected(decs)
@@ -940,6 +988,7 @@ class ComplaintWorkflowService:
             related_candidates=related,
             incidents=incidents,
             recommendations=recs,
+            can_manage=can_manage,
         )
 
     async def _transfer_right(

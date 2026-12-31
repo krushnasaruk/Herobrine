@@ -451,9 +451,13 @@ async def test_complaints_reach_the_officer_of_their_area_and_department(pg_uri:
             (supervisor, chosen, 200),
             (supervisor, words, 200),
             (other, chosen, 403),
-            (other, words, 403),
+            # Without a confirmed area, a supervisor for all departments may only read it.
+            (other, words, 200),
         ):
             assert await staff.opens(by, number) == expected
+
+        read_only = await staff.api.http.get(f"/api/v1/staff/complaints/{words}", headers=other)
+        assert read_only.json()["can_manage"] is False
 
         # The supervisor can hand the case only to an officer of that place and department.
         async def give(username: str) -> int:

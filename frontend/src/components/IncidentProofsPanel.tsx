@@ -19,6 +19,7 @@ export function IncidentProofsPanel({
   proofs,
   token,
   canUpload,
+  readOnly = false,
   onChanged,
   onUnauthorized,
 }: {
@@ -26,6 +27,7 @@ export function IncidentProofsPanel({
   proofs: IncidentProofRecord[];
   token: string;
   canUpload: boolean;
+  readOnly?: boolean;
   onChanged: () => Promise<void>;
   onUnauthorized: () => void;
 }) {
@@ -261,7 +263,7 @@ export function IncidentProofsPanel({
                       <Download className="size-3.5" />
                       Download
                     </button>
-                    <button
+                    {!readOnly && (<button
                       type="button"
                       disabled={redecodingId === item.proof_id}
                       onClick={() => void handleRedecode(item.proof_id)}
@@ -269,7 +271,7 @@ export function IncidentProofsPanel({
                     >
                       <RefreshCw className="size-3.5" />
                       {redecodingId === item.proof_id ? "Decoding…" : "Re-decode"}
-                    </button>
+                    </button>)}
                   </div>
                 </div>
 

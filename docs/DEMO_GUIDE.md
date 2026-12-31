@@ -10,7 +10,7 @@ How to show the platform to judges. Use made-up complaints only. The roles follo
 4. Use two browser windows, one for the citizen and one private window for staff.
 5. As the citizen, choose a taluka as your area, for example Loha, and allow camera and location.
 
-**Which supervisor:** a supervisor of a department sees all its cases, also Telegram cases without an area. The supervisor for all departments has the made-up posting for the talukas and sees only cases with a taluka. A case that moves up goes to that supervisor first when its place is known.
+**Which supervisor:** a supervisor of a department sees all its cases, also Telegram cases without an area. The supervisor for all departments has the made-up posting for the talukas and works on cases with a taluka. Cases without a confirmed area, such as Telegram ones, are read-only for them, and sensitive ones are hidden. A case that moves up goes to that supervisor first when its place is known.
 
 ## Ways to report
 

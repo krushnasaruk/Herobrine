@@ -494,6 +494,11 @@ class PrioritizationService:
         )
         return tuple(rows)
 
+    async def complaint_of(self, recommendation_id: UUID) -> str | None:
+        """Return the complaint that a recommendation is about, if it is about one."""
+        existing = await self._pred_repo.get_recommendation(recommendation_id)
+        return existing.complaint_id if existing is not None else None
+
     async def review_recommendation(
         self,
         recommendation_id: UUID,

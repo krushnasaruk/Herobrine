@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.dependencies import (
+    get_container,
     get_prioritization_service,
     get_realtime_broker,
     get_recurrence_prediction_service,
@@ -195,6 +196,9 @@ async def review_recommendation(
     realtime_broker: Annotated[RealtimeEventBroker, Depends(get_realtime_broker)],
 ) -> ProactiveRecommendationResponse:
     """Authorize, reject, or dismiss a proactive recommendation with full audit trail."""
+    await get_container(request).complaint_workflow_service.enforce_change_without_department(
+        actor, await prio_service.complaint_of(recommendation_id)
+    )
     req_id = getattr(request.state, "request_id", None) or request_id_var.get()
     updated = await prio_service.review_recommendation(
         recommendation_id,

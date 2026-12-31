@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from app.models.enums import Role
-from tests.integration.test_community_postgres import Api
+from app.models.prediction import (
+    ProactiveRecommendationRecord,
+    RecommendationTargetType,
+    RecommendationType,
+    RiskLevel,
+)
+from tests.agent_scenario import submit
+from tests.integration.test_community_postgres import Api, jpeg
 from tests.integration.test_community_postgres import pg_uri as pg_uri
 from tests.integration.test_district_and_google_postgres import (
     COLLECTOR,
@@ -250,3 +258,126 @@ async def test_a_case_from_every_channel_can_be_solved(pg_uri: str, channel: str
         # An officer's report is not a confirmed fix. The citizen still has to say yes.
         rows = await api.sql("SELECT status FROM complaints WHERE complaint_id = :id", id=case)
         assert rows[0][0] == "resolution_proposed"
+
+
+async def test_supervisor_for_all_departments_reads_cases_without_an_area(pg_uri: str) -> None:
+    async with district(pg_uri) as api:
+        telegram = (await submit(api.container)).complaint_id
+        with_photo = await api.reported(await api.citizen("tal-loha"))
+        sensitive = (await submit(api.container, category="c017", user="700101")).complaint_id
+        cases = (telegram, with_photo, sensitive)
+        for case in cases:
+            # Older than the time in which unfinished agent checks keep a case off the list.
+            await api.sql(
+                "UPDATE agent_jobs SET created_at = now() - interval '1 hour' "
+                "WHERE complaint_id = :id",
+                id=case,
+            )
+            await api.sql(
+                "UPDATE complaints SET administrative_unit_id = NULL, assigned_office_id = NULL, "
+                "assigned_officer_id = NULL WHERE complaint_id = :id",
+                id=case,
+            )
+
+        async def listed(headers: dict[str, str], query: str = "") -> set[str]:
+            page = await _get(api, f"/staff/complaints?limit=200{query}", headers)
+            return _ids(page["items"]) & set(cases)
+
+        supervisor = api.staff(None, Role.SUPERVISOR, SUPERVISOR)
+        assert await listed(supervisor) == {telegram, with_photo}
+        assert await listed(supervisor, "&originating_channel=telegram") == {telegram}
+        assert not await listed(api.staff("d001", Role.OFFICER, OFFICER)) & {telegram, sensitive}
+        assert await listed(api.staff(None, Role.ADMIN, "ADMIN-1")) == set(cases)
+        # The workspace and the staff app list only cases that the person can work on.
+        assert not _ids(await _get(api, "/staff/workspace", supervisor)) & set(cases)
+
+        base = f"/staff/complaints/{with_photo}"
+        assert (await _get(api, base, supervisor))["can_manage"] is False
+        for part in ("work-orders", "proofs", "summary-report", "community", "location-signals"):
+            await _get(api, f"{base}/{part}", supervisor)
+        await _get(api, f"/complaints/{with_photo}/priority", supervisor)
+        photo = await api.http.get(f"/api/v1{base}/photo", headers=supervisor)
+        assert photo.status_code == 200
+        hidden = await api.http.get(f"/api/v1/staff/complaints/{sensitive}", headers=supervisor)
+        assert hidden.status_code == 403
+
+        incident = {
+            "title": "Potholes near the market",
+            "category_code": "c001",
+            "jurisdiction": "Nanded District",
+            "locality": "Loha",
+            "initial_complaint_id": with_photo,
+            "linking_reason": "The same road as before.",
+        }
+        case = f"/complaints/{with_photo}"
+        order = {"title": "Repair the road", "instructions": "Fill holes.", "priority": "normal"}
+        refused = [
+            await _call(api, path, supervisor, body)
+            for path, body in (
+                (f"{case}/assign", {"department_code": "d001"}),
+                (f"{case}/status", {"status": "under_review", "reason": "Start the work."}),
+                (f"{case}/notes", {"body": "Looked at it."}),
+                (f"{case}/escalate", {"reason": "Please look at it."}),
+                (f"{case}/propose-resolution", {"resolution_summary": "The road is repaired."}),
+                (f"{base}/auto-assign", None),
+                (f"{base}/work-orders", order),
+                ("/incidents", incident),
+            )
+        ]
+        refused.append(
+            await api.http.put(
+                f"/api/v1{base}/photo/visibility", headers=supervisor, json={"hidden": True}
+            )
+        )
+        refused.append(
+            await api.http.post(
+                f"/api/v1{case}/proofs",
+                headers=supervisor,
+                files={"file": ("photo.jpg", jpeg(), "image/jpeg")},
+            )
+        )
+        # A field task and a message to the department belong to the same case.
+        roads = api.staff("d001", Role.OFFICER, "OFF-1")
+        made = await _call(api, f"{base}/work-orders", roads, order)
+        assert made.is_success, made.text
+        verify = {"action": "verify", "reason": "Checked on the spot."}
+        refused.append(
+            await api.http.patch(
+                f"/api/v1/staff/work-orders/{made.json()['work_order_id']}",
+                headers=supervisor,
+                json=verify,
+            )
+        )
+        sent = await _get(
+            api, f"/staff/webhooks/deliveries?complaint_id={with_photo}", supervisor
+        )
+        refused.append(
+            await _call(
+                api, f"/staff/webhooks/deliveries/{sent[0]['delivery_id']}/retry", supervisor
+            )
+        )
+        now = datetime.now(UTC)
+        advice = await api.container.prediction_repository.create_recommendation(
+            ProactiveRecommendationRecord(
+                recommendation_id=uuid4(),
+                recommendation_type=RecommendationType.SLA_RISK_MONITORING,
+                target_type=RecommendationTargetType.COMPLAINT,
+                target_id=with_photo,
+                complaint_id=with_photo,
+                department_code="d001",
+                risk_level=RiskLevel.HIGH,
+                title="Watch this case",
+                reason="It may be late.",
+                source_component="test",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        review = f"/recommendations/{advice.recommendation_id}/review"
+        refused.append(await _call(api, review, supervisor, {"decision": "dismissed"}))
+        assert [r.status_code for r in refused] == [403] * 13, [r.text for r in refused]
+
+        # With a confirmed area inside the posting the same person works on the case as before.
+        placed = await api.reported(await api.citizen("tal-loha"))
+        detail = await _get(api, f"/staff/complaints/{placed}", supervisor)
+        assert detail["can_manage"] is True

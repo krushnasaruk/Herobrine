@@ -24,7 +24,13 @@ async function loadPhoto(complaintId: string, token: string): Promise<string> {
 }
 
 /** The photo from the spot, where it was taken, and the neighbours' votes. */
-export function CommunityPanel({ complaintId }: { complaintId: string }) {
+export function CommunityPanel({
+  complaintId,
+  readOnly = false,
+}: {
+  complaintId: string;
+  readOnly?: boolean;
+}) {
   const { session, logout, eventSeq } = useAuth();
   const token = session?.accessToken;
   const [data, setData] = useState<ComplaintCommunity | null>(null);
@@ -131,7 +137,7 @@ export function CommunityPanel({ complaintId }: { complaintId: string }) {
           no. This is a hint, not a proof.
         </p>
       )}
-      {photo && (data.is_public || photo.is_hidden) && (
+      {photo && !readOnly && (data.is_public || photo.is_hidden) && (
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
           <button
             type="button"

@@ -318,6 +318,7 @@ class StaffComplaintDetailResponse(BaseModel):
     last_dispute_reason: str | None = None
     created_at: datetime
     updated_at: datetime
+    can_manage: bool
     policy_decisions: list[PolicyDecisionResponse] = Field(default_factory=list)
     communications: list[ComplaintCommunicationResponse] = Field(default_factory=list)
     audit_entries: list[AuditEntryResponse] = Field(default_factory=list)
@@ -362,6 +363,7 @@ class StaffComplaintDetailResponse(BaseModel):
             last_dispute_reason=None if protected else rec.last_dispute_reason,
             created_at=rec.created_at,
             updated_at=rec.updated_at,
+            can_manage=detail.can_manage,
             policy_decisions=[
                 PolicyDecisionResponse.from_decision(
                     d.model_copy(

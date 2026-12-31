@@ -153,7 +153,9 @@ async def list_work_orders(
     container = get_container(request)
     own_tasks_only = None
     try:
-        await container.complaint_workflow_service.enforce_complaint_department_scope(actor, cid)
+        await container.complaint_workflow_service.enforce_complaint_department_scope(
+            actor, cid, action=ComplaintAccessAction.VIEW
+        )
     except AuthorizationError:
         if not actor.department_code:
             raise
@@ -178,7 +180,11 @@ async def change_work_task(
     ],
 ) -> TaskState:
     """Record progress, verify, transfer or link one field task."""
-    return await get_container(request).work_order_service.change_task(task_id, actor, payload)
+    container = get_container(request)
+    await container.complaint_workflow_service.enforce_change_without_department(
+        actor, await container.work_order_service.complaint_of_task(task_id)
+    )
+    return await container.work_order_service.change_task(task_id, actor, payload)
 
 
 @router.post("/webhooks/mock-sink", response_model=MockWebhookSinkResponse)
@@ -228,7 +234,11 @@ async def retry_webhook_delivery(
     actor: Annotated[ActorContext, Depends(_WORK_ORDER_STAFF)],
 ) -> WebhookDeliveryResponse:
     """Send an undelivered event again and record its true outcome."""
-    return await get_container(request).work_order_service.retry_delivery(
+    container = get_container(request)
+    await container.complaint_workflow_service.enforce_change_without_department(
+        actor, await container.work_order_service.complaint_of_delivery(delivery_id)
+    )
+    return await container.work_order_service.retry_delivery(
         delivery_id,
         actor_id=actor.actor_id,
         department_scope=(
@@ -255,7 +265,7 @@ async def get_complaint_priority(
     """Return explainable priority breakdown (severity, urgency, sentiment, population)."""
     cid = _canonical_id(complaint_id)
     record = await workflow_service.enforce_complaint_department_scope(
-        actor, cid, action=ComplaintAccessAction.READ
+        actor, cid, action=ComplaintAccessAction.VIEW
     )
 
     sentiment_label = record.sentiment_label

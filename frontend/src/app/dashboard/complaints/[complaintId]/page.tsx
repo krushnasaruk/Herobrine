@@ -221,6 +221,9 @@ export default function ComplaintDetailWorkspacePage() {
   const policy = detail?.policy_decisions[0];
   const finished = detail ? FINISHED.includes(detail.status) : false;
   const confirmed = detail ? citizenConfirmed(detail) : false;
+  // A supervisor may look at a case without a confirmed area. Its changes would all be refused.
+  const readOnly = detail?.can_manage === false && session?.role !== "admin";
+  const canAct = session?.role !== "admin" && !readOnly;
   const prediction = detail?.sla_prediction;
   const suggestions = realSuggestions(detail?.recommendations ?? []);
   const voiceNotes = proofs.filter(
@@ -276,7 +279,7 @@ export default function ComplaintDetailWorkspacePage() {
       title={detail ? categoryName(detail.category_code, detail.category_label) : "Complaint"}
       subtitle={detail?.location}
       action={
-        detail && (
+        detail && !readOnly && (
           <Link href={`/dashboard/workspace/${complaintId}`} className="btn btn-primary print:hidden">
             Open in the workspace
           </Link>
@@ -459,13 +462,14 @@ export default function ComplaintDetailWorkspacePage() {
                 complaintId={complaintId}
                 proofs={proofs}
                 token={session.accessToken}
-                canUpload={!finished}
+                canUpload={!finished && !readOnly}
+                readOnly={readOnly}
                 onChanged={loadDetail}
                 onUnauthorized={logout}
               />
             )}
 
-            <CommunityPanel complaintId={complaintId} />
+            <CommunityPanel complaintId={complaintId} readOnly={readOnly} />
 
             <section>
               <SectionTitle>AI assessment</SectionTitle>
@@ -533,7 +537,7 @@ export default function ComplaintDetailWorkspacePage() {
                     <li key={rec.recommendation_id} className="py-5">
                       <h3 className="text-[16px] font-semibold">{rec.title}</h3>
                       <p className="mt-1 text-iron">{rec.reason}</p>
-                      {rec.status === "pending_review" ? (
+                      {rec.status === "pending_review" && !readOnly ? (
                         <div className="mt-3 flex flex-wrap gap-3">
                           <button
                             type="button"
@@ -698,6 +702,11 @@ export default function ComplaintDetailWorkspacePage() {
               </div>
             </div>
 
+            {readOnly ? (
+              <p className="rounded-panel bg-surface p-6 text-[15px] leading-6">
+                You can read this complaint but not change it, because its area is not confirmed.
+              </p>
+            ) : (
             <section className="rounded-panel bg-ink p-6 text-white md:p-7">
               <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">
                 {finished
@@ -858,6 +867,7 @@ export default function ComplaintDetailWorkspacePage() {
                 </form>
               )}
             </section>
+            )}
 
             {verification?.available && session && (
               <ExecutionReview
@@ -888,7 +898,7 @@ export default function ComplaintDetailWorkspacePage() {
 
             <section className="text-[14px] leading-6">
               <SectionTitle>Assignment and work orders</SectionTitle>
-              {session?.role !== "admin" && <form
+              {canAct && <form
                 className="mt-3 space-y-3 rounded-control border border-brand-100 p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -984,7 +994,7 @@ export default function ComplaintDetailWorkspacePage() {
                         {wo.task_state?.transfer_frozen && " · Senior intervention required (transfer frozen)"}
                       </div>
                       {wo.task_state && !["blocked", "completed", "cancelled"].includes(wo.task_state.status)
-                        && session?.role === "supervisor" && (
+                        && canAct && session?.role === "supervisor" && (
                           <form className="mt-2 space-y-2" onSubmit={(event) => {
                             event.preventDefault();
                             const form = new FormData(event.currentTarget);
@@ -1003,7 +1013,7 @@ export default function ComplaintDetailWorkspacePage() {
                         )}
                       {wo.task_state && !wo.task_state.transfer_frozen
                         && !["completed", "cancelled"].includes(wo.task_state.status)
-                        && session?.role === "supervisor" && (
+                        && canAct && session?.role === "supervisor" && (
                           <form className="mt-2 space-y-2 border-t border-brand-100 pt-2" onSubmit={(event) => {
                             event.preventDefault();
                             const form = new FormData(event.currentTarget);
@@ -1059,7 +1069,7 @@ export default function ComplaintDetailWorkspacePage() {
             </section>
 
             {/* An administrator may look at a case. Only its officers and supervisors act on it. */}
-            {session?.role !== "admin" && (<section>
+            {canAct && (<section>
               <SectionTitle>Other actions</SectionTitle>
               {session?.role === "supervisor" && (
                 <div className="mt-3 mb-4">
