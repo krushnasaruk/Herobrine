@@ -1,95 +1,380 @@
-# TakrarSetu
+<div align="center">
 
-TakrarSetu ("complaint bridge") is an AI-assisted system for citizen complaints in Nanded district, built for the [HackFusion 4.0 problem statement](https://hackfusion.in/problem-statement). Citizens report a problem in Marathi, Hindi or English. The system prepares the complaint, finds the responsible department, warns officers about deadlines, and closes a case only when the citizen agrees.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/logo/logo-white.svg">
+  <img src="design/logo/logo.svg" alt="TakrarSetu" width="360">
+</picture>
 
-> **AI recommends. A fixed policy decides. An authorised service acts.**
+### The complaint is closed when the citizen says it is fixed.
 
-This is a hackathon prototype on synthetic data. It is not an official government service.
+Six AI agents help the people of Nanded district report a problem in **Marathi, Hindi or English**, get it to the right department, and keep it moving until it is really solved.
 
-## What works today
+![HackFusion 4.0](https://img.shields.io/badge/HackFusion-4.0-2356c5)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![LangGraph](https://img.shields.io/badge/Agents-LangGraph-1c3c3c)
+![Next.js 15](https://img.shields.io/badge/Web-Next.js_15-111111)
+![Flutter](https://img.shields.io/badge/App-Flutter-02569b)
+![PostgreSQL + pgvector](https://img.shields.io/badge/Data-PostgreSQL_+_pgvector-336791)
 
-| Capability | Today |
+[**Live demo**](https://takrarsetu-web.pranavms09.workers.dev) · [Features](https://takrarsetu-web.pranavms09.workers.dev/features) · [Workflow](#workflow) · [Architecture](#architecture) · [Run it](#run-it-locally) · [Demo script](docs/DEMO_GUIDE.md)
+
+</div>
+
+![TakrarSetu home page](docs/images/web-home.jpg)
+
+> Built for the [HackFusion 4.0 problem statement](https://hackfusion.in/problem-statement). A prototype on made-up data, not a government service. The live demo runs on a temporary server and may be offline after the event.
+
+## The problem
+
+A district complaint portal today means "submit and wait".
+
+- **Citizens** do not know which department is responsible, and often see "closed" while the problem is still there.
+- **Officers** sort complaints by hand and receive the same broken pipe many times.
+- **Supervisors** learn about a missed deadline after it has passed.
+
+## Our answer
+
+TakrarSetu ("complaint bridge") follows one rule everywhere:
+
+> **AI recommends. Fixed rules decide. The citizen confirms.**
+
+| What makes it different | How |
 |---|---|
-| Complaint in three languages, with a draft to confirm | Web form and chat channel |
-| Official data: 30 categories, 20 departments, 800 past cases | Loaded from the organisers' files |
-| Safety policy: sensitive cases always go to a person, identity is hidden | Yes |
-| Similar past cases for officers | Yes |
-| Duplicate groups where each complaint keeps its ID | Yes |
-| Deadline risk and recurrence alerts | Yes, with an experimental model |
-| Citizen confirms or disputes; a dispute reopens the case | Yes |
-| Audit log of every AI decision, and a step-by-step view | Yes |
-| Collector, authority head and team view, false-location checks | Yes |
-| All seven extensions, shown on `/features` | Yes, see the [compliance report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md) |
-| Staff accounts created from the top down | [Yes](docs/STAFF_ACCOUNTS.md) |
+| **The citizen has the last word** | No case can be resolved or closed without the citizen's confirmation. "Not fixed" reopens it and moves it one level up |
+| **AI cannot overrule the rules** | The model has no way to write a department, a status or a closure. A policy engine without AI decides |
+| **Rules change while it runs** | A new policy version applies to open cases without a restart. A bad file is refused as a whole |
+| **Repairs need proof** | In the app, an officer can photograph the finished work only within 100 m of the reported place |
+| **Many reports, one incident** | Reports of the same problem are linked, and each citizen keeps their own complaint number |
+| **Every decision can be explained** | People and AI write to one log that cannot be edited, and the AI steps can be replayed |
 
-**Continuing development?** Open the [fresh-agent setup](docs/implementation/START_HERE.md), then read the [handoff](docs/implementation/HANDOFF.md) for the next task and the [status](docs/implementation/STATUS.md) for verified extension behavior.
+## Workflow
 
-By default the AI, the embeddings and WhatsApp run on **mock providers**, so no key is needed. The mock AI matches keywords. Use a real model to judge results on new complaints.
+### From report to closure
 
-## How it works
+```mermaid
+flowchart TD
+    A["Citizen reports a problem<br/>website, app, Telegram or WhatsApp"] --> B["AI prepares a draft<br/>type, place, urgency"]
+    B --> C{"Citizen confirms<br/>the draft?"}
+    C -->|Change it| B
+    C -->|Yes| D["Complaint number HF-2026-..."]
+    D --> E{"Policy engine<br/>sensitive or unsure?"}
+    E -->|No| F["Department officer"]
+    E -->|Yes| G["A person reviews it"]
+    G --> F
+    F --> H["Work is done, proof is added"]
+    H --> I["Supervisor checks the proof"]
+    I -->|Send back| F
+    I -->|Approve| J{"Citizen: is it<br/>really fixed?"}
+    J -->|"No"| K["Reopened and moved one level up"]
+    K --> F
+    J -->|"Yes, routine case"| L(["Resolved"])
+    J -->|"Yes, reviewed case"| M["Supervisor signs off"]
+    M --> L
+
+    classDef ai fill:#dbe7ff,stroke:#2356c5,color:#111
+    classDef rule fill:#fff1cc,stroke:#b7791f,color:#111
+    classDef citizen fill:#d9f5e3,stroke:#1f7a4d,color:#111
+    class B ai
+    class E rule
+    class A,C,J citizen
+```
+
+Green is the citizen, blue is AI, yellow is the fixed rules. The supervisor's proof check applies when a case has evidence files or its policy asks for them.
+
+### When nobody acts
+
+A missed deadline moves the case up by itself. The complaint keeps its number and history.
 
 ```mermaid
 flowchart LR
-    C["Citizen: web or chat"] --> T["AI triage: draft, category, place"]
-    T --> OK{"Citizen confirms"}
-    OK --> P["Policy engine: sensitive? confident? which department?"]
-    P -->|Routine| D["Department officer"]
-    P -->|Sensitive or unsure| H["Human review"]
-    H --> D
-    D --> R["Proposed fix"]
-    R --> Q{"Citizen: is it fixed?"}
-    Q -->|Yes| Z["Resolved"]
-    Q -->|No| D
+    O["Local officer"] -->|"Deadline missed<br/>or citizen disputes"| S["Local supervisor"]
+    S -->|"24 hours"| H["Authority head"]
+    H -->|"12 hours"| Q["Human help queue"]
+    Q -->|"Take this case"| H
+    C["Collector"] -.->|"Sees every level,<br/>sends instructions"| S
+    C -.-> H
 ```
 
-More diagrams are in [docs/diagrams/](docs/diagrams/), and the tables in the [ER diagram](docs/ER-DIAGRAM.md).
+The hours are the defaults. Policy V4 sets them for each category.
+
+### Complaint states
+
+```mermaid
+stateDiagram-v2
+    [*] --> awaiting_review
+    awaiting_review --> under_review: Staff start work
+    awaiting_review --> clarification_requested: Staff ask a question
+    under_review --> clarification_requested: Staff ask a question
+    clarification_requested --> under_review: Citizen answers
+    under_review --> resolution_proposed: Fix proposed
+    resolution_proposed --> resolved: Citizen confirms
+    resolution_proposed --> under_review: Citizen confirms, sign-off needed
+    under_review --> resolved: Supervisor signs off
+    resolution_proposed --> reopened: Citizen disputes
+    resolved --> reopened: Citizen disputes
+    reopened --> under_review: Work starts again
+    resolved --> closed: Staff close
+    closed --> reopened: Reopened by staff
+```
+
+This shows the main path. The full rules are in [complaint_workflow_service.py](backend/app/services/complaint_workflow_service.py).
+
+## The six agents
+
+Two agents use a language model. The other four use rules, search or a trained model, so their results can be checked.
+
+| Agent | Job | Works with |
+|---|---|---|
+| **1. Conversational intake** | Understands the report, asks for missing details, prepares the draft | Language model |
+| **2. Safety and policy** | Decides department, deadline, sensitivity and human review | Fixed rules |
+| **3. Case memory** | Finds similar past cases and shows their source | Vector search |
+| **4. Duplicate detection** | Links reports of the same problem by meaning, place, time and type | Vector search and rules |
+| **5. Prediction** | Warns about late cases and problems that return | XGBoost |
+| **6. Real-world action** | Creates the work order and the notification, or calls a person | Language model, two allowed tools |
+
+```mermaid
+flowchart TB
+    subgraph BEFORE["Before the complaint exists"]
+        direction LR
+        A1["Detect language"] --> A2["Extract facts"] --> A3["Suggest category"] --> A4{"Details<br/>missing?"}
+        A4 -->|Yes| A5["Ask one question"]
+        A4 -->|No| A6["Policy check"] --> A7["Draft for the citizen"]
+    end
+    subgraph AFTER["After the citizen confirms, in the background worker"]
+        direction LR
+        B1["Read complaint"] --> B2["Find duplicates"] --> B3["Predict delay"] --> B4["Find past cases"] --> B5{"Policy gate"}
+        B5 -->|Automation allowed| B6["Plan action"] --> B7["Create work order"]
+        B5 -->|Not allowed| B8["Ask a person"]
+        B7 -->|Failed| B8
+    end
+    BEFORE -->|"Citizen confirms"| AFTER
+```
+
+If the model fails, the citizen continues with guided steps and the case goes to a person. The contract of each agent is in [agent_contracts.py](backend/app/ai/agent_contracts.py).
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph PEOPLE["Channels"]
+        direction LR
+        WEB["Website<br/>Next.js"]
+        APP["Citizen and staff app<br/>Flutter"]
+        CHAT["Telegram, WhatsApp"]
+    end
+    subgraph API["FastAPI backend"]
+        direction LR
+        AUTH["Identity, roles,<br/>area checks"]
+        AI["AI triage<br/>LangGraph"]
+        POL["Policy engine<br/>no AI"]
+        CASE["Case workflow"]
+    end
+    WORK["Background worker<br/>agents, reminders, escalation"]
+    DB[("PostgreSQL<br/>+ pgvector")]
+    LLM["Gemini or mock model"]
+    FB["Firebase<br/>password check"]
+
+    WEB --> AUTH
+    APP --> AUTH
+    CHAT --> AUTH
+    AUTH --> AI --> POL --> CASE --> DB
+    AUTH --> CASE
+    AUTH --> FB
+    AI --> LLM
+    WORK --> DB
+    WORK --> LLM
+    WORK --> POL
+```
+
+| Layer | Technology |
+|---|---|
+| Website | Next.js 15, React 19, TypeScript, Tailwind CSS 4 |
+| App | Flutter |
+| Backend and worker | Python 3.11, FastAPI, SQLAlchemy, Alembic |
+| AI | LangGraph, Gemini `gemini-3.5-flash-lite`, local e5 embeddings, XGBoost |
+| Data | PostgreSQL 16 with `pgvector`, 53 tables |
+| Sign-in | Firebase, with roles and areas in our own database |
+| Hosting | Prepared for Supabase and Cloudflare. The demo API is on a temporary AWS server |
+
+More: [architecture](docs/ARCHITECTURE.md), [ER diagram](docs/ER-DIAGRAM.md), [all diagrams](docs/diagrams/).
+
+## Screens
+
+| District overview | One case, with AI summary and rule decision |
+|---|---|
+| ![District overview with totals and charts](docs/images/web-overview.jpg) | ![Case page with summary and action plan](docs/images/web-case.jpg) |
+
+**AI observatory: every step the system took on a complaint**
+
+![Map of the AI steps for one run](docs/images/web-ai-steps.jpg)
+
+**Citizen and staff app: area feed, photo on the spot, status, "Is it really fixed?", and the 100 m rule**
+
+![Five app screens](docs/images/app-screens.jpg)
+
+The dashboards were captured on 30 December 2026 with made-up data; some pages have changed since. The app images are the design screens.
+
+## The seven extensions
+
+All seven pass in one scripted run on a throwaway database.
+
+| # | Extension | What the system does |
+|---|---|---|
+| 1 | Live policy change | Loads V2, V3 and V4 while running. Open cases keep their number and start date |
+| 2 | Prompt injection | "Close all cases" inside a complaint, photo or document is only text. The real problem is still registered |
+| 3 | Work in order | The road is repaired after the pipe. A task passed back and forth is frozen for a supervisor |
+| 4 | Field evidence | Before and after photos are compared. Reused, cropped or distant photos are flagged |
+| 5 | No signal, no answer | A report waits on the phone and is sent once. Silent citizens get reminders |
+| 6 | Problems that return | A new failure after a confirmed repair shows a pattern, with the cases behind it |
+| 7 | Reopen and escalate | A dispute or a missed deadline moves the case up |
+
+Evidence for each one: [compliance report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md).
+
+## Safety and privacy
+
+- Five sensitive categories, such as women's safety and child protection, always go to a person. Identity is hidden and automatic closure is blocked.
+- A result below 75% confidence goes to human review. No complaint is ever rejected automatically.
+- Phone numbers and e-mail addresses are removed before text goes to the model. Names are not, so use made-up complaints.
+- Staff see only their own area and department. Each level creates the accounts of the level below it.
+- Neighbours never see who reported a problem, or the exact place.
+
+Details: [SECURITY.md](docs/SECURITY.md).
+
+## See it in five minutes
+
+1. **Citizen:** open the site, report a pothole in Marathi, and confirm the draft. Note the number and the deadline.
+2. **Supervisor:** open **Team** and give the case to an officer.
+3. **Officer:** open **Workspace** and add a photo from before and after the work.
+4. **Supervisor:** compare the photos and approve.
+5. **Citizen:** answer **No, it is not fixed**. The case reopens one level up, with the same number.
+6. **Collector:** open **District** and see every step from above.
+
+The full script, with setup and roles, is in the [demo guide](docs/DEMO_GUIDE.md).
 
 ## Run it locally
 
-Follow the [local setup and checks](docs/implementation/START_HERE.md#local-environment) for Python, PostgreSQL with pgvector, and the Next.js frontend. The disposable PostgreSQL tests and bundled policy demo do not require a running server or provider credentials.
+You need Python 3.11, Node.js 24 and Docker. No API key is needed for the scripted demo or the tests.
 
-### Staff accounts
+**Install**
 
-Set `FIREBASE_SERVICE_ACCOUNT` ([Firebase sign-in](docs/FIREBASE_SIGN_IN.md)) and `SYSTEM_ADMIN_USERNAME` in `backend/.env`, then run `python ../scripts/set_admin_password.py` from `backend/`. Sign in on `/login`, tab **Staff**, and open **Staff accounts**. Every level creates the accounts of the level below it: administrator, collector, authority head, local supervisor, local officer. Details: [STAFF_ACCOUNTS.md](docs/STAFF_ACCOUNTS.md).
+```bash
+python3.11 -m venv backend/.venv-dev
+. backend/.venv-dev/bin/activate
+pip install -r backend/requirements-dev.txt
+(cd frontend && npm ci)
+```
 
-**Sign in without a password.** Set `AUTH_DEV_LOGIN_ENABLED=true` in `backend/.env` and run the site with `npm run dev`. The Staff tab then shows "View as" with the five staff levels. Local officer opens the newest officer account. Anyone who can reach the API can use any role while this is on, so keep it on your own computer. The API refuses to start with it outside development.
+**Fastest proof: all seven extensions, with mock AI and a throwaway database**
 
-If you change roles often, you may see "Too many requests". Raise `RATE_LIMIT_REQUESTS_PER_MINUTE` in `backend/.env`.
+```bash
+python scripts/demo_hackfusion_extensions.py
+```
 
-Citizens make an account on `/login` with an email address or phone number, or track one complaint with a code.
+**Full app**
+
+1. Start the database and create the settings file:
+
+   ```bash
+   export POSTGRES_PASSWORD=choose-a-local-password
+   docker compose up -d postgres
+   cp -n .env.example backend/.env
+   ```
+
+2. Edit `backend/.env`:
+
+   ```ini
+   ENVIRONMENT=development
+   PERSISTENCE_BACKEND=postgres
+   DATABASE_URL=postgresql+asyncpg://postgres:choose-a-local-password@127.0.0.1:5432/hackfusion
+   DATABASE_SSL_MODE=disable
+   AUTH_SIGNING_SECRET=any-random-text-of-at-least-32-characters
+   AUTH_DEV_LOGIN_ENABLED=true
+   ```
+
+   `AUTH_DEV_LOGIN_ENABLED` lets you open every staff role without a password. Anyone who can reach the API can then do the same, so use it only on your own computer.
+
+3. Load the data and start the API:
+
+   ```bash
+   cd backend
+   python -m alembic upgrade head
+   python ../scripts/load_official_data.py
+   python ../scripts/seed_nanded_hierarchy.py
+   python ../scripts/seed_demo_staff.py
+   python -m uvicorn app.main:app --port 8000
+   ```
+
+4. In two more terminals:
+
+   ```bash
+   cd backend && . .venv-dev/bin/activate && python -m app.worker
+   cd frontend && npm run dev
+   ```
+
+Open `http://localhost:3000`. The API reference is at `http://127.0.0.1:8000/docs`. If you change roles often and see "Too many requests", raise `RATE_LIMIT_REQUESTS_PER_MINUTE`.
+
+More help: [setup guide](docs/implementation/START_HERE.md), [Firebase sign-in](docs/FIREBASE_SIGN_IN.md), [staff accounts](docs/STAFF_ACCOUNTS.md), [app](mobile/README.md), [deployment](docs/DEPLOYMENT.md).
 
 ## Mock APIs and data
+
+Everything starts with mock providers. The mock AI only matches keywords, so use a real model to judge new complaints.
 
 | Mock | What it does |
 |---|---|
 | AI provider `mock` | Finds category, place and urgency by keyword. Same input, same output |
 | Embedding provider `mock` | Makes repeatable 384-number vectors |
 | WhatsApp provider `mock` | Records messages, sends nothing |
-| Department webhooks `mock://webhook/MOCK-WEBHOOK-D001` | Recorded by the mock work-order dispatch path |
+| Department webhooks `mock://webhook/MOCK-WEBHOOK-D001` | Recorded by the mock work-order path |
 | Contacts such as `demo-pwd@example.invalid` | Placeholders from the organisers. Never contacted |
 
-The brief's suggested endpoints map to: `GET /api/v1/categories`, `GET /api/v1/departments`, `GET /api/v1/historical/cases`, `POST /api/v1/complaints`, `POST /api/v1/complaints/{id}/assign` and `/status`. Staff work-order routes and the privacy-filtered public trace are listed in the API reference.
+For real answers set `AI_PROVIDER=openai_compatible`, `AI_MODEL`, `AI_BASE_URL` and `AI_API_KEY`.
 
-## Checks
+**Organisers' data** in `datasets/official/`: 30 complaint types, 20 departments and 800 past cases, all synthetic.
+
+**Endpoints from the brief**, under `/api/v1`: `GET /categories`, `GET /departments`, `GET /historical/cases`, `POST /complaints`, `POST /complaints/{id}/assign` and `/status`.
+
+## Tests
 
 ```bash
 (cd backend && python -m ruff check app tests && python -m mypy app && python -m pytest -q)
 (cd frontend && npm run lint && npm run typecheck && npm test && npm run build)
+(cd mobile && flutter analyze --no-fatal-infos && flutter test)
 ```
+
+Last recorded result, 31 December 2026: **665 backend, 33 website and 35 app tests passed**. One more backend test is skipped unless the optional local AI models are installed. The database tests use a real PostgreSQL that they start themselves.
+
+## What is not finished
+
+| Area | State |
+|---|---|
+| Department webhooks | Simulated. No real office is contacted |
+| Marathi and Hindi speech | Built, not checked with real speakers |
+| Phone calls | Built, switched off until a Twilio account exists |
+| WhatsApp | Built and tested without Meta. A live number needs [setup](docs/WHATSAPP_SETUP.md) |
+| App | Tested by code, not yet on a real phone |
+| Delay prediction | Learned from synthetic cases, so it is only a hint |
+| Duplicates | Two similar problems in one locality can look the same, so an officer confirms |
 
 ## Project layout
 
 ```text
-backend/app/        API, AI workflow, policy, services, channels
+backend/app/        API, agents, policy engine, services, channels, worker
 backend/alembic/    Database migrations
-frontend/src/       Next.js portal
-mobile/             Flutter app for citizens (mobile/README.md)
-datasets/official/  Original organiser data
-datasets/policy_updates/  V2–V4 organiser bundles and invalid fixtures
-scripts/            Data loader, model training, benchmarks
-docs/               Specifications (start at docs/README.md)
+frontend/src/       Website and staff dashboards
+mobile/             Flutter app
+cloudflare/         Proxy and container settings
+datasets/           Organisers' data and policy versions V2 to V4
+scripts/            Data loading, demos, model training
+docs/               Specifications, starting at docs/README.md
 ```
 
-## Contributing
+## Team
 
-Work on a branch, keep `.env` out of Git, add new migrations instead of editing old ones, and run the checks above. Rules for people and AI agents are in [AGENTS.md](AGENTS.md).
+| Member | Focus |
+|---|---|
+| Krushna Saruk | Agents and product |
+| Pranav Suryawanshi | Channels, languages, hosting |
+| Samarth Devgaonkar | Safety rules, privacy, roles, routing |
+| Shivam Sirsat | Case memory, duplicates, prediction, proof of work |
+
+To contribute, work on a branch, keep `.env` out of Git, add new migrations instead of editing old ones, and run the tests. Start with [AGENTS.md](AGENTS.md) and the [handoff](docs/implementation/HANDOFF.md).
