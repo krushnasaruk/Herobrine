@@ -1,6 +1,6 @@
 # UI and UX Specification
 
-All screens share one design, renewed on 2026-12-30. This file says what screens must do.
+All screens share one design. This file says what they must do.
 
 ## 1. Design goals
 

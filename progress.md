@@ -47,8 +47,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Next
 
-1. Set `FIREBASE_SERVICE_ACCOUNT` and the administrator on the server, merge, end the demo staff.
+1. Merge PR #18, end the demo staff.
 2. Try the app on a real phone (camera, position, sharing).
-3. Let AWS trust the renamed repository; [deployment](docs/DEPLOYMENT.md) (section 6) fails until then.
-4. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
-5. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.
+3. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
+4. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.
