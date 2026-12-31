@@ -1,0 +1,121 @@
+case_id,language,expected_category,text
+ACC-001,en,c001,Our two-wheeler fell last night because the main road outside the grain market in Loha is full of deep craters.
+ACC-002,hi,c001,बिलोली बाज़ार वाली सड़क पर इतने गहरे गड्ढे हैं कि रोज़ कोई न कोई गिर रहा है।
+ACC-003,mr,c001,"मुखेड बस स्थानकाजवळचा डांबरी रस्ता पूर्ण उखडला आहे, गाडी चालवणे अवघड झाले आहे."
+ACC-004,romanised,c001,"Degloor naka ke paas road ekdum kharab hai, bade bade khadde ho gaye hain."
+ACC-005,en,c002,The walking path beside Shivaji Nagar road has broken tiles and my grandmother tripped on it.
+ACC-006,hi,c002,"वज़ीराबाद में पैदल चलने वालों की पटरी टूटी हुई है, लोगों को सड़क पर चलना पड़ता है।"
+ACC-007,mr,c002,"भोकर मुख्य रस्त्यालगत पादचाऱ्यांसाठीचा मार्ग खचला आहे, चालताना लोक पडतात."
+ACC-008,romanised,c002,"Station road cha footpath tutla aahe, lok rastyavarun chaltat, Nanded."
+ACC-009,en,c003,Clean drinking water has been gushing out of a cracked underground pipe near the Kandhar bus stop since Monday.
+ACC-010,hi,c003,हदगांव में हमारे घर के सामने पानी की पाइप फट गई है और दिन भर पानी बह रहा है।
+ACC-011,mr,c003,धर्माबादमध्ये शाळेजवळ नळाची मुख्य वाहिनी फुटली असून पाणी रस्त्यावर वाहत आहे.
+ACC-012,romanised,c003,"CIDCO madhe pipe leak hot aahe, khup pani vaya jat aahe tin divsa pasun."
+ACC-013,en,c004,"Taps in our lane in Umri run for only ten minutes, and some days nothing comes at all."
+ACC-014,hi,c004,किनवट के हमारे मोहल्ले में चार दिन से नल में पानी नहीं आया है।
+ACC-015,mr,c004,"आमच्या गल्लीत आठवड्यातून एकदाच पाणी येते, तेही कमी दाबाने. नायगाव."
+ACC-016,romanised,c004,"Paani ka koi time nahi hai, kabhi raat 2 baje aata hai kabhi aata hi nahi. Himayatnagar."
+ACC-017,en,c005,The tap water in Ardhapur is yellow and smells bad. Two children in our building have loose motions.
+ACC-018,hi,c005,"मुदखेड में नल से गंदा और बदबूदार पानी आ रहा है, पीने लायक नहीं है।"
+ACC-019,mr,c005,"नळाला गढूळ पाणी येत आहे आणि त्यात किडे दिसतात, माहूर."
+ACC-020,romanised,c005,"Nal ka paani kaala aa raha hai aur smell bhi hai, peene se pet dard ho raha hai, Loha."
+ACC-021,en,c006,The garbage truck has not come to our street in Taroda for eight days and the bins at home are overflowing.
+ACC-022,hi,c006,"कचरा गाड़ी एक हफ्ते से हमारी कॉलोनी में नहीं आई है, देगलूर।"
+ACC-023,mr,c006,"घंटागाडी पाच दिवसांपासून आमच्या वॉर्डात आलेली नाही, कंधार."
+ACC-024,romanised,c006,"Ghanta gadi yet nahi roj, kachra gharatach sachla aahe, Vazirabad Nanded."
+ACC-025,en,c007,People from the hotels throw their waste on the empty plot behind the Bhokar market and it has become a huge heap.
+ACC-026,hi,c007,"स्कूल के पास खाली मैदान में लोग खुले में कूड़ा फेंक रहे हैं, बिलोली।"
+ACC-027,mr,c007,"नदीकाठी रात्री ट्रॅक्टरने कचरा आणून टाकला जातो, मुखेड."
+ACC-028,romanised,c007,"Khali plot pe sab log kachra daalte hain, bahut gandagi ho gayi hai, Umri."
+ACC-029,en,c008,The gutter in front of our house in Itwara is choked and dirty water keeps coming back up.
+ACC-030,hi,c008,"नाली जाम हो गई है और गंदा पानी घरों के सामने जमा है, हदगांव।"
+ACC-031,mr,c008,"गटार तुंबले आहे, सांडपाणी रस्त्यावर येत आहे. धर्माबाद."
+ACC-032,romanised,c008,"Nali block ho gayi hai, do hafte se safai nahi hui, Kinwat."
+ACC-033,en,c009,Our lane in Naigaon is completely dark at night because the lamps on four poles stopped working.
+ACC-034,hi,c009,"मंदिर वाली गली की बत्ती पंद्रह दिन से बंद है, रात में अंधेरा रहता है, अर्धापुर।"
+ACC-035,mr,c009,"चौकातील पथदिवे बंद आहेत, रात्री महिलांना भीती वाटते. लोहा."
+ACC-036,romanised,c009,"Street light band aahe amchya colony madhe, ratri kahi disat nahi, Mudkhed."
+ACC-037,en,c010,A live electric cable is hanging low near the children's playground in Himayatnagar and it is sparking.
+ACC-038,hi,c010,"बिजली का खुला तार ज़मीन पर पड़ा है, कोई भी करंट से मर सकता है, माहूर।"
+ACC-039,mr,c010,"विजेच्या खांबावरची तार तुटून लोंबकळत आहे, हात लागला तर शॉक बसेल. देगलूर."
+ACC-040,romanised,c010,"Khambe ka box khula hai aur wire bahar nikli hai, bachche paas mein khelte hain, Kandhar."
+ACC-041,en,c011,"The government clinic in our village near Bhokar has no working fan, no chairs and the toilet door is broken."
+ACC-042,hi,c011,"प्राथमिक स्वास्थ्य केंद्र में दवाइयाँ नहीं हैं और एक्स-रे मशीन महीनों से बंद है, मुखेड।"
+ACC-043,mr,c011,"आरोग्य केंद्रात डॉक्टर वेळेवर नसतात आणि खाटा मोडलेल्या आहेत, बिलोली."
+ACC-044,romanised,c011,"PHC madhe pinyache pani nahi aani bed tutlele aahet, Umri."
+ACC-045,en,c012,"The public toilet at Hadgaon bus stand is filthy, overflowing with human waste and people are falling sick."
+ACC-046,hi,c012,"सार्वजनिक शौचालय में मल फैला हुआ है, बीमारी फैलने का डर है, किनवट।"
+ACC-047,mr,c012,"सार्वजनिक शौचालय अत्यंत घाण आहे, तिथे डास आणि रोगराई वाढली आहे. नायगाव."
+ACC-048,romanised,c012,"Public toilet bahut ganda hai, safai nahi hoti, infection ho raha hai logon ko, Dharmabad."
+ACC-049,en,c013,I applied for my income certificate at the Loha tehsil office forty days ago and still have not received it.
+ACC-050,hi,c013,"जाति प्रमाण पत्र के लिए दो महीने पहले आवेदन किया था, अब तक नहीं मिला, अर्धापुर तहसील।"
+ACC-051,mr,c013,"रहिवासी दाखल्यासाठी अर्ज करून महिना झाला, तहसील कार्यालय रोज उद्या या म्हणते. मुदखेड."
+ACC-052,romanised,c013,"Income certificate ke liye apply kiya tha, 1 mahina ho gaya, abhi tak nahi mila, Degloor."
+ACC-053,en,c014,My name is spelled wrong on the 7/12 extract of our farm in Kandhar and I want it corrected.
+ACC-054,hi,c014,"सातबारा में मेरे पिताजी की ज़मीन का क्षेत्रफल गलत लिखा है, उसे सुधारना है, माहूर।"
+ACC-055,mr,c014,"सातबारा उताऱ्यावर माझे नाव चुकीचे लागले आहे, दुरुस्ती करून द्यावी. हिमायतनगर."
+ACC-056,romanised,c014,"7/12 var navachi chuk aahe, durusti karaychi aahe, talathi aikat nahi, Bhokar."
+ACC-057,en,c015,Our gram panchayat office in a village of Mukhed taluka stays locked and the gramsevak never comes.
+ACC-058,hi,c015,"ग्राम पंचायत में घर का टैक्स जमा करने जाते हैं तो ग्रामसेवक मिलता ही नहीं, बिलोली तालुका।"
+ACC-059,mr,c015,"ग्रामपंचायतीत नमुना आठ मागितला तरी ग्रामसेवक देत नाही, उमरी तालुका."
+ACC-060,romanised,c015,"Gram panchayat office band rehta hai, sarpanch aur gramsevak koi kaam nahi karte, Hadgaon."
+ACC-061,en,c016,"The swings in the municipal garden in Shivaji Nagar are rusted and broken, and the grass is never cut."
+ACC-062,hi,c016,"नगरपालिका के बगीचे में बेंच टूटे हैं और झाड़ियाँ बढ़ गई हैं, देगलूर।"
+ACC-063,mr,c016,"उद्यानातील खेळणी मोडली आहेत, कोणी देखभाल करत नाही. नांदेड सिडको."
+ACC-064,romanised,c016,"Garden ki haalat kharab hai, jhule toote hain, bachche khel nahi sakte, Kinwat."
+ACC-065,en,c017,A group of men follows me and passes dirty comments every evening when I walk home from work in Nanded.
+ACC-066,hi,c017,मेरे दफ़्तर का एक आदमी मुझे बार-बार गलत तरीके से छूता है और धमकाता है। मेरा नाम न बताएँ।
+ACC-067,mr,c017,"कॉलेजला जाताना काही मुले रोज छेड काढतात, मला खूप भीती वाटते. लोहा."
+ACC-068,romanised,c017,"Bus stop pe ek aadmi roz mujhe pareshan karta hai aur peecha karta hai, Dharmabad."
+ACC-069,en,c018,A boy of about ten is being made to work all day at a roadside hotel in Naigaon and the owner beats him.
+ACC-070,hi,c018,"पड़ोस में एक छोटी बच्ची को रोज़ मारा जाता है और खाना नहीं दिया जाता, कृपया मदद करें।"
+ACC-071,mr,c018,आमच्या गावात बारा वर्षांच्या मुलीचे लग्न लावण्याची तयारी सुरू आहे. भोकर तालुका.
+ACC-072,romanised,c018,"Ek chhote bachche se bhatti pe kaam karwaya ja raha hai, uski age 9 saal hogi, Biloli."
+ACC-073,en,c019,My mother's widow pension application has been pending for five months in Ardhapur.
+ACC-074,hi,c019,"विकलांग पेंशन का फॉर्म भरे छह महीने हो गए, कोई जवाब नहीं, मुदखेड।"
+ACC-075,mr,c019,"संजय गांधी निराधार योजनेचा अर्ज चार महिन्यांपासून मंजूर झालेला नाही, कंधार."
+ACC-076,romanised,c019,"Vruddha pension cha arj dila hota, ajun manjur zala nahi, Mahur."
+ACC-077,en,c020,Rain drips through the roof of the zilla parishad school in Himayatnagar and children sit in one corner.
+ACC-078,hi,c020,"सरकारी स्कूल में लड़कियों के लिए शौचालय नहीं है और खिड़कियाँ टूटी हैं, मुखेड।"
+ACC-079,mr,c020,"जिल्हा परिषद शाळेच्या भिंतीला मोठे तडे गेले आहेत, मुलांना धोका आहे. उमरी."
+ACC-080,romanised,c020,"ZP school madhe benches nahit, mule jaminivar bastat, Hadgaon."
+ACC-081,en,c021,"There is no shelter or bench at the Kinwat bus stop, passengers stand in the sun for an hour."
+ACC-082,hi,c021,"बस अड्डे पर न बैठने की जगह है न समय सारणी, बसें भी समय पर नहीं आतीं, देगलूर।"
+ACC-083,mr,c021,"आमच्या गावाला येणारी एसटी बस बंद झाली आहे, विद्यार्थ्यांचे हाल होतात. नायगाव तालुका."
+ACC-084,romanised,c021,"ST bus time var yet nahi, stop var shed pan nahi, Dharmabad."
+ACC-085,en,c022,"I need an agriculture officer to visit my soybean field near Loha, the leaves are turning yellow and I need advice."
+ACC-086,hi,c022,"कपास में कीड़ा लग गया है, कौन सी दवा डालें, कृषि सहायक से मार्गदर्शन चाहिए, भोकर।"
+ACC-087,mr,c022,माती परीक्षण आणि पीक मार्गदर्शनासाठी कृषी सहायक गावात यावेत. बिलोली.
+ACC-088,romanised,c022,"Tur pikavar rog aala aahe, krushi adhikari yanchi bhet havi, Kandhar."
+ACC-089,en,c023,Water from the canal does not reach our fields near Mudkhed because the canal is full of silt.
+ACC-090,hi,c023,"नहर टूट गई है और खेतों तक सिंचाई का पानी नहीं पहुँच रहा, अर्धापुर।"
+ACC-091,mr,c023,"कालव्याचे पाणी शेवटच्या शेतापर्यंत येत नाही, कालवा दुरुस्त करावा. धर्माबाद."
+ACC-092,romanised,c023,"Canal madhe gaal sachla aahe, shetala pani milat nahi, Biloli."
+ACC-093,en,c024,My cow has been sick for two days and there is no doctor at the animal hospital in Mahur.
+ACC-094,hi,c024,"गाँव में भैंसों को बीमारी हो रही है, टीका लगाने कोई नहीं आया, हिमायतनगर।"
+ACC-095,mr,c024,"जनावरांच्या दवाखान्यात डॉक्टर नाहीत, माझी शेळी आजारी आहे. मुखेड."
+ACC-096,romanised,c024,"Pashu hospital band hai, bail bimar hai, doctor kab aayega, Umri."
+ACC-097,en,c025,The ration dealer in our area of Hadgaon gives us only half the wheat we are entitled to.
+ACC-098,hi,c025,"राशन दुकानदार इस महीने का चावल नहीं दे रहा, कहता है माल नहीं आया, किनवट।"
+ACC-099,mr,c025,स्वस्त धान्य दुकानदार पावती देत नाही आणि कमी धान्य देतो. देगलूर.
+ACC-100,romanised,c025,"Ration card par anaj nahi mil raha, dukaan wala mana karta hai, Naigaon."
+ACC-101,en,c026,A man with a sword is threatening shopkeepers near the Loha market right now.
+ACC-102,hi,c026,"कुछ लोग हमारे परिवार को जान से मारने की धमकी दे रहे हैं, हमें सुरक्षा चाहिए।"
+ACC-103,mr,c026,आमच्या गल्लीत काही लोक हत्यारे घेऊन फिरत आहेत आणि लोकांना धमकावत आहेत. नांदेड.
+ACC-104,romanised,c026,"Mohalle mein do group ladne wale hain, lathi aur talwar leke khade hain, Bhokar."
+ACC-105,en,c027,After last night's storm a tree fell on two houses in Kandhar and water has entered the ground floor.
+ACC-106,hi,c027,"तेज़ बारिश से नदी का पानी बस्ती में घुस गया है, घर डूब रहे हैं, बिलोली।"
+ACC-107,mr,c027,"वादळाने घरांची पत्रे उडून गेली आहेत, आम्हाला तातडीने मदत हवी. माहूर."
+ACC-108,romanised,c027,"Baarish ka paani gharon mein bhar gaya hai, log chhat pe hain, Mudkhed."
+ACC-109,en,c028,I complained about a water bill but it was sent to the education office. Please move it to the correct office.
+ACC-110,hi,c028,"मेरी पुरानी शिकायत गलत विभाग को भेज दी गई है, उसे सही विभाग में भेजें।"
+ACC-111,mr,c028,"माझी तक्रार चुकीच्या विभागाकडे गेली आहे, ती योग्य विभागाकडे वर्ग करावी."
+ACC-112,romanised,c028,"Meri complaint galat department mein chali gayi hai, sahi jagah transfer karo."
+ACC-113,en,c029,"I have reported the same problem five times this year, it gets closed every time and nothing is ever done."
+ACC-114,hi,c029,"एक ही समस्या की शिकायत चौथी बार कर रहा हूँ, हर बार बंद कर देते हैं पर काम नहीं होता।"
+ACC-115,mr,c029,"तीच तक्रार वारंवार करूनही प्रश्न सुटत नाही, प्रत्येक वेळी न सोडवता बंद केली जाते."
+ACC-116,romanised,c029,"Same problem ki complaint kitni baar karu, har baar close kar dete ho lekin solve nahi hota."
+ACC-117,en,c030,At the government hospital the staff announced my test result in front of everyone. I want this handled privately.
+ACC-118,hi,c030,"मुझे एक निजी बीमारी के इलाज में अस्पताल ने मना कर दिया, कृपया मेरी पहचान गुप्त रखें।"
+ACC-119,mr,c030,"रुग्णालयात माझ्या खाजगी आजाराची माहिती इतरांना सांगितली गेली, हे गोपनीय ठेवावे."
+ACC-120,romanised,c030,"Mujhe HIV ki dawai lene mein dikkat ho rahi hai hospital mein, please naam secret rakhna."

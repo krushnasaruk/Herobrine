@@ -121,7 +121,8 @@ The department says that the work is done. The citizen has the last word.
 
 ## Proof, not promises
 
-- **733 automated tests passed** in the last recorded run on 31 December 2026: 665 for the backend, 33 for the website and 35 for the app.
+- **773 automated tests passed** on 31 December 2026: 702 for the backend, 36 for the website and 35 for the app.
+- **AI accuracy, small test:** 160 made-up complaints written by an AI assistant: 120 of 120 clear ones and 38 of 40 hard ones got the right type. All 29 sensitive ones stayed with a person. [Data and results](../04_Test_Cases/Sample_Test_Data/)
 - **All seven HackFusion extensions pass** in one scripted run: live policy change, prompt injection, work in order, field evidence, no signal and silent citizens, returning problems, and reopening with escalation.
 - **All 24,000 supplied policy cases** match a separate calculation from the rules.
 

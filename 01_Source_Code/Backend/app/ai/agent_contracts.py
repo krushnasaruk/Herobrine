@@ -264,7 +264,7 @@ SIX_AGENT_CONTRACTS: tuple[RuntimeAgentContract, ...] = (
         uses_shared_llm=False,
         responsibilities=(
             "Extract leak-free point-in-time operational features.",
-            "Run SHA-256-verified XGBoost sla-model-1.0.0 inference (with median fallback).",
+            "Run SHA-256-verified XGBoost sla-model-2.0.0 inference (with median fallback).",
             "Generate proactive supervisor alerts for approaching SLA breaches and spikes.",
         ),
         input_schema=SavedComplaintInput,

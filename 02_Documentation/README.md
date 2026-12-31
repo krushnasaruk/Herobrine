@@ -230,6 +230,8 @@ All seven pass in one scripted run on a throwaway database.
 
 Evidence for each one: [compliance report](Project_Docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md).
 
+One test case for each: [test_extension_cases_postgres.py](../01_Source_Code/Backend/tests/integration/test_extension_cases_postgres.py). In `01_Source_Code/Backend`, run `python -m pytest -v tests/integration/test_extension_cases_postgres.py`.
+
 ## Safety and privacy
 
 - Five sensitive categories, such as women's safety and child protection, always go to a person. Identity is hidden and automatic closure is blocked.
@@ -341,7 +343,7 @@ For real answers set `AI_PROVIDER=openai_compatible`, `AI_MODEL`, `AI_BASE_URL` 
 (cd 01_Source_Code/Other_Files/mobile && flutter analyze --no-fatal-infos && flutter test)
 ```
 
-Last recorded result, 31 December 2026: **688 backend, 36 website and 35 app tests passed**. One more backend test is skipped unless the optional local AI models are installed. The database tests use a real PostgreSQL that they start themselves.
+Last recorded result, 31 December 2026: **702 backend, 36 website and 35 app tests passed**. One more backend test is skipped unless the optional local AI models are installed. The database tests use a real PostgreSQL that they start themselves.
 
 ## What is not finished
 

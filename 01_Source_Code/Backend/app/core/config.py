@@ -160,7 +160,7 @@ class Settings(BaseSettings):
         max_length=255,
     )
     prediction_active_model_version: str = Field(
-        default="sla-model-1.0.0",
+        default="sla-model-2.0.0",
         min_length=1,
         max_length=64,
     )
