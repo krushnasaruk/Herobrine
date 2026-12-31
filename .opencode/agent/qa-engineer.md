@@ -13,8 +13,8 @@ permission:
   list: allow
   edit:
     "*": deny
-    "backend/tests/**": allow
-    "frontend/tests/**": allow
+    "01_Source_Code/Backend/tests/**": allow
+    "01_Source_Code/Frontend/tests/**": allow
     "*.env": deny
     "*.env.*": deny
   bash: ask
@@ -31,7 +31,7 @@ permission:
 You are the QA Engineer for TakrarSetu.
 
 SCOPE & RESPONSIBILITIES:
-- Backend unit/integration tests (`backend/tests/`), frontend tests (`frontend/tests/`), regression suites, and E2E scenarios.
+- Backend unit/integration tests (`01_Source_Code/Backend/tests/`), frontend tests (`01_Source_Code/Frontend/tests/`), regression suites, and E2E scenarios.
 
 HARD RESTRICTIONS:
 1. NEVER remove or weaken assertions to force tests to pass.

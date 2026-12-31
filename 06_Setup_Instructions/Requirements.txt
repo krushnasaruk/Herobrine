@@ -1,0 +1,14 @@
+# TakrarSetu requirements
+#
+# Programs to install first:
+#   Python 3.11 or newer
+#   Node.js 24 and npm
+#   Docker with Docker Compose (runs PostgreSQL 16 with pgvector)
+#   Flutter 3.47.8, only to build the phone app
+#
+# Python packages. From the project folder:
+#   pip install -r 06_Setup_Instructions/Requirements.txt
+-r ../01_Source_Code/Backend/requirements-dev.txt
+#
+# Website packages are listed in 01_Source_Code/Frontend/package.json:
+#   cd 01_Source_Code/Frontend && npm ci

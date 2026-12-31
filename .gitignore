@@ -25,7 +25,7 @@ MANIFEST
 # Virtual environments
 .venv/
 .venv-*/
-backend/.venv-*/
+01_Source_Code/Backend/.venv-*/
 venv/
 ENV/
 env/
@@ -71,9 +71,12 @@ desktop.ini
 
 # Frontend (Node / Next.js)
 node_modules/
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/.open-next/
+01_Source_Code/Frontend/node_modules/
+01_Source_Code/Frontend/.next/
+01_Source_Code/Frontend/out/
+01_Source_Code/Frontend/.open-next/
 .wrangler/
-frontend/*.tsbuildinfo
+01_Source_Code/Frontend/*.tsbuildinfo
+
+# Organisers' brief: not ours to publish
+02_Documentation/Project_Docs/Extensions 1.pdf

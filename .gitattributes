@@ -1,2 +1,2 @@
 # Retain the organizer's original UTF-8 BOM and CSV line endings.
-datasets/policy_updates/** -text whitespace=cr-at-eol
+04_Test_Cases/Sample_Test_Data/policy_updates/** -text whitespace=cr-at-eol
