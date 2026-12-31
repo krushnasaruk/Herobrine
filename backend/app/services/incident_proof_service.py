@@ -29,6 +29,7 @@ from app.models.incident_proofs import (
 )
 from app.models.observability import TelemetryEventRecord
 from app.realtime.broker import RealtimeEventBroker
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 from app.services.observability_service import ObservabilityService
 
@@ -328,7 +329,9 @@ class IncidentProofService:
         """List decoded proof records for authorized staff."""
         cleaned_id = complaint_id.strip().upper()
         parse_complaint_id(cleaned_id)
-        await self._workflow.enforce_complaint_department_scope(actor, cleaned_id)
+        await self._workflow.enforce_complaint_department_scope(
+            actor, cleaned_id, action=ComplaintAccessAction.VIEW
+        )
         proofs = await self._proofs.list_for_complaint(cleaned_id)
         if await self._workflow.is_protected(cleaned_id):
             return tuple(_hide_story(p) for p in proofs)
@@ -354,7 +357,9 @@ class IncidentProofService:
         """Stream original photo, video, or audio bytes to authorized staff."""
         cleaned_id = complaint_id.strip().upper()
         parse_complaint_id(cleaned_id)
-        await self._workflow.enforce_complaint_department_scope(actor, cleaned_id)
+        await self._workflow.enforce_complaint_department_scope(
+            actor, cleaned_id, action=ComplaintAccessAction.VIEW
+        )
         found = await self._proofs.read_media(complaint_id=cleaned_id, proof_id=proof_id)
         if found is None:
             raise NotFoundError("Incident proof was not found for this complaint.")
@@ -369,7 +374,9 @@ class IncidentProofService:
         """Return JPEG thumbnail/keyframe preview for authorized staff."""
         cleaned_id = complaint_id.strip().upper()
         parse_complaint_id(cleaned_id)
-        await self._workflow.enforce_complaint_department_scope(actor, cleaned_id)
+        await self._workflow.enforce_complaint_department_scope(
+            actor, cleaned_id, action=ComplaintAccessAction.VIEW
+        )
         found = await self._proofs.read_preview(complaint_id=cleaned_id, proof_id=proof_id)
         if found is None:
             raise NotFoundError("Preview image is not available for this proof.")

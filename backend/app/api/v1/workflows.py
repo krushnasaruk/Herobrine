@@ -37,6 +37,7 @@ from app.schemas.phase8 import (
     StaffComplaintListResponse,
     TransferRightResponse,
 )
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 from app.services.filing_progress import FilingResponse
 
@@ -103,6 +104,7 @@ async def list_staff_complaints(
         created_before=date_to,
         limit=limit,
         offset=offset,
+        action=ComplaintAccessAction.VIEW,
     )
     return StaffComplaintListResponse(
         items=[StaffComplaintListItemResponse.from_item(i) for i in items],
@@ -457,7 +459,9 @@ async def list_staff_complaint_escalations(
 
     from app.database.tables import complaint_escalations_table
 
-    record = await workflow_service.enforce_complaint_department_scope(actor, complaint_id)
+    record = await workflow_service.enforce_complaint_department_scope(
+        actor, complaint_id, action=ComplaintAccessAction.VIEW
+    )
     db = get_container(request).database_manager
     if db is None:
         return {"complaint_id": record.complaint_id, "items": [], "latest": None}

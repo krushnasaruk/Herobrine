@@ -31,6 +31,15 @@ test("each level above the officer has a team page with only its own controls", 
   assert.match(desk, /role === "collector" && item\.sensitive/);
 });
 
+test("a case that may only be read shows no controls", () => {
+  const page = readFileSync(join(src, "app/dashboard/complaints/[complaintId]/page.tsx"), "utf8");
+  assert.match(page, /const readOnly = detail\?\.can_manage === false && session\?\.role !== "admin";/);
+  assert.match(page, /\{readOnly \? \([\s\S]{0,220}its area is not confirmed/);
+  assert.match(page, /canUpload=\{!finished && !readOnly\}/);
+  assert.match(page, /\{canAct && <form/);
+  assert.match(page, /\{canAct && \(<section>\s*<SectionTitle>Other actions/);
+});
+
 test("completion photo and citizen confirmation labels have EN/MR/HI translations", () => {
   for (const label of [
     "Completion photo",

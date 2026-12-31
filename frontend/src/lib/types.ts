@@ -478,6 +478,7 @@ export interface StaffComplaintDetail {
   last_dispute_reason: string | null;
   created_at: string;
   updated_at: string;
+  can_manage: boolean;
   policy_decisions: PolicyDecisionRecord[];
   communications: ComplaintCommunication[];
   audit_entries: AuditEntryRecord[];

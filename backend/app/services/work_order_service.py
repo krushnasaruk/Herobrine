@@ -355,6 +355,15 @@ class WorkOrderService:
             for order in orders
         ]
 
+    async def complaint_of_task(self, task_id: UUID) -> str | None:
+        """Return the complaint that a field task belongs to."""
+        return await self._workflow.complaint_of(task_id) if self._workflow is not None else None
+
+    async def complaint_of_delivery(self, delivery_id: UUID) -> str | None:
+        """Return the complaint that a message to a department is about."""
+        delivery = await self._repo.get_delivery(delivery_id)
+        return delivery.complaint_id if delivery is not None else None
+
     async def change_task(
         self, task_id: UUID, actor: ActorContext, payload: ChangeWorkTask
     ) -> TaskState:

@@ -32,6 +32,8 @@ from app.models.hierarchy import (
 class ComplaintAccessAction(StrEnum):
     """Explicit action classification keeping scope checks distinct from mutations."""
 
+    # Look only. Weaker than READ, which some changes accept: it never allows a change.
+    VIEW = "view"
     READ = "read"
     MANAGE = "manage"
     SIGN_OFF_SENSITIVE = "sign_off_sensitive"

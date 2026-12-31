@@ -18,7 +18,7 @@ Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident step
 |---|---|---|
 | Citizen (`student` in code) | Own complaints; in the app also shared, masked ones nearby | File, answer, confirm, dispute, vote |
 | Officer | Own department | Investigate, ask, prove a fix, transfer, escalate |
-| Supervisor | Own department, or all when no department is set | Assign, approve, sign off sensitive cases |
+| Supervisor | Own department, or all; without a confirmed area read-only, sensitive hidden | Assign, approve, sign off sensitive cases |
 | Authority head, collector | Area of their post, or the district; reporter hidden | Instruct staff |
 | Admin | All, but acts on no case | Staff accounts, data, policy, AI traces |
 

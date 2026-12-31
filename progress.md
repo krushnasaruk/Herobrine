@@ -36,7 +36,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 ## Limits
 
 - Photos do not affect the pre-submission duplicate check.
-- Department webhooks are simulated. Real Telegram bot: one complaint sent; voice and closing untested.
+- Department webhooks are simulated. Real Telegram bot: webhook set on the demo server; voice and closing untested.
 - Marathi and Hindi speech is not verified.
 - Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
@@ -47,7 +47,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Next
 
-1. Merge PR #18, end the demo staff.
+1. End the demo staff.
 2. Try the app on a real phone (camera, position, sharing).
 3. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 4. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.

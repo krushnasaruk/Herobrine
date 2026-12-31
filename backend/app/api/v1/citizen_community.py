@@ -81,6 +81,7 @@ from app.schemas.community import (
 )
 from app.schemas.complaint import ComplaintCreateRequest
 from app.services.area_inference import infer_area
+from app.services.authorization_service import ComplaintAccessAction
 from app.services.complaint_service import ComplaintService
 from app.services.complaint_workflow_service import ComplaintWorkflowService
 
@@ -617,7 +618,9 @@ async def get_staff_complaint_community(
     complaint_id: str, actor: Staff, repo: Repo, workflow: Workflow
 ) -> StaffComplaintCommunityResponse:
     """Return votes and where the photo was taken, within the officer's department."""
-    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    record = await workflow.enforce_complaint_department_scope(
+        actor, complaint_id, action=ComplaintAccessAction.VIEW
+    )
     row = await repo.complaint_details(record.complaint_id)
     if row is None:
         raise NotFoundError("Complaint not found.")
@@ -638,7 +641,9 @@ async def get_staff_photo(
     complaint_id: str, actor: Staff, repo: Repo, workflow: Workflow, view: View
 ) -> Response:
     """Return the photo, also when it is hidden from neighbours."""
-    record = await workflow.enforce_complaint_department_scope(actor, complaint_id)
+    record = await workflow.enforce_complaint_department_scope(
+        actor, complaint_id, action=ComplaintAccessAction.VIEW
+    )
     row = await repo.photo(complaint_id=record.complaint_id)
     return await _tagged(row, neighbour=False, view=view)
 

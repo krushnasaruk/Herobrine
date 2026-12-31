@@ -57,7 +57,7 @@ This choice is a fixed rule. Names and usernames of officers are not sent to the
 ## Limits
 
 - Cases that already wait are not handed out when an officer is added. Use **Auto-assign** or give them by hand.
-- A case whose words name only a taluka, only a town, or an unknown place has no confirmed area. A local supervisor sees it when its first deadline passes and it moves up to them.
+- A case whose words name only a taluka, only a town, or an unknown place has no confirmed area. A supervisor whose office has no department can read it, from the whole district, unless it is sensitive. They can change it only when its first deadline passes and it moves up to them.
 - A new municipal body has no zones, so it can have an authority head and town officers, but no supervisor.
 - An account has one area. To move a person, deactivate the account and create another one.
 - There is no "forgot password" by email, and a deactivated account cannot be activated again.
