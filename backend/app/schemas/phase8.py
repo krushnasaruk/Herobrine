@@ -13,6 +13,7 @@ from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
 from app.models.enums import (
     ActorType,
+    CanonicalRole,
     Channel,
     CommunicationEntryType,
     CommunicationVisibility,
@@ -116,7 +117,7 @@ class AuthTokenResponse(BaseModel):
     token_type: str = "bearer"  # noqa: S105
     expires_in: int
     actor_id: str
-    role: Role
+    role: Role | CanonicalRole
     department_code: str | None = None
     scopes: list[str] = Field(default_factory=list)
 

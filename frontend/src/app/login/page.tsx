@@ -89,7 +89,7 @@ export default function LoginPage() {
         body: { username, password },
       });
       setSession(tokenResponseToSession(res));
-      router.push("/dashboard");
+      router.push(res.role === "collector" ? "/dashboard/collector" : "/dashboard");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "We could not reach the sign-in service. Please try again.");
     } finally {
@@ -159,7 +159,7 @@ export default function LoginPage() {
         scopes: ctx.scopes,
         expiresAtMs: tokenMeta.expiresAtMs,
       });
-      router.push(ctx.role === "student" ? "/track" : "/dashboard");
+      router.push(ctx.role === "collector" ? "/dashboard/collector" : ctx.role === "student" ? "/track" : "/dashboard");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "This access token was not accepted.");
     } finally {

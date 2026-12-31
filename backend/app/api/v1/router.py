@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api.v1.ai import router as ai_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.citizen_community import router as citizen_community_router
+from app.api.v1.collector import router as collector_router
 from app.api.v1.community import router as community_router
 from app.api.v1.complaints import router as complaints_router
 from app.api.v1.execution import router as execution_router
@@ -48,6 +49,7 @@ router.include_router(ai_router)
 router.include_router(complaints_router)
 router.include_router(community_router)
 router.include_router(staff_router)
+router.include_router(collector_router)
 router.include_router(execution_router)
 router.include_router(citizen_router)
 router.include_router(citizen_community_router)

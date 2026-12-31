@@ -1,5 +1,7 @@
 # Implementation status
 
+The Nanded Collector complaint map is implemented at `/dashboard/collector`. It refreshes every 20 seconds and exposes taluka totals without complaint IDs or addresses. Known district complaints without a mapped taluka are listed separately. The feature uses the existing hierarchy and requires no migration.
+
 Audit date 2026-12-30 (Asia/Kolkata). Branch `feat/hackfusion-4-extensions`, HEAD `4e83f4dd509eb6116883664eaa70258d82f8a76b` (merged Version 2 evidence-review PR). Before these recovery documents, 55 tracked files were modified and 27 files were untracked. The Git index was empty. All extension work is still local. Counts describe this snapshot and will change as work continues.
 
 The authoritative lifecycle is FastAPI → shared intake or authorized workflow service → deterministic policy → PostgreSQL. LangGraph classifies and advises. The Next.js web client, Telegram adapter and WhatsApp adapter share the complaint lifecycle. PostgreSQL also owns pgvector, policy snapshots, task graphs, evidence, and verification state. The worker advances overdue cases, processes notification retries and runs bounded indexing. See [architecture](../ARCHITECTURE.md), [security](../SECURITY.md) and [decisions](DECISIONS.md).

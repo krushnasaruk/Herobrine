@@ -14,6 +14,11 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ## Task details
 
+### Collector complaint map
+
+- **Status:** COMPLETE. The Nanded map shows one marker per taluka with complaints and a count beside the map. Both the map image and data require an active Nanded Collector assignment.
+- **Verification:** The PostgreSQL API test covers new submissions, taluka ancestry, legacy location inference, cross-district exclusion, role denial, and revoked assignments. The focused backend run passed 47 tests. Frontend typecheck and lint passed.
+
 ### POL-01
 
 - **Extension:** 01 · **Priority:** P0 · **Dependencies:** — · **Status:** COMPLETE · **Complexity:** S

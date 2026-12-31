@@ -37,6 +37,7 @@ const NAV: Record<Role, Array<{ href: string; label: string }>> = {
   officer: OFFICER_NAV,
   supervisor: SUPERVISOR_NAV,
   admin: [...SUPERVISOR_NAV, { href: "/dashboard/admin", label: "Admin" }],
+  collector: [{ href: "/dashboard/collector", label: "Complaint map" }],
 };
 
 interface AppShellProps {
@@ -126,7 +127,9 @@ export function AppShell({
     }
     const allowedSet = allowedRolesKey ? allowedRolesKey.split(",") : [];
     if (!allowedSet.includes(session.role)) {
-      router.replace(session.role === "student" ? "/track" : "/dashboard");
+      router.replace(
+        session.role === "collector" ? "/dashboard/collector" : session.role === "student" ? "/track" : "/dashboard",
+      );
       return;
     }
     void loadNotifications();

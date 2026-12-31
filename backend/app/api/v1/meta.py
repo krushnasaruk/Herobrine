@@ -9,14 +9,15 @@ from fastapi import APIRouter, Depends
 from app.api.dependencies import (
     get_app_settings,
     get_clock,
+    get_current_actor,
     get_observability_tracer,
-    require_roles,
 )
 from app.core.config import Settings
+from app.core.errors import AuthorizationError
 from app.core.security import ActorContext, mask_identifier
 from app.interfaces.clock import Clock
 from app.interfaces.observability import ObservabilityTracer
-from app.models.enums import Language, Role
+from app.models.enums import CanonicalRole, Language, Role
 from app.models.ids import COMPLAINT_ID_FORMAT_SPEC
 from app.schemas.system import ActorContextResponse, ServiceMetaResponse
 
@@ -46,14 +47,18 @@ async def get_service_metadata(
 async def get_authenticated_context(
     actor: Annotated[
         ActorContext,
-        Depends(require_roles(Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)),
+        Depends(get_current_actor),
     ],
 ) -> ActorContextResponse:
     """Return current authenticated caller context, enforcing fail-closed RBAC."""
+    if actor.role not in {
+        Role.STUDENT, Role.OFFICER, Role.SUPERVISOR, Role.ADMIN, CanonicalRole.COLLECTOR
+    }:
+        raise AuthorizationError()
     exposed_id = mask_identifier(actor.actor_id) if actor.is_confidential_masked else actor.actor_id
     return ActorContextResponse(
         actor_id=exposed_id,
-        role=Role(actor.role),
+        role=actor.role,
         is_confidential_masked=actor.is_confidential_masked,
         scopes=list(actor.scopes),
     )

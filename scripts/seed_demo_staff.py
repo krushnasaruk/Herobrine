@@ -62,7 +62,9 @@ async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, in
                 .join(units, units.c.id == offices.c.administrative_unit_id)
                 .where(
                     offices.c.is_active.is_(True),
-                    offices.c.office_type.in_(["zilla_parishad", "bdo_office"]),
+                    offices.c.office_type.in_(["zilla_parishad", "bdo_office", "collectorate"]),
+                    (offices.c.office_type != "collectorate")
+                    | (units.c.unit_code == "dist-nanded"),
                     units.c.unit_type.in_(["district", "taluka"]),
                 )
                 .order_by(offices.c.office_code)
@@ -91,21 +93,25 @@ async def seed_demo_staff(db: DatabaseManager, *, dry_run: bool) -> dict[str, in
         )
         duties = []
         for office_id, kind, unit_id in posts:
-            senior = kind == "zilla_parishad"
-            actor = SENIOR_OFFICER if senior else AREA_SUPERVISOR
+            if kind == "collectorate":
+                actor, role = "DEMO-COLLECTOR-NANDED", CanonicalRole.COLLECTOR
+                designation = "Synthetic demo Collector"
+            elif kind == "zilla_parishad":
+                actor, role = SENIOR_OFFICER, CanonicalRole.AUTHORITY_HEAD
+                designation = "Synthetic demo senior officer"
+            else:
+                actor, role = AREA_SUPERVISOR, CanonicalRole.LOCAL_SUPERVISOR
+                designation = "Synthetic demo area supervisor"
             if (actor, office_id) in held:
                 continue
-            role = CanonicalRole.AUTHORITY_HEAD if senior else CanonicalRole.LOCAL_SUPERVISOR
             duties.append(
                 {
                     "user_actor_id": actor,
                     "canonical_role": role.value,
-                    "designation": "Synthetic demo senior officer"
-                    if senior
-                    else "Synthetic demo area supervisor",
+                    "designation": designation,
                     "office_id": office_id,
                     "jurisdiction_unit_id": unit_id,
-                    "is_primary": senior,
+                    "is_primary": role is not CanonicalRole.LOCAL_SUPERVISOR,
                 }
             )
         if not dry_run:

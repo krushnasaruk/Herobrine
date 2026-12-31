@@ -1,4 +1,5 @@
-export type Role = "student" | "officer" | "supervisor" | "admin";
+type LegacyRole = "student" | "officer" | "supervisor" | "admin";
+export type Role = LegacyRole | "collector";
 
 export type CanonicalRole =
   | "citizen"
@@ -8,7 +9,7 @@ export type CanonicalRole =
   | "collector"
   | "system_admin";
 
-export const LEGACY_TO_CANONICAL_ROLE: Record<Role, CanonicalRole> = {
+export const LEGACY_TO_CANONICAL_ROLE: Record<LegacyRole, CanonicalRole> = {
   student: "citizen",
   officer: "local_officer",
   supervisor: "local_supervisor",
@@ -24,7 +25,7 @@ const CANONICAL_ROLE_SET = new Set<string>([
   "system_admin",
 ]);
 
-export function isLegacyRole(role: string): role is Role {
+export function isLegacyRole(role: string): role is LegacyRole {
   return (
     typeof role === "string" &&
     Object.prototype.hasOwnProperty.call(LEGACY_TO_CANONICAL_ROLE, role)
@@ -39,7 +40,7 @@ export function normalizeRole(role: string): CanonicalRole | null {
     return cleaned as CanonicalRole;
   }
   if (Object.prototype.hasOwnProperty.call(LEGACY_TO_CANONICAL_ROLE, cleaned)) {
-    return LEGACY_TO_CANONICAL_ROLE[cleaned as Role];
+    return LEGACY_TO_CANONICAL_ROLE[cleaned as LegacyRole];
   }
   return null;
 }

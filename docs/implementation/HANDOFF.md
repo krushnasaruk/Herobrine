@@ -2,6 +2,8 @@
 
 ## Current state
 
+**Collector map, 2026-12-31.** In local development, seed the Nanded hierarchy and run `scripts/seed_demo_staff.py` against the local PostgreSQL database. Use the staff login with username `collector` and the configured demo password when demo accounts are enabled. In production, use a trusted Collector token and an active Nanded Collectorate assignment. To resume verification, run `backend/tests/integration/test_collector_map.py`. Frontend lint and typecheck and 47 focused backend tests passed. Backend mypy reported missing optional media and embedding packages in the verification environment.
+
 **Update, 2026-12-30:** the full backend suite, mypy, lint and the website build were run after PR #5 was merged with the six-agent work. The bugs they found are fixed locally and not committed. The Alembic head is now `0025_merge_agent_heads`. See [progress.md](../../progress.md). **Update after PR #7:** `DUP-04`, `COM-03`, `COM-04`, `REC-02` and `QA-02` had gaps and are now complete; their checkpoints in [TASKS.md](TASKS.md) are current. The head is `0028_community_photos_follows`. Where the text below says something is unverified or names another head, this note is newer.
 
 Final implementation & readiness report written to [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md). Branch `main` (`8886b6b`), all changes preserved uncommitted (`git diff --check` clean; `.env` untouched; single Alembic head `0023_incident_community`).

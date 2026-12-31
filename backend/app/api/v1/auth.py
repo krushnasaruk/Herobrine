@@ -46,7 +46,14 @@ from app.interfaces.master_data import MasterDataRepository
 from app.interfaces.phase8 import CitizenChallengeRepository
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType, Channel, Environment, NotificationChannel, Role
+from app.models.enums import (
+    ActorType,
+    CanonicalRole,
+    Channel,
+    Environment,
+    NotificationChannel,
+    Role,
+)
 from app.models.ids import parse_complaint_id
 from app.models.phase8 import CitizenChallengeRecord
 from app.notifications.service import UnifiedNotificationService
@@ -64,7 +71,7 @@ from app.schemas.phase8 import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 # Department accounts: "water" matches the official directory (D002), "hostel" the test fixtures.
-_DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] = {
+_DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role | CanonicalRole, str | None, tuple[str, ...]]] = {
     "officer": (
         "OFF-001",
         Role.OFFICER,
@@ -107,6 +114,7 @@ _DEV_STAFF_DIRECTORY: dict[str, tuple[str, Role, str | None, tuple[str, ...]]] =
         None,
         ("complaints:read", "complaints:manage", "admin:all", "ops:read"),
     ),
+    "collector": ("DEMO-COLLECTOR-NANDED", CanonicalRole.COLLECTOR, None, ()),
 }
 
 _DEV_CITIZEN_REF = "demo-citizen-1"
@@ -125,7 +133,7 @@ def _require_signing_secret(settings: Settings) -> str:
 
 
 def _staff_session(
-    account: tuple[str, Role, str | None, tuple[str, ...]],
+    account: tuple[str, Role | CanonicalRole, str | None, tuple[str, ...]],
     *,
     signing_secret: str,
     settings: Settings,

@@ -50,7 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!session?.accessToken) {
+    if (!session?.accessToken || session.role === "collector") {
       setRealtimeConnected(false);
       return;
     }
@@ -132,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(bump);
       source?.close();
     };
-  }, [session?.accessToken]);
+  }, [session?.accessToken, session?.role]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
