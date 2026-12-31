@@ -1,7 +1,8 @@
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/opt/models
 
 WORKDIR /app
 
@@ -10,10 +11,20 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && addgroup --system hackfusion \
     && adduser --system --ingroup hackfusion --no-create-home hackfusion
 
+# The e5 packages and model (about 650 MB) are included only when they are used.
+ARG EMBEDDING_PROVIDER=mock
+RUN if [ "$EMBEDDING_PROVIDER" = "local_e5" ]; then \
+      pip install --no-cache-dir "onnxruntime>=1.20.0,<2.0.0" "huggingface_hub>=0.30.0" \
+        "tokenizers>=0.21.0,<1.0.0"; \
+    fi
+
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 
+RUN if [ "$EMBEDDING_PROVIDER" = "local_e5" ]; then \
+      python -m app.ai.local_models --only embeddings; \
+    fi
 RUN chown -R hackfusion:hackfusion /app
 
 USER hackfusion

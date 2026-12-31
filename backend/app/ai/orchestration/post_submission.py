@@ -38,13 +38,18 @@ from app.interfaces.policy import PolicyRepository
 from app.models.agent_jobs import AgentJobRecord
 from app.models.audit import AuditEntry
 from app.models.complaint import ComplaintRecord
-from app.models.enums import ActorType
+from app.models.enums import ActorType, Role
 from app.models.historical import DuplicateOutcome
 from app.models.observability import SpanStatus, TelemetryEventRecord
-from app.policy.models import PolicyDecision, PolicyEvaluationInput
+from app.policy.models import (
+    PolicyDecision,
+    PolicyEvaluationInput,
+    routed_department_code_for,
+)
 from app.prediction.services.prioritization_service import PrioritizationService
 from app.prediction.services.recurrence_prediction_service import RecurrencePredictionService
 from app.prediction.services.sla_prediction_service import SLAPredictionService
+from app.realtime.broker import RealtimeEventBroker
 from app.services.incident_proof_service import IncidentProofService
 from app.services.observability_service import ObservabilityService
 from app.services.policy_service import PolicyService
@@ -108,6 +113,7 @@ class PostSubmissionServices:
     audit_sink: AuditSink
     observability: ObservabilityService
     proof_service: IncidentProofService | None = None
+    realtime: RealtimeEventBroker | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,6 +643,7 @@ class PostSubmissionWorkflow:
             state = await self._run(job)
             await svc.jobs.finish(job, now=svc.clock.now_utc())
             await self._audit(job, "agent_workflow_completed", self._summary(state))
+            await self._announce(job)
             return "succeeded"
         except AgentJobLeaseLostError:
             _logger.warning(
@@ -695,6 +702,37 @@ class PostSubmissionWorkflow:
             )
             await self._audit(job, "agent_workflow_failed", {"error_code": code})
             await svc.jobs.release(job, error_code=code, retry_at=None, now=svc.clock.now_utc())
+        await self._announce(job)
+
+    async def _announce(self, job: AgentJobRecord) -> None:
+        """Open staff lists reload now, because the complaint has just joined them."""
+        svc = self._services
+        if svc.realtime is None:
+            return
+        try:
+            complaint = await svc.complaint_repo.get_by_id(job.complaint_id)
+            if complaint is None:
+                return
+            department = routed_department_code_for(
+                complaint, await svc.policy_repo.list_decisions_for_complaint(job.complaint_id)
+            )
+            await svc.realtime.publish(
+                event_type="complaint.checked",
+                complaint_id=job.complaint_id,
+                department_code=department,
+                # Without a department an officer may not be allowed to know about the case.
+                target_roles=(
+                    (Role.OFFICER, Role.SUPERVISOR, Role.ADMIN)
+                    if department
+                    else (Role.SUPERVISOR, Role.ADMIN)
+                ),
+                payload={"complaint_id": job.complaint_id},
+            )
+        except Exception as exc:
+            _logger.warning(
+                "Staff lists were not told that a complaint is checked",
+                extra={"context": {"error_type": type(exc).__name__}},
+            )
 
     @staticmethod
     def _summary(state: PostSubmissionState) -> dict[str, Any]:

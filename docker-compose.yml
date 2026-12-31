@@ -28,6 +28,8 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
     restart: unless-stopped
     logging: *default-logging
     security_opt:
@@ -81,6 +83,8 @@ services:
   worker:
     build:
       context: ./backend
+      args:
+        EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
     restart: unless-stopped
     logging: *default-logging
     security_opt:

@@ -14,6 +14,7 @@ from app.database.engine import NoOpTransactionManager, TransactionManager
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.historical.services.incident_service import IncidentService
 from app.historical.services.retrieval_service import HistoricalRetrievalService
+from app.interfaces.agent_jobs import AgentJobRepository
 from app.interfaces.audit import AuditSink
 from app.interfaces.clock import Clock
 from app.interfaces.complaint import ComplaintRepository, ResolutionReviewGate
@@ -50,6 +51,14 @@ from app.services.authorization_service import (
     HierarchicalAuthorizationService,
 )
 from app.services.complaint_escalation import ComplaintEscalation
+from app.services.filing_progress import (
+    CHECK_WINDOW,
+    FilingItem,
+    FilingResponse,
+    filing_agents,
+    filing_state,
+    filing_steps,
+)
 from app.services.policy_service import PolicyService
 from app.services.routing_service import JurisdictionRoutingService
 from app.services.work_order_workflow import WorkOrderWorkflow
@@ -206,6 +215,7 @@ class ComplaintWorkflowService:
         authorization_service: HierarchicalAuthorizationService | None = None,
         legacy_department_access: bool = True,
         routing_service: JurisdictionRoutingService | None = None,
+        agent_jobs: AgentJobRepository | None = None,
     ) -> None:
         self._routing = routing_service
         self._complaints = complaint_repository
@@ -229,6 +239,7 @@ class ComplaintWorkflowService:
         self._escalation = escalation
         self._auth = authorization_service
         self._legacy_department_access = legacy_department_access
+        self._agent_jobs = agent_jobs
 
     def _schedule_realtime_post_commit(
         self,
@@ -615,6 +626,56 @@ class ComplaintWorkflowService:
             return cast(dict[str, tuple[Any, ...]], await batch_fn(complaint_ids))
         return {cid: await self._list_incidents_for_complaint(cid) for cid in complaint_ids}
 
+    async def _complaints_in_checks(self) -> frozenset[str]:
+        if self._agent_jobs is None:
+            return frozenset()
+        return await self._agent_jobs.unfinished_complaint_ids(
+            since=self._clock.now_utc() - CHECK_WINDOW
+        )
+
+    async def list_filing(self, actor: ActorContext, *, limit: int = 30) -> FilingResponse:
+        """The newest complaints in the caller's reach, with what each agent did."""
+        use_hierarchy = await self._use_hierarchy_scope(actor)
+        reach = await self._auth.load_reach(actor) if use_hierarchy and self._auth else None
+        found: list[tuple[ComplaintRecord, bool]] = []
+        async with self._tx.read_session():
+            async for rec, decs in self._scan_with_decisions():
+                if not await self._can_access_staff_record(actor, rec, decisions=decs, reach=reach):
+                    continue
+                sensitive, _, hidden = _is_sensitive_or_review_protected(decs)
+                found.append((rec, sensitive or hidden or not decs))
+                if len(found) >= limit:
+                    break
+            jobs = (
+                {
+                    job.complaint_id: job
+                    for job in await self._agent_jobs.list_for_complaints(
+                        [rec.complaint_id for rec, _ in found]
+                    )
+                }
+                if self._agent_jobs is not None
+                else {}
+            )
+        items: list[FilingItem] = []
+        for rec, protected in found:
+            job = jobs.get(rec.complaint_id)
+            if job is None:
+                continue  # Saved before the agents existed.
+            steps = filing_steps(job)
+            items.append(
+                FilingItem(
+                    complaint_id=rec.complaint_id,
+                    category_code=rec.category_code,
+                    category_label=rec.category_label,
+                    location=None if protected else rec.location,
+                    is_sensitive=protected,
+                    received_at=rec.created_at,
+                    state=filing_state(job, steps),
+                    steps=steps,
+                )
+            )
+        return FilingResponse(agents=filing_agents(), items=tuple(items))
+
     async def list_staff_complaints(
         self,
         actor: ActorContext,
@@ -633,7 +694,10 @@ class ComplaintWorkflowService:
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[StaffComplaintSummaryItem, ...]:
-        """List operational complaints with policy, incident, and SLA enrichment."""
+        """List operational complaints with policy, incident, and SLA enrichment.
+
+        A new complaint joins the list when the agents have finished with it.
+        """
         use_hierarchy = await self._use_hierarchy_scope(actor)
         reach = await self._auth.load_reach(actor) if use_hierarchy and self._auth else None
         effective_dept = department_code
@@ -659,6 +723,7 @@ class ComplaintWorkflowService:
 
         items: list[StaffComplaintSummaryItem] = []
         async with self._tx.read_session():
+            in_checks = await self._complaints_in_checks()
             candidates: list[tuple[ComplaintRecord, tuple[PolicyDecision, ...]]] = []
             async for rec, decs in self._scan_with_decisions(
                 search=search,
@@ -670,6 +735,9 @@ class ComplaintWorkflowService:
                 created_after=created_after,
                 created_before=created_before,
             ):
+                # Work that someone already started is never taken off their list.
+                if rec.complaint_id in in_checks and rec.status == ComplaintStatus.AWAITING_REVIEW:
+                    continue
                 if use_hierarchy and not await self._can_access_staff_record(
                     actor, rec, decisions=decs, reach=reach
                 ):

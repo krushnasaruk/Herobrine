@@ -33,8 +33,8 @@ The Sarvam phone agent is set up outside this repository. Its complaints arrive 
 | Local officer | Workspace | Start, proof photo and report, question to the citizen, move to another department | Own cases |
 | Local supervisor | Team, Departments, Staff accounts | Add officers, give a case to an officer, check a fix, instruct | Officers |
 | Authority head | Team, District, Staff accounts | Add supervisors, take a case from the human help queue, give it to an officer, instruct | Supervisors and officers |
-| Collector | District, Team, Staff accounts | Add authority heads, instruct, sign off sensitive cases on record | Every level |
-| System admin | Admin, Staff accounts | Accounts of every level, policy. Never decides a case | The platform |
+| Collector | District, Critical matters, Talukas and map, Audit (example data), Currently filing, Team, Staff accounts | Add authority heads, instruct, sign off sensitive cases on record | Every level |
+| System admin | Admin, Staff accounts, Currently filing | Accounts of every level, policy. Never decides a case | The platform |
 
 The collector's sign-off and every instruction are saved on the case and in the audit log. They change no status, person or deadline.
 

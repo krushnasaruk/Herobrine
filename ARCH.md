@@ -236,7 +236,7 @@ flowchart TD
 
 ### Post-submission workflow
 
-[`post_submission.py`](backend/app/ai/orchestration/post_submission.py) runs from the `agent_jobs` table (migration `0016`). The job row is written in the same transaction as the complaint, so neither exists without the other.
+[`post_submission.py`](backend/app/ai/orchestration/post_submission.py) runs from the `agent_jobs` table (migration `0016`). The job row is written in the same transaction as the complaint, so neither exists without the other. Until the job ends, officers do not see a new complaint in their list, for at most 15 minutes (`CHECK_WINDOW` in [`filing_progress.py`](backend/app/services/filing_progress.py)). The administrator and the collector follow it on `/dashboard/filing`.
 
 ```mermaid
 flowchart TD

@@ -1,6 +1,6 @@
 # UI and UX Specification
 
-All screens share one design, renewed on 2026-12-30. This file fixes what the screens must do, and the brand values in code.
+All screens share one design, renewed on 2026-12-30. This file says what screens must do.
 
 ## 1. Design goals
 
@@ -18,12 +18,12 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | `/dashboard/accounts` | Staff above officer | Create, reset and deactivate accounts below | Built |
 | `/features`, `/app`, `/policies` | Everyone | Capabilities and seven extensions; app; privacy and rules | Built |
 | `/dashboard/district` | Collector, authority head | Late and escalated cases by area, instructions | Built |
+| `/dashboard/critical`, `/dashboard/talukas`, `/dashboard/audit` | Collector | Serious cases; taluka map; audit | Built; audit has examples only |
 | `/dashboard/team` | Supervisor, authority head, collector | People below, moved-up cases, own controls | Built |
 | `/track/new` | Citizen | File a complaint: form, chat, voice note | Built |
 | `/track` | Citizen | Dashboard: figures, own and area complaints | Built |
-| `/track/complaints`, `/track/area`, `/track/account` | Citizen | Own list, area feed and votes, account | Built |
+| `/track/complaints`, `/track/area`, `/track/account`, `/track/preferences` | Citizen | Own list, area feed, account, notifications | Built |
 | `/track/[complaintId]` | Citizen | Progress, clarification, confirm or dispute | Built |
-| `/track/preferences` | Citizen | Notification choices | Built |
 | `/dashboard` | Officer | Summary and work queue | Built |
 | `/dashboard/workspace` | Officer, supervisor | Start, prove, check or move a case | Built |
 | `/dashboard/complaints` | Officer | Search and filter | Built |
@@ -32,6 +32,7 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | `/dashboard/incidents` | Officer, supervisor | Duplicate groups; example tab with made-up complaints | Built |
 | `/dashboard/supervisor` | Supervisor | SLA risk, workload, approvals | Built |
 | `/dashboard/admin` | Admin | Load data, view policy | Built |
+| `/dashboard/filing` | Admin, collector | New complaints, six agent checks | Built |
 | `/dashboard/observatory` | Admin | AI runs, step by step | Built |
 
 The app in `mobile/` is for citizens and staff. Its screens are in `design/mobile-app-v2/` and follow the same rules.

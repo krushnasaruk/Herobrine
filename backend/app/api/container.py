@@ -321,6 +321,7 @@ def build_agent_services(
             audit_sink=audit_sink,
             observability=observability_service,
             proof_service=proof_service,
+            realtime=realtime_broker,
         )
     )
     return AgentServices(
@@ -704,6 +705,7 @@ def build_default_container(settings: Settings) -> ServiceContainer:
     complaint_workflow_service = ComplaintWorkflowService(
         legacy_department_access=settings.allows_legacy_department_access,
         routing_service=routing_service,
+        agent_jobs=agent_job_repository,
         complaint_repository=complaint_repository,
         communication_repository=communication_repository,
         audit_sink=audit_sink,

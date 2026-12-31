@@ -274,6 +274,24 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 - Rate limits and live updates are kept in memory, so do not run more than one `api` container.
 - If the voice channel is on, set `VOICE_PUBLIC_BASE_URL` to the API address without a path.
 
+### Gemini and e5 on the Demo Server
+
+The server uses mock AI until its `~/app/.env` says otherwise. Use made-up complaints only: their text goes to Google.
+
+1. **Memory:** e5 needs about 1.1 GB in the backend and again in the worker. A server with 2 GB needs 2 GB of swap first.
+2. **Settings** in `~/app/.env`:
+
+   ```bash
+   AI_PROVIDER=openai_compatible
+   AI_MODEL=gemini-3.5-flash-lite
+   AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+   AI_API_KEY=<key>
+   EMBEDDING_PROVIDER=local_e5
+   ```
+
+3. **Build and start:** `docker compose up -d --build backend worker`. The image includes the e5 model only with `EMBEDDING_PROVIDER=local_e5`.
+4. **Existing records:** `docker compose exec backend python -m app.historical.reindex`. To go back to mock, restore the old settings and run it with `--restore MODEL`.
+
 ### Automatic Deployment (GitHub Actions)
 
 [ci-cd.yml](../.github/workflows/ci-cd.yml) tests every pull request. A merge to `main` that passes is deployed to the demo: first the API and background worker on the AWS server, then the website on Cloudflare. Migrations run when the backend starts. You can also start it by hand: `gh workflow run ci-cd.yml`.

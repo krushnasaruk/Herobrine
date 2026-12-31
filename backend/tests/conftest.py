@@ -363,6 +363,7 @@ def make_test_container(
         notification_service=notification_service,
         realtime_broker=realtime_broker,
         transaction_manager=transaction_manager,
+        agent_jobs=agent_job_repository,
     )
     agents = build_agent_services(
         settings=settings,

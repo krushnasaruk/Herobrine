@@ -285,6 +285,7 @@ async def test_c2_c3_c5_department_scoping_ops_incidents_headers_and_ws() -> Non
         )
     )
 
+    await container.post_submission_workflow.run_due(limit=100)
     await container.worker_heartbeat_repository.upsert_heartbeat(
         WorkerHeartbeatRecord(
             worker_name="default",

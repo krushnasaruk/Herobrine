@@ -218,6 +218,7 @@ async def test_queue_finds_cases_behind_many_newer_ones_and_loads_history_once(
     water = [await _file(container, "c004", ref=f"w-{n}") for n in range(4)]
     for n in range(10):
         await _file(container, "c001", ref=f"r-{n}")
+    await container.post_submission_workflow.run_due(limit=100)
 
     loads = 0
     original = container.prediction_repository.list_all_historical_cases
@@ -279,6 +280,7 @@ async def test_second_policy_decision_does_not_move_the_case(
     await workflow.request_clarification(
         ROADS_OFFICER, complaint_id=cid, question="Which road is it?"
     )
+    await container.post_submission_workflow.run_due(limit=100)
     event = next(
         e
         for e in container.realtime_broker._history

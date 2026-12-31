@@ -294,6 +294,9 @@ async def test_phase8_e2e_all_six_scenarios_a_through_f_on_postgres(
         )
         assert tg_confirm.status_code == 200
 
+        # Officers see a complaint when the agents have checked it.
+        assert client.portal is not None
+        client.portal.call(client.app.state.container.post_submission_workflow.run_due)  # type: ignore[attr-defined]
         # Citizen 1 logs in using complaint_id + telegram ref
         tg_queue = client.get(
             "/api/v1/staff/complaints?originating_channel=telegram",
@@ -340,6 +343,7 @@ async def test_phase8_e2e_all_six_scenarios_a_through_f_on_postgres(
             assert w_res.status_code == 200
             assert w_res.json()["messages_processed"] == 1
 
+        client.portal.call(client.app.state.container.post_submission_workflow.run_due)  # type: ignore[attr-defined]
         wa_queue = client.get(
             "/api/v1/staff/complaints?originating_channel=whatsapp",
             headers=off_h,

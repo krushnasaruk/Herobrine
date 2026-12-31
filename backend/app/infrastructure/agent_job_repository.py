@@ -127,6 +127,19 @@ class InMemoryAgentJobRepository:
                 )
             )
 
+    async def list_for_complaints(self, complaint_ids: Sequence[str]) -> Sequence[AgentJobRecord]:
+        wanted = set(complaint_ids)
+        async with self._lock:
+            return tuple(j for j in self._jobs.values() if j.complaint_id in wanted)
+
+    async def unfinished_complaint_ids(self, *, since: datetime) -> frozenset[str]:
+        async with self._lock:
+            return frozenset(
+                j.complaint_id
+                for j in self._jobs.values()
+                if j.status in {"pending", "running"} and j.created_at >= since
+            )
+
 
 def _row_to_job(row: Any) -> AgentJobRecord:
     return AgentJobRecord(
@@ -316,5 +329,31 @@ class PostgreSQLAgentJobRepository:
                     .all()
                 )
                 return tuple(_row_to_job(row) for row in rows)
+        except SQLAlchemyError as exc:
+            raise _unavailable(exc) from exc
+
+    async def list_for_complaints(self, complaint_ids: Sequence[str]) -> Sequence[AgentJobRecord]:
+        if not complaint_ids:
+            return ()
+        table = agent_jobs_table
+        try:
+            async with self._db.session_scope() as (session, _):
+                rows = await session.execute(
+                    select(table).where(table.c.complaint_id.in_(complaint_ids))
+                )
+                return tuple(_row_to_job(row) for row in rows.mappings().all())
+        except SQLAlchemyError as exc:
+            raise _unavailable(exc) from exc
+
+    async def unfinished_complaint_ids(self, *, since: datetime) -> frozenset[str]:
+        table = agent_jobs_table
+        try:
+            async with self._db.session_scope() as (session, _):
+                ids = await session.execute(
+                    select(table.c.complaint_id).where(
+                        table.c.status.in_(("pending", "running")), table.c.created_at >= since
+                    )
+                )
+                return frozenset(ids.scalars().all())
         except SQLAlchemyError as exc:
             raise _unavailable(exc) from exc
