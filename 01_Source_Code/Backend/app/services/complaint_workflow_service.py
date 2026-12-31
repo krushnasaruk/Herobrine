@@ -1462,24 +1462,21 @@ class ComplaintWorkflowService:
             if new_status in {ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED} and (
                 is_sensitive or req_human
             ):
+                # Same scope rules as managing the case, so a case given to this supervisor or
+                # to one of their officers can be closed also when its place is not known.
                 sign_off_ok = actor.canonical_role in {
                     CanonicalRole.LOCAL_SUPERVISOR,
                     CanonicalRole.AUTHORITY_HEAD,
-                    CanonicalRole.COLLECTOR,
-                }
-                if sign_off_ok and await self._use_hierarchy_scope(actor):
-                    # The same rule as for every other step. The area alone is not enough to ask
-                    # for: many citizens only describe the place in words.
-                    sign_off_ok = await self._can_access_staff_record(
-                        actor,
-                        record,
-                        decisions=decs,
-                        action=ComplaintAccessAction.SIGN_OFF_SENSITIVE,
-                    )
+                } and await self._can_access_staff_record(
+                    actor,
+                    record,
+                    decisions=decs,
+                    action=ComplaintAccessAction.SIGN_OFF_SENSITIVE,
+                )
                 if not sign_off_ok:
                     raise AuthorizationError(
-                        "Sensitive or mandatory human-review complaints require authorized "
-                        "Supervisor, Authority Head, or Collector sign-off within jurisdiction."
+                        "Only a supervisor or authority head responsible for this complaint can "
+                        "close it, because it is sensitive or needs human review."
                     )
             if new_status in {
                 ComplaintStatus.RESOLVED,

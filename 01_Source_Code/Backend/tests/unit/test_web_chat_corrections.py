@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.ai.models import ExtractedLocation, StructuredGrievanceExtraction
+from app.ai.providers.base import AIProviderUnavailableError
+from app.ai.providers.mock import MockAIModelProvider
 from app.core.config import Settings
 from app.main import create_app
 from app.models.enums import Environment
@@ -80,3 +85,72 @@ def test_a_second_grievance_in_the_same_chat_is_filed_separately() -> None:
         _send(client, "message", "The street light at Shrinagar, Nanded is broken since Monday")
         second = _send(client, "confirm")["complaint_id"]
         assert second and second != first
+
+
+def test_short_answer_after_a_finished_draft_keeps_it_and_can_be_filed() -> None:
+    with _client() as client:
+        first = _send(client, "message", FIRST)["draft"]
+        reply = _send(client, "message", "5 days")
+        assert reply["state"] == "confirmation"
+        assert reply["draft"]["description"] == f"{FIRST}\n5 days"
+        assert reply["draft"]["category_code"] == first["category_code"]
+        assert reply["draft"]["location"] == first["location"]
+        # A repeat of the same words changes nothing.
+        assert _send(client, "message", "5 days")["draft"] == reply["draft"]
+        assert _send(client, "confirm")["complaint_id"]
+
+
+@pytest.mark.parametrize(
+    ("landmark", "locality", "expected"),
+    [
+        ("City school", None, "City school, Ganesh temple, Vazirabad, Nanded"),
+        (None, "Shrinagar", "Shrinagar"),
+        (None, "Vazirabad", "Ganesh temple, Vazirabad, Nanded"),
+    ],
+)
+def test_reply_that_names_only_a_place_updates_the_finished_draft(
+    monkeypatch: pytest.MonkeyPatch, landmark: str | None, locality: str | None, expected: str
+) -> None:
+    text = "Please note the place I just told you"
+    original = MockAIModelProvider.generate_structured
+
+    async def names_no_problem(self: MockAIModelProvider, **kwargs: Any) -> Any:
+        result = await original(self, **kwargs)
+        if isinstance(result.parsed, StructuredGrievanceExtraction) and text in str(kwargs):
+            parsed = result.parsed.model_copy(
+                update={
+                    "missing_information": ("description",),
+                    "location": ExtractedLocation(landmark=landmark, locality=locality),
+                }
+            )
+            return replace(result, parsed=parsed)
+        return result
+
+    monkeypatch.setattr(MockAIModelProvider, "generate_structured", names_no_problem)
+    with _client() as client:
+        _send(client, "message", FIRST)
+        reply = _send(client, "message", text)
+        assert reply["state"] == "confirmation"
+        assert reply["draft"]["location"] == expected
+        assert text in reply["draft"]["description"]
+        assert _send(client, "confirm")["complaint_id"]
+
+
+def test_problem_type_can_be_given_in_the_callers_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def down(*_: Any, **__: Any) -> Any:
+        raise AIProviderUnavailableError("offline", code="ai_provider_unavailable")
+
+    with _client() as client:
+        with monkeypatch.context() as offline:
+            offline.setattr(MockAIModelProvider, "generate_structured", down)
+            first = _send(client, "message", "Please help us at Vazirabad, Nanded")
+        assert first["state"] == "category"
+        # A wrong number is asked again and is not added to the complaint.
+        assert _send(client, "message", "999")["draft"] == first["draft"]
+        reply = _send(client, "message", "there is no water in our taps near Ganesh temple")
+        assert reply["state"] == "confirmation"
+        assert reply["draft"]["category_code"]
+        assert "Please help us" in reply["draft"]["description"]
+        assert _send(client, "confirm")["complaint_id"]
