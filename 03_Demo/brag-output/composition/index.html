@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-composition-variables='[
+{"id":"page","type":"color","label":"Page","default":"#f0f1f3"},
+{"id":"ink","type":"color","label":"Ink","default":"#17191d"},
+{"id":"iron","type":"color","label":"Secondary text","default":"#5d636c"},
+{"id":"brand","type":"color","label":"Blue","default":"#2457c5"}]'>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>TakrarSetu: seven extensions</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+@font-face{font-family:"Noto Sans Devanagari";src:url("assets/fonts/NotoSansDevanagari-Bold.ttf");font-weight:700}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#f0f1f3}
+body{font-family:Inter,sans-serif;color:#17191d;-webkit-font-smoothing:antialiased}
+.stage{position:absolute;inset:0;overflow:hidden}
+.cam{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+.abs{position:absolute}
+.h{position:absolute;font-weight:700;font-size:112px;line-height:1.04;letter-spacing:-.045em;white-space:nowrap}
+.h .q{color:#5d636c}
+.dark .h{color:#fff}.dark .h .q{color:#b9bec7}
+.panel{position:absolute;background:#fff;border:2px solid #dfe2e7;border-radius:18px}
+.code{position:absolute;left:460px;top:862px;height:72px;padding:0 30px 0 66px;display:flex;align-items:center;gap:22px;background:#fff;border:2px solid #dfe2e7;border-radius:14px;white-space:nowrap;font-size:28px;color:#5d636c}
+.code::before{content:"";position:absolute;left:28px;top:26px;width:16px;height:16px;border-radius:50%;background:#2457c5}
+.code b{font-family:"IBM Plex Mono",monospace;font-weight:700;font-size:30px;color:#17191d;letter-spacing:-.02em}
+.w{display:inline-block;white-space:pre}
+.chip{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:22px;font-size:23px;font-weight:700;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="60" data-fps="30" data-width="1920" data-height="1080">
+<!--HOSTS-->
+<div id="hook" class="clip" data-composition-id="hook" data-composition-src="compositions/hook.html" data-start="0" data-duration="3.9" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:1"></div>
+<div id="title" class="clip" data-composition-id="title" data-composition-src="compositions/title.html" data-start="3.5" data-duration="4.9" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:2"></div>
+<div id="e1" class="clip" data-composition-id="e1" data-composition-src="compositions/e1.html" data-start="7.7" data-duration="6.8" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="e2" class="clip" data-composition-id="e2" data-composition-src="compositions/e2.html" data-start="13.9" data-duration="6.5" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:4"></div>
+<div id="e3" class="clip" data-composition-id="e3" data-composition-src="compositions/e3.html" data-start="19.8" data-duration="7.2" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:5"></div>
+<div id="e4" class="clip" data-composition-id="e4" data-composition-src="compositions/e4.html" data-start="26.4" data-duration="6.4" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:6"></div>
+<div id="e5" class="clip" data-composition-id="e5" data-composition-src="compositions/e5.html" data-start="32.4" data-duration="7.1" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:7"></div>
+<div id="e6" class="clip" data-composition-id="e6" data-composition-src="compositions/e6.html" data-start="38.7" data-duration="5.7" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:8"></div>
+<div id="e7" class="clip" data-composition-id="e7" data-composition-src="compositions/e7.html" data-start="43.8" data-duration="6.6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:9"></div>
+<div id="end" class="clip" data-composition-id="end" data-composition-src="compositions/end.html" data-start="54.7" data-duration="5.3" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:10"></div>
+<div id="more" class="clip" data-composition-id="more" data-composition-src="compositions/more.html" data-start="49.8" data-duration="5.57" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:11"></div>
+<div id="guide" class="clip" data-composition-id="guide" data-composition-src="compositions/guide.html" data-start="0" data-duration="60" data-track-index="3" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:12"></div>
+<!--/HOSTS-->
+<!--AUDIO-->
+<audio id="bed" data-start="0" data-duration="60" data-track-index="10" data-volume="0.48" data-fade-in="0.3" data-fade-out="2" src="assets/music/bed.mp3"></audio>
+<audio id="s0" data-start="1.98" data-duration="0.191" data-track-index="11" data-volume="0.60" src="assets/sfx/drop_002.ogg"></audio>
+<audio id="s1" data-start="3.50" data-duration="0.544" data-track-index="11" data-volume="0.45" src="assets/sfx/impactSoft_heavy_003.ogg"></audio>
+<audio id="s2" data-start="4.53" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s3" data-start="4.93" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s4" data-start="5.33" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s5" data-start="5.73" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s6" data-start="6.13" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s7" data-start="6.53" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s8" data-start="6.93" data-duration="0.109" data-track-index="11" data-volume="0.30" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s9" data-start="7.78" data-duration="0.6" data-track-index="11" data-volume="0.26" src="assets/sfx/card-slide-1.ogg"></audio>
+<audio id="s10" data-start="11.00" data-duration="0.183" data-track-index="11" data-volume="0.56" src="assets/sfx/impactSoft_medium_001.ogg"></audio>
+<audio id="s11" data-start="11.35" data-duration="0.01" data-track-index="11" data-volume="0.45" src="assets/sfx/click_003.ogg"></audio>
+<audio id="s12" data-start="11.85" data-duration="0.01" data-track-index="11" data-volume="0.45" src="assets/sfx/click_003.ogg"></audio>
+<audio id="s13" data-start="13.95" data-duration="0.135" data-track-index="11" data-volume="0.45" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s14" data-start="14.70" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-001.wav"></audio>
+<audio id="s15" data-start="14.81" data-duration="0.25" data-track-index="12" data-volume="0.24" src="assets/sfx/keypress-006.wav"></audio>
+<audio id="s16" data-start="14.92" data-duration="0.25" data-track-index="13" data-volume="0.24" src="assets/sfx/keypress-005.wav"></audio>
+<audio id="s17" data-start="15.03" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-004.wav"></audio>
+<audio id="s18" data-start="15.14" data-duration="0.25" data-track-index="12" data-volume="0.24" src="assets/sfx/keypress-003.wav"></audio>
+<audio id="s19" data-start="15.25" data-duration="0.25" data-track-index="13" data-volume="0.24" src="assets/sfx/keypress-002.wav"></audio>
+<audio id="s20" data-start="15.36" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-001.wav"></audio>
+<audio id="s21" data-start="15.47" data-duration="0.25" data-track-index="12" data-volume="0.24" src="assets/sfx/keypress-006.wav"></audio>
+<audio id="s22" data-start="15.58" data-duration="0.25" data-track-index="13" data-volume="0.24" src="assets/sfx/keypress-005.wav"></audio>
+<audio id="s23" data-start="15.69" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-004.wav"></audio>
+<audio id="s24" data-start="15.80" data-duration="0.25" data-track-index="12" data-volume="0.24" src="assets/sfx/keypress-003.wav"></audio>
+<audio id="s25" data-start="15.91" data-duration="0.25" data-track-index="13" data-volume="0.24" src="assets/sfx/keypress-002.wav"></audio>
+<audio id="s26" data-start="16.02" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-001.wav"></audio>
+<audio id="s27" data-start="16.13" data-duration="0.25" data-track-index="12" data-volume="0.24" src="assets/sfx/keypress-006.wav"></audio>
+<audio id="s28" data-start="16.24" data-duration="0.25" data-track-index="13" data-volume="0.24" src="assets/sfx/keypress-005.wav"></audio>
+<audio id="s29" data-start="16.35" data-duration="0.25" data-track-index="11" data-volume="0.24" src="assets/sfx/keypress-004.wav"></audio>
+<audio id="s30" data-start="17.02" data-duration="0.614" data-track-index="11" data-volume="0.38" src="assets/sfx/switch_007.ogg"></audio>
+<audio id="s31" data-start="17.36" data-duration="0.614" data-track-index="12" data-volume="0.34" src="assets/sfx/switch_007.ogg"></audio>
+<audio id="s32" data-start="17.70" data-duration="0.147" data-track-index="11" data-volume="0.52" src="assets/sfx/impactSoft_medium_004.ogg"></audio>
+<audio id="s33" data-start="19.85" data-duration="0.6" data-track-index="11" data-volume="0.26" src="assets/sfx/card-slide-1.ogg"></audio>
+<audio id="s34" data-start="22.60" data-duration="0.191" data-track-index="11" data-volume="0.45" src="assets/sfx/drop_002.ogg"></audio>
+<audio id="s35" data-start="23.20" data-duration="0.109" data-track-index="11" data-volume="0.45" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s36" data-start="25.50" data-duration="0.5" data-track-index="11" data-volume="0.34" src="assets/sfx/error_005.ogg"></audio>
+<audio id="s37" data-start="26.50" data-duration="0.183" data-track-index="11" data-volume="0.45" src="assets/sfx/impactSoft_medium_001.ogg"></audio>
+<audio id="s38" data-start="29.32" data-duration="0.059" data-track-index="11" data-volume="0.60" src="assets/sfx/mouseclick1.ogg"></audio>
+<audio id="s39" data-start="29.45" data-duration="0.6" data-track-index="11" data-volume="0.26" src="assets/sfx/card-slide-1.ogg"></audio>
+<audio id="s40" data-start="30.40" data-duration="0.147" data-track-index="11" data-volume="0.45" src="assets/sfx/impactSoft_medium_004.ogg"></audio>
+<audio id="s41" data-start="32.42" data-duration="0.544" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_heavy_003.ogg"></audio>
+<audio id="s42" data-start="34.80" data-duration="0.191" data-track-index="11" data-volume="0.52" src="assets/sfx/drop_002.ogg"></audio>
+<audio id="s43" data-start="35.28" data-duration="0.109" data-track-index="11" data-volume="0.45" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s44" data-start="36.00" data-duration="0.109" data-track-index="11" data-volume="0.26" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s45" data-start="36.45" data-duration="0.109" data-track-index="11" data-volume="0.22" src="assets/sfx/drop_001.ogg"></audio>
+<audio id="s46" data-start="37.10" data-duration="0.122" data-track-index="11" data-volume="0.52" src="assets/sfx/bong_001.ogg"></audio>
+<audio id="s47" data-start="39.00" data-duration="0.135" data-track-index="11" data-volume="0.41" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s48" data-start="41.12" data-duration="0.191" data-track-index="11" data-volume="0.38" src="assets/sfx/drop_002.ogg"></audio>
+<audio id="s49" data-start="41.65" data-duration="0.5" data-track-index="11" data-volume="0.22" src="assets/sfx/error_005.ogg"></audio>
+<audio id="s50" data-start="42.52" data-duration="0.059" data-track-index="11" data-volume="0.60" src="assets/sfx/mouseclick1.ogg"></audio>
+<audio id="s51" data-start="43.85" data-duration="0.6" data-track-index="11" data-volume="0.26" src="assets/sfx/card-slide-1.ogg"></audio>
+<audio id="s52" data-start="46.50" data-duration="0.183" data-track-index="11" data-volume="0.45" src="assets/sfx/impactSoft_medium_001.ogg"></audio>
+<audio id="s53" data-start="47.25" data-duration="0.183" data-track-index="11" data-volume="0.52" src="assets/sfx/impactSoft_medium_001.ogg"></audio>
+<audio id="s54" data-start="48.02" data-duration="1.48" data-track-index="11" data-volume="0.38" src="assets/sfx/impactBell_heavy_000.ogg"></audio>
+<audio id="s55" data-start="49.85" data-duration="0.544" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_heavy_003.ogg"></audio>
+<audio id="s56" data-start="50.45" data-duration="0.135" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s57" data-start="51.00" data-duration="0.135" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s58" data-start="51.50" data-duration="0.135" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s59" data-start="52.00" data-duration="0.135" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s60" data-start="52.50" data-duration="0.135" data-track-index="11" data-volume="0.38" src="assets/sfx/impactSoft_medium_002.ogg"></audio>
+<audio id="s61" data-start="54.85" data-duration="0.6" data-track-index="11" data-volume="0.22" src="assets/sfx/card-slide-1.ogg"></audio>
+<audio id="s62" data-start="56.50" data-duration="0.059" data-track-index="11" data-volume="0.64" src="assets/sfx/mouseclick1.ogg"></audio>
+<audio id="s63" data-start="57.15" data-duration="0.653" data-track-index="11" data-volume="0.38" src="assets/sfx/impactBell_heavy_003.ogg"></audio>
+<!--/AUDIO-->
+</div>
+<script>
+// Shared by every scene. A camera is {x,y,scale} for a .cam wrapper with origin 0 0:
+// it puts world point P at screen point Q. The guide dot uses the same cameras, so it stays glued to the UI.
+window.FX = (() => {
+  const cam = (P, s, Q) => ({ x: Q[0] - P[0] * s, y: Q[1] - P[1] * s, scale: s });
+  const full = cam([0, 0], 1, [0, 0]);
+  return {
+    CAMS: {
+      full,
+      e1: cam([1370, 447], 1.28, [960, 440]),
+      e2: cam([1370, 447], 1.28, [960, 440]),
+      e3: cam([1370, 370], 1.28, [960, 440]),
+      e3loop: cam([1370, 1060], 1.28, [960, 440]),
+      e6: cam([1200, 470], 1.5, [500, 420]),
+      e7a: cam([570, 700], 1.5, [820, 560]),
+      e7b: cam([900, 570], 1.5, [960, 560]),
+      e7c: cam([1230, 440], 1.5, [960, 560]),
+    },
+    on: (p, c) => [p[0] * c.scale + c.x, p[1] * c.scale + c.y],
+    split(el) {
+      const walk = (n) => {
+        [...n.childNodes].forEach((k) => {
+          if (k.nodeType === 3) {
+            const f = document.createDocumentFragment();
+            k.textContent.split(/(\s+)/).forEach((t) => {
+              if (!t) return;
+              if (/^\s+$/.test(t)) return f.append(" ");
+              const s = document.createElement("span");
+              s.className = "w"; s.textContent = t; f.append(s);
+            });
+            k.replaceWith(f);
+          } else if (k.nodeName !== "BR") walk(k);
+        });
+      };
+      walk(el);
+      return el.querySelectorAll(".w");
+    },
+    words(tl, el, t, gap = 0.07) {
+      tl.fromTo(this.split(el), { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: gap, ease: "power2.out" }, t);
+    },
+    out(tl, el, t, d = 0.22) { tl.to(el, { opacity: 0, filter: "blur(8px)", duration: d, ease: "power2.in" }, t); },
+    code(tl, el, t) { tl.fromTo(el, { opacity: 0, clipPath: "inset(0 100% 0 0 round 14px)" }, { opacity: 1, clipPath: "inset(0 0% 0 0 round 14px)", duration: 0.4, ease: "power4.out" }, t); },
+  };
+})();
+window.__timelines = window.__timelines || {};
+const tl = gsap.timeline({ paused: true });
+tl.set({}, {}, 60);
+window.__timelines["main"] = tl;
+</script>
+</body>
+</html>

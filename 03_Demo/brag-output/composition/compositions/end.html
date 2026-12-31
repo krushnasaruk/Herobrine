@@ -1,0 +1,47 @@
+<template>
+<style>
+#end-stage{background:#fff}
+#end-p{left:360px;top:270px;width:1200px;height:470px;border-radius:24px;background:#eaf0ff}
+#end-p h2{position:absolute;left:60px;top:54px;font-size:80px;letter-spacing:-.045em}
+#end-p p.t{position:absolute;left:60px;top:166px;font-size:36px}
+.end-b{position:absolute;top:250px;width:510px;height:140px;border-radius:14px;color:#fff;font-size:40px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;justify-content:center}
+#end-last{left:160px;top:330px;font-size:148px}
+#end-brand{left:160px;top:140px;font-size:56px;font-weight:700;letter-spacing:-.035em}
+#end-brand .sub{font-weight:400;color:#5d636c;margin-left:20px}
+.end-post{position:absolute;top:640px;width:12px;height:92px;margin-left:-6px;border-radius:6px;background:#2457c5}
+.end-c{position:absolute;top:604px;width:72px;height:72px;margin-left:-36px;border-radius:50%;background:#2457c5;border:6px solid #fff;display:flex;align-items:center;justify-content:center}
+#end-cr{left:160px;top:908px;width:1600px;font-size:28px;line-height:1.4;color:#5d636c}
+</style>
+<div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+<div class="stage" id="end-stage">
+  <div class="abs" id="end-p"><h2>Is it really fixed?</h2><p class="t">The team repaired it and tested it.</p>
+    <p class="end-b" id="end-yes" style="left:60px;background:#2457c5">Yes, it is fixed</p><p class="end-b" id="end-no" style="left:600px;background:#17191d;width:540px">No, it is not fixed</p></div>
+  <p class="abs" id="end-brand">TakrarSetu<span class="sub">HackFusion 4.0</span></p>
+  <h2 class="h" id="end-last">You have the last word.</h2>
+  <svg class="abs" width="1920" height="1080" style="left:0;top:0" fill="none"><path id="end-arc" stroke="#2457c5" stroke-width="10" stroke-linecap="round" /></svg>
+  <div id="end-posts"></div>
+  <p class="abs" id="end-cr">Prototype, made-up data. Photos: KEmel49, Karthickbala, CC BY-SA.<br />Music: Sascha Ende, ende.app, CC BY 4.0.</p>
+</div>
+</div>
+<script>
+(() => {
+const T = 54.7, a = (t) => t - T, F = window.FX, tl = gsap.timeline({ paused: true });
+const X = [240, 480, 720, 960, 1200, 1440, 1680];
+document.querySelector("#end-posts").innerHTML = X.map((x) => `<i class="end-post" style="left:${x}px"></i>`).join("") + X.map((x) => `<i class="end-c" style="left:${x}px"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l6 6L20 6"/></svg></i>`).join("");
+let d = "M240 640";
+for (let i = 0; i < 6; i++) for (let k = 1; k <= 12; k++) d += ` L${240 + (i + k / 12) * 240} ${(640 + 42 * Math.sin(Math.PI * k / 12)).toFixed(1)}`;
+document.querySelector("#end-arc").setAttribute("d", d);
+tl.fromTo("#end-yes", { scale: 1 }, { scale: .95, duration: .09 }, a(56.5));
+tl.to("#end-yes", { scale: 1, backgroundColor: "#1f7a4d", duration: .25, ease: "power3.out" }, a(56.6));
+tl.fromTo("#end-no", { opacity: 1 }, { opacity: .25, duration: .2 }, a(56.55));
+F.out(tl, "#end-p", a(56.95), .22);
+F.words(tl, document.querySelector("#end-last"), a(57.15), .08);
+tl.fromTo("#end-arc", { opacity: 0 }, { opacity: 1, duration: .2 }, a(57.1));
+tl.fromTo(".end-post", { scaleY: 0, transformOrigin: "50% 0" }, { scaleY: 1, duration: .3, stagger: .05, ease: "power4.out" }, a(57.1));
+tl.fromTo(".end-c", { scale: 0 }, { scale: 1, duration: .35, stagger: .07, ease: "back.out(1.6)" }, a(57.25));
+F.words(tl, document.querySelector("#end-brand"), a(57.5));
+tl.fromTo("#end-cr", { opacity: 0 }, { opacity: 1, duration: .3 }, a(55.35));
+window.__timelines["end"] = tl;
+})();
+</script>
+</template>

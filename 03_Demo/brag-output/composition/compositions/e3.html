@@ -1,0 +1,54 @@
+<template>
+<style>
+#e3-h{left:160px;top:270px}
+.e3-task{width:760px;left:990px;height:156px}
+.e3-task b{position:absolute;left:92px;top:34px;font-size:31px;letter-spacing:-.02em}
+.e3-task span.d{position:absolute;left:92px;top:84px;font-size:25px;color:#5d636c}
+.e3-task .chip{position:absolute;right:28px;top:26px}
+.e3-line{left:1050px;top:326px;width:6px;height:88px;background:#2457c5;transform-origin:50% 0}
+.e3-node{width:250px;height:96px;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;border-radius:16px}
+#e3-stop{left:1190px;top:1000px;width:360px;text-align:center;font-size:28px;line-height:1.3}
+#e3-stop b{display:block;font-size:44px;letter-spacing:-.03em;color:#b42318}
+#e3-bar{left:1118px;top:1118px;width:100px;height:12px;border-radius:6px;background:#b42318}
+</style>
+<div id="root" data-composition-id="e3" data-width="1920" data-height="1080">
+<div class="stage" id="e3-stage" style="background:#f0f1f3">
+  <div class="cam" id="e3-cam" data-layout-allow-overflow>
+    <h2 class="h" id="e3-h"><span class="q">What if</span><br />one fix<br />must wait?</h2>
+    <div class="panel e3-task" id="e3-a" style="top:170px"><b>Repair the pipe</b><span class="d">Water Operations Cell</span>
+      <span class="chip" id="e3-a1" style="background:#eaf0ff;color:#1f4aa8">In progress</span><span class="chip" id="e3-a2" style="background:#e4f2ea;color:#1b6b43">Checked</span></div>
+    <div class="abs e3-line" style="background:#cfd4db"></div><div class="abs e3-line" id="e3-line"></div>
+    <div class="panel e3-task" id="e3-b" style="top:414px"><b>Fill the road</b><span class="d">Road Inspection Cell</span>
+      <span class="chip" id="e3-b1" style="background:#eceef1;color:#4d535b">Waits for the pipe</span><span class="chip" id="e3-b2" style="background:#eaf0ff;color:#1f4aa8">Can start</span></div>
+    <div class="abs" id="e3-loop" style="inset:0;opacity:0">
+    <svg class="abs" style="left:990px;top:860px" width="760" height="400" fill="none"><ellipse cx="380" cy="200" rx="250" ry="140" stroke="#b9bfc8" stroke-width="5" stroke-dasharray="4 14" stroke-linecap="round" /></svg>
+    <div class="panel e3-node" style="left:995px;top:1012px">Water</div>
+    <div class="panel e3-node" style="left:1495px;top:1012px">Road</div>
+    <p class="abs" id="e3-stop"><b>Stopped</b>A supervisor<br />decides</p>
+    <i class="abs" id="e3-bar"></i></div>
+  </div>
+  <p class="code" id="e3-code"><b>_would_loop()</b><b>MAX_TRANSFERS = 5</b></p>
+</div>
+</div>
+<script>
+(() => {
+const T = 19.8, a = (t) => t - T, F = window.FX, C = F.CAMS, tl = gsap.timeline({ paused: true });
+const swap = (o, i, t) => { tl.fromTo(o, { opacity: 1 }, { opacity: 0, duration: .12 }, t); tl.fromTo(i, { opacity: 0, scale: .8 }, { opacity: 1, scale: 1, duration: .3, ease: "power4.out" }, t + .1); };
+tl.fromTo("#e3-stage", { y: 1080 }, { y: 0, duration: .5, ease: "power3.inOut" }, a(19.85));
+F.words(tl, document.querySelector("#e3-h"), a(20.1), .06);
+tl.fromTo("#e3-cam", C.full, { ...C.e3, duration: .6, ease: "power2.inOut" }, a(21.95));
+F.out(tl, "#e3-h", a(22.0), .28);
+swap("#e3-a1", "#e3-a2", a(22.6));
+tl.fromTo("#e3-line", { scaleY: 0 }, { scaleY: 1, duration: .35, ease: "power2.inOut" }, a(22.9));
+tl.fromTo("#e3-b", { borderColor: "#dfe2e7" }, { borderColor: "#2457c5", duration: .2 }, a(23.4));
+swap("#e3-b1", "#e3-b2", a(23.4));
+tl.to("#e3-cam", { ...C.e3loop, duration: .6, ease: "power2.inOut" }, a(23.95));
+tl.fromTo("#e3-loop", { opacity: 0 }, { opacity: 1, duration: .25 }, a(23.95));
+F.code(tl, "#e3-code", a(24.55));
+// The task comes back to Water: the bar drops in front of it. beat-locked: 25.52
+tl.fromTo("#e3-bar", { opacity: 0, scaleX: .2 }, { opacity: 1, scaleX: 1, duration: .18, ease: "power4.out" }, a(25.46));
+tl.fromTo("#e3-stop", { opacity: 0, scale: 1.2 }, { opacity: 1, scale: 1, duration: .25, ease: "power4.out" }, a(25.5));
+window.__timelines["e3"] = tl;
+})();
+</script>
+</template>

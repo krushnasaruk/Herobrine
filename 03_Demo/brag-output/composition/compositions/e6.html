@@ -1,0 +1,57 @@
+<template>
+<style>
+#e6-h{left:160px;top:330px}
+.e6-ring{left:1200px;top:470px;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:8px solid #1f7a4d}
+.e6-tag{left:500px;transform-origin:50% 50%;height:60px;border-radius:30px;font-size:30px;padding:0 28px}
+#e6-p{left:920px;top:170px;width:820px;height:560px}
+#e6-p h3{position:absolute;left:44px;top:40px;font-size:44px;letter-spacing:-.035em}
+#e6-p .pl{position:absolute;left:44px;top:104px;font-size:31px;color:#5d636c}
+#e6-p .bk{position:absolute;left:44px;top:182px;width:730px;padding:26px 0;border-top:2px solid #e5e7eb;border-bottom:2px solid #e5e7eb;font-size:35px;font-weight:700;letter-spacing:-.02em;color:#b42318}
+#e6-btn{position:absolute;left:44px;top:334px;width:732px;height:170px;border-radius:16px;background:#2457c5;color:#fff;font-size:38px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;justify-content:center}
+#e6-sent{position:absolute;left:44px;top:334px;width:732px;height:170px;border-radius:16px;background:#eaf0ff}
+#e6-sent b{position:absolute;left:36px;top:32px;font-size:40px;letter-spacing:-.03em}#e6-sent p{position:absolute;left:36px;top:92px;font-size:32px}
+</style>
+<div id="root" data-composition-id="e6" data-width="1920" data-height="1080">
+<div class="stage" id="e6-stage" style="background:#e6e8ec">
+  <div class="cam" id="e6-cam" data-layout-allow-overflow>
+    <svg class="abs" style="left:-400px;top:-300px" width="2800" height="1800" viewBox="-400 -300 2800 1800" fill="none" data-layout-ignore>
+      <rect x="-400" y="-300" width="2800" height="1800" fill="#e6e8ec"/>
+      <path d="M-400 930C100 860 500 1010 900 930S1700 800 2400 940" stroke="#cbdafa" stroke-width="110"/>
+      <g fill="#dde0e5"><rect x="820" y="80" width="250" height="150" rx="10"/><rect x="820" y="560" width="280" height="190" rx="10"/><rect x="1290" y="90" width="330" height="270" rx="10"/><rect x="1290" y="560" width="230" height="170" rx="10"/><rect x="1580" y="560" width="260" height="170" rx="10"/><rect x="930" y="270" width="160" height="110" rx="10"/><rect x="1700" y="120" width="260" height="240" rx="10"/></g>
+      <g stroke="#fff" stroke-linecap="round"><path d="M-400 470H2400" stroke-width="62"/><path d="M1200 -300V1500" stroke-width="62"/><path d="M700 -300C720 100 700 300 760 470S700 1000 640 1500" stroke-width="34"/><path d="M1200 60L2400 10" stroke-width="34"/><path d="M1650 470V1500" stroke-width="34"/></g>
+    </svg>
+    <i class="abs e6-ring" id="e6-g"></i><i class="abs e6-ring" id="e6-r" style="border-color:#b42318;background:radial-gradient(circle,#b42318 0 22px,#fbe9e7 23px)"></i>
+  </div>
+  <h2 class="h" id="e6-h"><span class="q">What if</span><br />it breaks<br />again?</h2>
+  <p class="abs chip e6-tag" id="e6-t1" style="top:560px;background:#1f7a4d;color:#fff">Repaired and confirmed</p>
+  <p class="abs chip e6-tag" id="e6-t2" style="top:640px;background:#b42318;color:#fff">Broken again</p>
+  <div class="panel" id="e6-p"><h3>Potholes / damaged roads</h3><p class="pl">Station road, Nanded</p><p class="bk">Came back after a confirmed repair</p>
+    <p id="e6-btn">Send an inspection officer</p>
+    <div id="e6-sent"><b>Inspection officer sent</b><p>Due in 3 days.</p></div></div>
+  <p class="code" id="e6-code"><b>post_resolution_recurrence</b>the pattern behind the cases</p>
+</div>
+</div>
+<script>
+(() => {
+const T = 38.7, a = (t) => t - T, F = window.FX, C = F.CAMS, tl = gsap.timeline({ paused: true });
+gsap.set(".e6-tag", { xPercent: -50 });
+tl.fromTo("#e6-stage", { clipPath: "circle(0px at 1200px 470px)" }, { clipPath: "circle(1500px at 1200px 470px)", duration: .5, ease: "power2.in" }, a(39.0));
+F.words(tl, document.querySelector("#e6-h"), a(39.3), .07);
+F.out(tl, "#e6-h", a(40.85), .22);
+tl.fromTo("#e6-cam", C.full, { ...C.e6, duration: .6, ease: "power2.inOut" }, a(40.85));
+const ring = (r, t) => { tl.fromTo(r, { opacity: 0, scale: .3 }, { opacity: 1, scale: 1, duration: .4, ease: "power4.out" }, t); };
+ring("#e6-g", a(41.1));
+tl.fromTo("#e6-t1", { opacity: 0, y: -20 }, { opacity: 1, y: 0, duration: .25, ease: "power4.out" }, a(41.15));
+tl.to("#e6-g", { scale: 1.5, opacity: 0, duration: .3 }, a(41.6));
+ring("#e6-r", a(41.65));
+tl.fromTo("#e6-t2", { opacity: 0, scale: 1.3 }, { opacity: 1, scale: 1, duration: .25, ease: "power4.out" }, a(41.65));
+tl.fromTo("#e6-p", { opacity: 0, x: 120 }, { opacity: 1, x: 0, duration: .45, ease: "expo.out" }, a(41.35));
+tl.fromTo("#e6-btn", { scale: 1 }, { scale: .97, duration: .08, yoyo: true, repeat: 1 }, a(42.52));
+tl.to("#e6-btn", { opacity: 0, duration: .12 }, a(42.7));
+tl.fromTo("#e6-sent", { opacity: 0 }, { opacity: 1, duration: .2 }, a(42.72));
+F.code(tl, "#e6-code", a(42.2));
+tl.to("#e6-stage", { y: 1080, duration: .5, ease: "power3.inOut" }, a(43.85));
+window.__timelines["e6"] = tl;
+})();
+</script>
+</template>
