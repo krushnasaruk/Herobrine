@@ -256,3 +256,10 @@ def test_settings_validate_phase7_thresholds() -> None:
             sla_risk_critical_threshold=0.90,
         )
     _ = json, PredictionStatus, RiskLevel
+
+
+def test_shipped_model_learned_the_official_nanded_categories() -> None:
+    version = Settings(_env_file=None).prediction_active_model_version
+    artifacts = REPO_ROOT / "Backend" / "app" / "prediction" / "artifacts"
+    manifest = json.loads((artifacts / version / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["training_dataset_version"] == "nanded-official-v1"

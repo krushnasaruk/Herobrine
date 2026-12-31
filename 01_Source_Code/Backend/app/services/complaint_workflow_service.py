@@ -157,6 +157,13 @@ def _is_sensitive_or_review_protected(
     )
 
 
+def _awaits_person(decisions: tuple[PolicyDecision, ...]) -> bool:
+    """Tell whether a person must decide now; sign-off rules keep using every past decision."""
+    if not decisions:
+        return True
+    return decisions[0].requires_human_review or any(bool(d.sensitive) for d in decisions)
+
+
 def _has_valid_citizen_confirmation(record: ComplaintRecord) -> bool:
     """Return True only when the latest proposed resolution was confirmed and not disputed."""
     if record.status == ComplaintStatus.REOPENED:
@@ -662,8 +669,8 @@ class ComplaintWorkflowService:
 
             awaiting_human_review = 0
             for rec in records:
-                if rec.status in open_statuses and any(
-                    d.requires_human_review for d in decisions_by_cid[rec.complaint_id]
+                if rec.status in open_statuses and _awaits_person(
+                    decisions_by_cid[rec.complaint_id]
                 ):
                     awaiting_human_review += 1
 
@@ -893,10 +900,11 @@ class ComplaintWorkflowService:
                     actor, rec, decisions=decs, action=action, reach=reach
                 ):
                     continue
-                if requires_human_review is not None:
-                    _, req_human, _ = _is_sensitive_or_review_protected(decs)
-                    if req_human != requires_human_review:
-                        continue
+                if (
+                    requires_human_review is not None
+                    and _awaits_person(decs) != requires_human_review
+                ):
+                    continue
                 candidates.append((rec, decs))
                 # Stop early when no post-fetch filter requires scanning past offset+limit.
                 if (
@@ -938,7 +946,7 @@ class ComplaintWorkflowService:
 
             matched = 0
             for rec, decs in candidates:
-                is_sensitive, req_human, hide_id = _is_sensitive_or_review_protected(decs)
+                is_sensitive, _, hide_id = _is_sensitive_or_review_protected(decs)
                 before_page = matched < offset
                 linked = incidents_map.get(rec.complaint_id, ())
                 if incident_linked is not None and bool(linked) != incident_linked:
@@ -980,7 +988,7 @@ class ComplaintWorkflowService:
                         record=rec,
                         masked_reporter_ref=mask_identifier(rec.channel_user_ref),
                         is_sensitive=is_sensitive,
-                        requires_human_review=req_human,
+                        requires_human_review=_awaits_person(decs),
                         requires_identity_hiding=hide_id,
                         assigned_department_code=routed_department_code_for(rec, decs),
                         assigned_officer_id=rec.assigned_officer_id,

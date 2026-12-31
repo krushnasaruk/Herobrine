@@ -1,0 +1,41 @@
+case_id,language,expected_category,text
+HARD-01,en,c001,"raod so bad here auto wala refuse to come, loha mondha side"
+HARD-02,mr,c001,पावसाळ्यानंतर आमच्या रस्त्यावरून रुग्णवाहिका सुद्धा जाऊ शकत नाही एवढी चाळण झाली आहे
+HARD-03,en,c002,"Wheelchair users cannot use the side path near the Nanded railway station, the slabs have caved in."
+HARD-04,hi,c003,मीटर के पास ज़मीन से पानी रिस रहा है और सड़क हमेशा गीली रहती है जबकि बारिश नहीं हुई
+HARD-05,en,c003,Because of the burst water main the new road is also getting washed away. Please repair the main first.
+HARD-06,romanised,c004,"motor laga ke bhi tanki nahi bharti, press hi nahi hai nal me"
+HARD-07,mr,c004,"टँकर मागवावा लागतो दर दोन दिवसांनी, नळ कोरडेच असतात"
+HARD-08,en,c005,Since the pipeline work our RO filter turns brown in a day and my son got jaundice.
+HARD-09,romanised,c005,nalache pani pivun sagle aajari padlet galli madhe
+HARD-10,en,c006,"They collect from the next lane but skip ours, bags have been lying at my gate since last Tuesday."
+HARD-11,hi,c006,"सफाई वाला त्योहार के बाद से दिखा ही नहीं, डिब्बे भर गए हैं"
+HARD-12,romanised,c007,chicken wale raat ko sab waste nale ke bazu wali jagah pe phenk dete
+HARD-13,en,c008,Every time it rains even a little the manhole near our gate throws sewage out.
+HARD-14,mr,c008,तुंबलेल्या गटारामुळे डास वाढले आणि डेंग्यूचे रुग्ण सापडले आहेत
+HARD-15,en,c009,"poles are there bulbs are there but no lite since diwali, ladies scared to walk"
+HARD-16,hi,c009,"शाम होते ही पूरा चौराहा काला हो जाता है, खंभे सिर्फ दिखाने के लिए हैं"
+HARD-17,en,c010,The street lamp pole gives a shock when it is wet. My dog died touching it.
+HARD-18,romanised,c010,"dp ka darwaza toota hai, andar se aawaz aati hai aur chingari nikalti hai"
+HARD-19,mr,c010,"शेतात विजेची तार खाली आली आहे, काल एक बैल मेला"
+HARD-20,en,c011,"Went for my wife's checkup, nurse said come tomorrow for the third time as the lab person is absent."
+HARD-21,hi,c012,"अस्पताल का कचरा, सुइयाँ और पट्टियाँ बाज़ार के शौचालय के पास खुले में पड़ी हैं"
+HARD-22,romanised,c013,"beti ke admission ke liye non creamy layer chahiye, tehsil wale 3 hafte se ghuma rahe"
+HARD-23,en,c014,"After my father died the farm is still in his name, I submitted the heirship papers to the talathi last year."
+HARD-24,mr,c015,घराची नोंद आणि घरपट्टीची पावती गावच्या कार्यालयातून मिळत नाही
+HARD-25,en,c016,"Morning walkers complain that the municipal ground has no lights, broken benches and snakes in the tall grass."
+HARD-26,en,c017,The bus conductor on my daily route keeps touching me on purpose. I am afraid to complain.
+HARD-27,romanised,c017,"office madhla senior ratri message karto aani bhetayla bolavto, nahi mhatla ki dhamki deto"
+HARD-28,hi,c018,"ट्यूशन वाले सर बच्चों को कमरे में बंद करके मारते हैं, मेरा भतीजा अब बोलता भी नहीं"
+HARD-29,en,c018,The hostel warden comes into the small girls' room at night. The girls are scared to tell anyone.
+HARD-30,mr,c019,"आजोबांचे मानधन मार्चपासून बँकेत जमा होत नाही, समाजकल्याणला कागद दिले होते"
+HARD-31,romanised,c020,"school me pine ka pani nahi, compound wall giri hui hai, gaay andar aa jati hai"
+HARD-32,en,c021,"The last bus to our village was cancelled without notice, so students walk six kilometres."
+HARD-33,en,c023,"The gate of the minor irrigation channel is stuck, and tail-end farmers have had no water this rabi season."
+HARD-34,hi,c024,"मुर्गियाँ अचानक मर रही हैं, सरकारी डॉक्टर फोन नहीं उठाते"
+HARD-35,en,c025,My thumb does not match on the machine so the shopkeeper sends me back without grain every month.
+HARD-36,en,c026,My neighbour said he will burn our house tonight. He has petrol cans outside.
+HARD-37,mr,c027,पुलावरून पाणी वाहत आहे आणि गावाचा संपर्क तुटला आहे
+HARD-38,en,c030,The hospital clerk told my relatives about my abortion. Nobody else should know about this complaint.
+HARD-39,en,,"Hello, what time does the cricket match start today?"
+HARD-40,hi,,"मुझे एक अच्छी नौकरी चाहिए, कोई बताओ"

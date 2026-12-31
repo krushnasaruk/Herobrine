@@ -45,7 +45,7 @@ Use `.env.example` as the template and never commit populated `.env` files to Gi
 | `TRUST_PROXY_HEADERS` | `true` only behind a reverse proxy with explicit `TRUSTED_PROXY_IPS` |
 | `WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED` | `true` (enforced in `production`) |
 | `TELEGRAM_BOT_TOKEN` & `TELEGRAM_WEBHOOK_SECRET` | Independent secrets; webhook secret validated on `X-Telegram-Bot-Api-Secret-Token` |
-| `PREDICTION_PINNED_MODEL_CHECKSUM` | `2441aabae68e80e135d378f3e19022f92820548b13c493e24e48808adc7537c8` (for shipped `sla-model-1.0.0`) |
+| `PREDICTION_PINNED_MODEL_CHECKSUM` | `f0e70d82aeef692c6f33347e6f4f558e12affddaffb28c3a5b596ae02bb01258` (for shipped `sla-model-2.0.0`) |
 
 ---
 

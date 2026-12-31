@@ -11,7 +11,7 @@ from app.models.complaint import ComplaintRecord
 from app.models.enums import ActorType, Channel, Language, UrgencyLevel
 from app.policy.models import PolicyAction, PolicyDecision
 from app.schemas.phase8 import StaffComplaintDetailResponse
-from app.services.complaint_workflow_service import StaffComplaintDetail
+from app.services.complaint_workflow_service import StaffComplaintDetail, _awaits_person
 
 pytestmark = pytest.mark.unit
 
@@ -80,3 +80,13 @@ def test_ordinary_complaint_shows_the_ai_summary() -> None:
     detail = _detail(sensitive=False, identity_hiding=False)
     assert detail.ai_summary == "Summary of the private story."
     assert detail.location == "Naigaon office"
+
+
+def test_only_the_latest_decision_or_a_sensitive_one_asks_for_a_person() -> None:
+    routine = _detail(sensitive=False, identity_hiding=False).policy_decisions[0]
+    unread = routine.model_copy(update={"requires_human_review": True})
+    sensitive = unread.model_copy(update={"sensitive": True})
+    assert _awaits_person(())
+    assert _awaits_person((unread, routine))  # newest first
+    assert not _awaits_person((routine, unread))
+    assert _awaits_person((routine, sensitive))
