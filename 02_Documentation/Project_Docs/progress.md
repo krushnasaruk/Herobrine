@@ -39,7 +39,7 @@ Run the six-agent workflow on one shared model for all channels.
 - Photos do not affect the pre-submission duplicate check.
 - Department webhooks are simulated. Real Telegram bot: webhook set on the demo server; voice and closing untested.
 - Marathi and Hindi speech is not verified.
-- Sarvam agent: not deployed, no phone number. Marathi passed by voice, others by text. Its prompt must speak each `reply`.
+- Sarvam agent: Marathi passed by voice, others by text. App lists its calls after [setup](DEPLOYMENT.md), section 5.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
 - The SLA backlog feature is always 0.

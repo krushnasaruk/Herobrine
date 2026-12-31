@@ -27,6 +27,7 @@ Everything starts with mock providers, which send nothing.
 | Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` |
 | WhatsApp | `WHATSAPP_PROVIDER`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` ([guide](../02_Documentation/Project_Docs/WHATSAPP_SETUP.md)) |
 | Phone calls | `VOICE_PROVIDER`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` |
+| Phone agent (Sarvam) | `PHONE_AGENT_SECRET` |
 
 ## Website
 

@@ -209,6 +209,9 @@ class Settings(BaseSettings):
     # Master-data category for calls that AI cannot classify.
     voice_fallback_category_code: str | None = Field(default=None, max_length=64)
 
+    # Shared with the Sarvam phone agent, which passes the caller's number to the web chat.
+    phone_agent_secret: SecretStr | None = None
+
     notifications_enabled: bool = True
     notification_max_retries: int = Field(default=2, ge=0, le=5)
     citizen_reminder_interval_hours: int = Field(default=24, ge=1, le=168)
@@ -307,6 +310,7 @@ class Settings(BaseSettings):
         "twilio_auth_token",
         "twilio_phone_number",
         "voice_fallback_category_code",
+        "phone_agent_secret",
         mode="before",
     )
     @classmethod

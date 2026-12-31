@@ -72,7 +72,7 @@ An officer needs a posting for the area (`user_assignments`). It comes with the 
 |---|---|---|
 | Mobile numbers are not verified (the owner's decision for the demo) | Whoever enters another person's number sees that person's phone-call complaints, sensitive ones too, and can share the ordinary ones, answer the officer or confirm a fix | Verify the number before public use |
 | Email addresses are not proven | One person can make several accounts | Send a code before public use |
-| Only calls to the Twilio line carry the caller's number | Complaints through the Sarvam voice agent do not appear in the app | Pass the number on |
+| Calls to the Sarvam agent carry the caller's number only when its tools send it ([DEPLOYMENT.md](DEPLOYMENT.md), section 5) | Other calls, and all calls before that, do not appear in the app | Set the two headers |
 | The guided chat on the website can send without a photo | The page moves accounts to the form, but the chat API itself does not check this | Check it in the API before public use |
 | The phone reports the time and place | A changed phone or app can send a false place or an old picture, for completed work too | Treat the photo as a hint, not as proof |
 | Villages outside the stored list are not found | The app proposes the taluka, or the list | Load the full village list |

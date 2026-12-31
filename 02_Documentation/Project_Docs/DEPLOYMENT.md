@@ -185,6 +185,15 @@ WhatsApp will replace Telegram. Both hold the same conversation: AI chat, voice 
 
 A 401 on this webhook usually means `VOICE_PUBLIC_BASE_URL` differs from the address Twilio calls. SMS to India may need sender (DLT) registration.
 
+**Phone agent (Sarvam):** its complaints appear in the caller's app only when it passes the number on.
+
+1. Set `PHONE_AGENT_SECRET` to a long random value on the API.
+2. In the Sarvam dashboard, save the same value under Settings, Secrets.
+3. In every API tool of the agent that calls `/api/v1/intake/web/chat`, add two headers: `X-Phone-Agent-Secret` (the secret) and `X-Caller-Number` (type `@` and choose **User Identifier**).
+4. Call from a number that an app account uses, file a complaint and refresh the app.
+
+A 401 with `invalid_phone_agent_secret` means the two values differ. Sarvam fills **User Identifier** only on inbound calls. Calls with a hidden or foreign number, and tests in the dashboard, are filed as website complaints without an owner.
+
 ---
 
 ## 6. Production Hosting

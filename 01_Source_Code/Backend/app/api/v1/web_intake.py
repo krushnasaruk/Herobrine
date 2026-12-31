@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,22 +58,59 @@ class _Caller:
 
     store_key: str
     owner_ref: str
+    channel: Channel = Channel.WEB
 
 
-def _identify(session_id: str, actor: ActorContext | None, authorization: str | None) -> _Caller:
-    """Bind a chat to the signed-in citizen, so nobody else can open or file it."""
+def get_caller_number(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    x_phone_agent_secret: Annotated[str | None, Header()] = None,
+    x_caller_number: Annotated[str | None, Header()] = None,
+) -> str | None:
+    """Return the number of a call that the phone agent passes on, as phone calls store it.
+
+    Anyone can reach this chat, so the number counts only together with the agent's secret.
+    None for the website, and for a call with a hidden or foreign number.
+    """
+    if x_phone_agent_secret is None and x_caller_number is None:
+        return None
+    expected = settings.phone_agent_secret
+    if expected is None or not hmac.compare_digest(
+        (x_phone_agent_secret or "").encode(), expected.get_secret_value().encode()
+    ):
+        raise AuthenticationError("Invalid phone agent secret.", code="invalid_phone_agent_secret")
+    digits = re.sub(r"[\s+-]", "", x_caller_number or "")
+    match = re.fullmatch(r"(?:0|91)?([6-9][0-9]{9})", digits)
+    return f"91{match.group(1)}" if match else None
+
+
+CallerNumber = Annotated[str | None, Depends(get_caller_number)]
+
+
+def _identify(
+    session_id: str,
+    actor: ActorContext | None,
+    authorization: str | None,
+    caller_number: str | None,
+) -> _Caller:
+    """Bind a chat to the signed-in citizen or the caller, so nobody else can open or file it."""
     if actor is None:
         if authorization:
             # Filing under a random browser ID here would leave a complaint nobody can follow.
             raise AuthenticationError()
+        if caller_number is not None:
+            return _Caller(_private_key(caller_number, session_id), caller_number, Channel.VOICE)
         return _Caller(session_id, session_id)
     if actor.role != Role.STUDENT:
         raise AuthorizationError("Only citizens can file a complaint in the chat.")
     if actor.channel and actor.channel.strip().lower() != Channel.WEB.value:
         raise AuthorizationError("This sign-in belongs to another channel.")
     owner = (actor.channel_user_ref or actor.actor_id).strip()
+    return _Caller(_private_key(owner, session_id), owner)
+
+
+def _private_key(owner: str, session_id: str) -> str:
     digest = hashlib.sha256(f"{owner}\n{session_id}".encode()).hexdigest()
-    return _Caller(f"web:{digest}", owner)
+    return f"web:{digest}"
 
 
 class WebChatDraft(BaseModel):
@@ -321,11 +360,12 @@ async def get_web_chat_session(
     store: Annotated[ConversationStore, Depends(get_web_conversation_store)],
     clock: Annotated[Clock, Depends(get_clock)],
     actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
+    caller_number: CallerNumber,
     authorization: Annotated[str | None, Header()] = None,
 ) -> WebChatResponse:
     """Restore an existing persistent web chat session."""
     cleaned_id = session_id.strip()
-    store_key = _identify(cleaned_id, actor, authorization).store_key
+    store_key = _identify(cleaned_id, actor, authorization, caller_number).store_key
     session = await store.get(store_key)
     now = clock.now_utc()
     if session is None:
@@ -356,11 +396,12 @@ async def web_chat_intake(
     settings: Annotated[Settings, Depends(get_app_settings)],
     actor: Annotated[ActorContext | None, Depends(get_optional_actor)],
     master_repo: Annotated[MasterDataRepository, Depends(get_master_data_repository)],
+    caller_number: CallerNumber,
     authorization: Annotated[str | None, Header()] = None,
 ) -> WebChatResponse:
     """Handle conversational web grievance intake using the shared channel intake service."""
     session_id = payload.session_id.strip()
-    caller = _identify(session_id, actor, authorization)
+    caller = _identify(session_id, actor, authorization, caller_number)
     session_key = caller.store_key
     now = clock.now_utc()
     req_id = getattr(request.state, "request_id", None) or request_id_var.get()
@@ -468,7 +509,7 @@ async def web_chat_intake(
                 or f"web:{session_key}:{uuid4().hex[:12]}"
             )
             record = await intake_service.submit_confirmed_complaint(
-                originating_channel=Channel.WEB,
+                originating_channel=caller.channel,
                 channel_user_ref=caller.owner_ref,
                 language=session.language,
                 category_code=session.category_code,
@@ -597,7 +638,7 @@ async def web_chat_intake(
 
     # Outside the lock: a local model can take over a minute, and the lock holds a connection.
     triage = await intake_service.run_channel_ai_triage(
-        channel=Channel.WEB,
+        channel=caller.channel,
         user_key=caller.owner_ref,
         message=combined_msg,
         language_hint=payload.language or session.language,
