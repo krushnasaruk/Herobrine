@@ -1,5 +1,7 @@
 # Restart checkpoint
 
+**Nanded Collector map:** Open **Talukas and map** from the Collector's District overview. Use the existing demo staff seed and staff login. The local preview uses disposable PostgreSQL and six synthetic reports across five talukas.
+
 **2026-12-31:** PR #11 contains `main`; the results are at the top of [STATUS.md](STATUS.md). The Alembic head is `0032_merge_fix_checks`. The owner's Supabase database is at this head, with policy V4 active and the demo staff added.
 
 **Next work:** a teammate merges the phone part; the AWS deployment waits for its role. The team page and the human help queue are built ([DEMO_GUIDE](../DEMO_GUIDE.md)). Then close the remaining gaps in the grievance hierarchy (HIER-01 to HIER-07). [HIERARCHY_PLAN.md](HIERARCHY_PLAN.md) lists what is built, what is missing and the full project context.

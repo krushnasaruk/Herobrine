@@ -6,6 +6,8 @@ Start at the active checkpoint in [HANDOFF.md](HANDOFF.md). Independent P0 tasks
 
 ## Grievance hierarchy
 
+The Nanded Collector map on **Talukas and map** is implemented and verified. See `test_nanded_map_is_collector_only_and_counts_new_complaints` in `backend/tests/integration/test_district_and_google_postgres.py`.
+
 | Task | Status | Verification |
 | --- | --- | --- |
 | HIER-01 | Implemented and exercised | The hierarchy and workspace suites cover posting, revocation, staff access and System Admin separation. The race suite verifies scoped staff writes, citizen ownership and department-private feedback. **2026-12-31:** System Admin is refused when assigning cases or creating and deciding work orders; unposted staff are refused in production. Ending the last posting returns its open cases to the unassigned list. |
