@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.ai.models import AIExecutionStatus, AITriageResult
+from app.ai.models import AIExecutionStatus, AITriageResult, StructuredGrievanceExtraction
 from app.ai.prompts import build_clarification_question
 from app.ai.stt import SpeechTranscriptionResult, build_stt_provider, validate_audio_upload
 from app.api.dependencies import (
@@ -504,19 +505,22 @@ async def web_chat_intake(
             cats = await intake_service.list_categories()
             chosen = _pick_category(raw_msg, cats)
             lang = payload.language or session.language or Language.EN
-            if chosen is None:
+            if chosen is not None:
+                session = session.model_copy(
+                    update={
+                        "category_code": chosen.code,
+                        "category_label": chosen.label_for(lang),
+                        "ai_decision_id": None,
+                        "triage_token": None,
+                        "updated_at": now,
+                    }
+                )
+                session, reply = await _advance_draft(session, intake_service)
+                await store.save(session)
+                return _respond(session_id, session, reply)
+            if raw_msg.rstrip(".").isdecimal():
                 return _respond(session_id, session, _category_question(lang, cats))
-            session = session.model_copy(
-                update={
-                    "category_code": chosen.code,
-                    "category_label": chosen.label_for(lang),
-                    "ai_decision_id": None,
-                    "updated_at": now,
-                }
-            )
-            session, reply = await _advance_draft(session, intake_service)
-            await store.save(session)
-            return _respond(session_id, session, reply)
+            # Callers answer in their own words, so the model reads them with the complaint below.
         if session.description and session.state == ConversationState.LOCATION:
             session = session.model_copy(
                 update={"location": intake_service.validate_location(raw_msg), "updated_at": now}
@@ -525,8 +529,12 @@ async def web_chat_intake(
             await store.save(session)
             return _respond(session_id, session, reply)
 
+        # shortcut: held only in this request, so a second message sent while the model still reads
+        # this one starts over. Store it with the session if callers lose drafts that way.
+        finished = session if session.state == ConversationState.CONFIRMATION else None
         continuing = session.original_message and (
-            session.state == ConversationState.CLARIFICATION or session.triage_token is not None
+            session.state in {ConversationState.CLARIFICATION, ConversationState.CATEGORY}
+            or session.triage_token is not None
         )
         if not continuing:
             # A full new complaint: nothing from an earlier draft may survive, such as its place.
@@ -538,7 +546,13 @@ async def web_chat_intake(
                 next_state=ConversationState.IDLE,
                 completed_complaint_id=session.completed_complaint_id,
             ).model_copy(update={"submission_idempotency_key": key})
-        combined_msg = f"{session.original_message}\n{raw_msg}".strip() if continuing else raw_msg
+        # An edit changes only the description, while a waiting message is only in the original.
+        earlier = (
+            session.original_message
+            if session.triage_token is not None
+            else session.description or session.original_message
+        )
+        combined_msg = f"{earlier}\n{raw_msg}".strip() if continuing else raw_msg
         if len(combined_msg) >= settings.complaint_description_min_length:
             combined_msg = intake_service.validate_description(combined_msg)
         known_location = payload.location or session.location
@@ -582,6 +596,18 @@ async def web_chat_intake(
             raise ConflictError(
                 "This message was replaced by a newer one.", code="superseded_message"
             )
+        ext = triage.extraction if triage is not None else None
+        if finished is not None and (
+            len(raw_msg) < settings.complaint_description_min_length
+            or (ext is not None and "description" in {m.lower() for m in ext.missing_information})
+        ):
+            kept = _add_detail(
+                finished, raw_msg, ext, now=clock.now_utc(), intake_service=intake_service
+            )
+            await store.save(kept)
+            return _respond(
+                session_id, kept, _confirmation_reply(kept.language or Language.EN, kept)
+            )
         return await _finish_triage(
             latest.model_copy(update={"triage_token": None, "updated_at": clock.now_utc()}),
             triage,
@@ -591,6 +617,39 @@ async def web_chat_intake(
             intake_service=intake_service,
             store=store,
         )
+
+
+def _add_detail(
+    draft: ConversationSession,
+    text: str,
+    ext: StructuredGrievanceExtraction | None,
+    *,
+    now: datetime,
+    intake_service: UnifiedChannelIntakeService,
+) -> ConversationSession:
+    """Add a reply that names no problem of its own, such as "five days", to a finished draft."""
+    description, location = draft.description or "", draft.location or ""
+    if text.casefold() not in description.casefold():
+        description = intake_service.validate_description(f"{description}\n{text}")
+    place = ext.location.formatted() if ext is not None and ext.location.is_specific() else None
+    if ext is not None and place and place.casefold() not in location.casefold():
+        # Another village or area corrects the place. A landmark alone only narrows it down.
+        location = place if ext.location.locality else f"{place}, {location}"[:200]
+        location = intake_service.validate_location(location)
+    if (description, location) == (draft.description, draft.location):
+        return draft
+    return draft.model_copy(
+        update={
+            "description": description,
+            "location": location,
+            "reported_duration": (ext.reported_duration if ext is not None else None)
+            or draft.reported_duration,
+            # The stored decision and summary were made from the old text.
+            "ai_decision_id": None,
+            "ai_summary": None,
+            "updated_at": now,
+        }
+    )
 
 
 async def _finish_triage(
