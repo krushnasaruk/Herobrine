@@ -11,9 +11,9 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 ## Completed
 
 - **Rebuild and extensions**: Nanded data, routing, six roles, resolution evidence and review, runtime policy, task plans, escalations, WhatsApp drafts, incident community.
-- **Phone, Sarvam agent, citizen app, Cloudflare config**: merged from `main`. Phone is off until credentials are set.
-- **Six agents**: one shared model (Gemini, by the owner's decision), local e5 embeddings, durable `agent_jobs`, policy check before every action, honest delivery status. See [ARCH.md](ARCH.md).
-- **PRs #5 to #9**: merged; incident photos, follows, demo staff.
+- **Phone, Sarvam agent, citizen app, Cloudflare config**: phone is off until credentials are set.
+- **Six agents**: one shared model (Gemini, by the owner's decision), local e5 embeddings, durable `agent_jobs`, policy check before every action, honest delivery status ([ARCH.md](ARCH.md)).
+- **PRs #5 to #9**: incident photos, follows, demo staff.
 - **App redesign** (`feat/app-redesign`): role choice, village from position, area numbers, neighbours check fixes, staff app with 100 m rule, geotag on photos. Migration `0029_fix_checks`. See [COMMUNITY.md](docs/COMMUNITY.md).
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
 - **Audit fixes**: status locking, department scope, sends, worker.
@@ -21,7 +21,8 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden.
 - **Web**: citizen dashboard; officer workspace with proof, transfers, solved messages.
 - **Hierarchy** ([demo](docs/DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
-- **Currently filing** (admin, collector): agent checks live, before officers list a complaint.
+- **Currently filing** (admin, collector): live agent checks.
+- **Collector pages**: critical matters, taluka map. Audit has example data only.
 - **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
 - **Audit** ([report](docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
 - **Owner's database**: at `0032`, policy V4 active, demo postings for every level.
@@ -37,7 +38,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - Department webhooks are simulated only. Real Telegram bot: one complaint sent; voice and closing untested.
 - Marathi and Hindi speech is not verified.
 - Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
-- Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names are not removed; use made-up complaints.
+- Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
 - No real Google account tested. The SLA backlog feature is always 0.
 - A repair counts for hotspots only after every linked citizen confirms it. Differently worded places are not joined.

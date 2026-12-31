@@ -1,104 +1,42 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
+import Link from "next/link";
 import { ArrowUp } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { CaseList, CasePanel, useCaseDesk, type DeskCase, type TeamMember } from "@/components/CaseDesk";
+import { CaseList, CasePanel, useCaseDesk } from "@/components/CaseDesk";
 import { BarList } from "@/components/charts";
+import { CountTable } from "@/components/CountTable";
 import { KpiRow, KpiSkeleton, ListSkeleton, Notice, Panel, SectionTitle } from "@/components/ui";
-import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { criticalCases, matterTags } from "@/lib/collector";
 import { plural } from "@/lib/format";
 import { LEVELS } from "@/lib/roles";
-
-interface Counts {
-  total: number;
-  open: number;
-  late: number;
-  escalated: number;
-  reopened?: number;
-}
-
-interface Overview {
-  scope: string;
-  generated_at: string;
-  totals: Counts;
-  levels: Array<{ level: number; cases: number }>;
-  areas: Array<Counts & { name: string }>;
-  departments: Array<Counts & { name: string }>;
-  attention: DeskCase[];
-  chain: Array<{ title: string; role: string; offices: number; people: number }>;
-  pending_supervisor_reviews?: number;
-  pending_sensitive_reviews?: number;
-  repeatedly_reopened_count?: number;
-  recurring_areas?: Array<Counts & { name: string }>;
-  reopened_cases?: DeskCase[];
-}
-
-function CountTable({ rows, label }: { rows: Array<Counts & { name: string }>; label: string }) {
-  if (rows.length === 0) return <p className="text-[15px] text-iron">No complaints yet.</p>;
-  return (
-    <div className="max-h-[480px] overflow-auto" tabIndex={0} role="region" aria-label={label}>
-      <table className="data-table min-w-[420px]">
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Open</th>
-            <th scope="col">Late</th>
-            <th scope="col">Escalated</th>
-            <th scope="col">All</th>
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {rows.map((row) => (
-            <tr key={row.name}>
-              <th scope="row">{row.name}</th>
-              <td>{row.open}</td>
-              <td className={row.late ? "font-semibold text-danger" : ""}>{row.late}</td>
-              <td>{row.escalated}</td>
-              <td>{row.total}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+import { useStaffData, type DistrictView, type TeamCases } from "@/lib/staffData";
 
 export default function DistrictPage() {
-  const { session, logout, eventSeq } = useAuth();
-  const token = session?.accessToken;
-  const [view, setView] = useState<Overview | null>(null);
-  const [people, setPeople] = useState<TeamMember[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!token) return;
-    try {
-      setView(
-        await apiFetch<Overview>("/district/overview", { token, onUnauthorized: logout, onCached: setView }),
-      );
-      setError(null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "We could not load the district. Please try again.");
-    }
-    try {
-      setPeople((await apiFetch<{ people: TeamMember[] }>("/staff/team", { token, onUnauthorized: logout })).people);
-    } catch {
-      // Only the officer list of the assign form needs it.
-    }
-  }, [token, logout]);
-
-  useEffect(() => {
-    void load();
-  }, [load, eventSeq]);
+  const { session } = useAuth();
+  // The collector has own pages for the case lists and the talukas, so this page only sums them up.
+  const collector = session?.role === "collector";
+  const {
+    data: view,
+    error,
+    load: loadView,
+  } = useStaffData<DistrictView>("/district/overview", "We could not load the district. Please try again.");
+  // Only the officer list of the assign form needs the team, so its error is not shown.
+  const { data: team, load: loadTeam } = useStaffData<TeamCases>("/staff/team", "The team could not be loaded.");
+  const load = () => {
+    void loadView();
+    void loadTeam();
+  };
 
   const desk = useCaseDesk(load);
+  const critical = collector ? { href: "/dashboard/critical", label: "See the cases" } : undefined;
 
   return (
     <AppShell
       allowedRoles={["authority_head", "collector"]}
-      title="District"
+      title={collector ? "District overview" : "District"}
       subtitle={
         view
           ? `${view.scope}. Which areas and departments are late, and which cases have moved up.`
@@ -106,7 +44,7 @@ export default function DistrictPage() {
       }
     >
       {error && (
-        <Notice tone="error" onRetry={() => void load()}>
+        <Notice tone="error" onRetry={load}>
           {error}
         </Notice>
       )}
@@ -123,13 +61,20 @@ export default function DistrictPage() {
             label="Key figures"
             items={[
               { label: "Open now", value: view.totals.open, note: `Of ${plural(view.totals.total, "complaint")} in total` },
-              { label: "Late", value: view.totals.late, note: "Open past the deadline", alarm: view.totals.late > 0 },
-              { label: "Escalated", value: view.totals.escalated, note: "Open and moved to a higher level" },
+              {
+                label: "Late",
+                value: view.totals.late,
+                note: "Open past the deadline",
+                alarm: view.totals.late > 0,
+                link: critical,
+              },
+              { label: "Escalated", value: view.totals.escalated, note: "Open and moved to a higher level", link: critical },
               {
                 label: "Human help queue",
                 value: view.levels[3]?.cases ?? 0,
                 note: "Every level was tried. Someone has to step in.",
                 alarm: (view.levels[3]?.cases ?? 0) > 0,
+                link: critical,
               },
               {
                 label: "Pending supervisor checks",
@@ -145,6 +90,22 @@ export default function DistrictPage() {
               },
             ]}
           />
+
+          {collector && (
+            <div className="space-y-5">
+              <CaseList
+                title="Most urgent"
+                empty="Nothing is critical now."
+                items={criticalCases(view.attention, view.reopened_cases ?? [], team?.sensitive ?? []).slice(0, 5)}
+                desk={desk}
+                tags={matterTags}
+              />
+              <Link href="/dashboard/critical" className="btn btn-primary">
+                All critical matters
+              </Link>
+              <CasePanel desk={desk} people={[]} />
+            </div>
+          )}
 
           <section>
             <SectionTitle>Who a case goes to</SectionTitle>
@@ -167,8 +128,18 @@ export default function DistrictPage() {
           </section>
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[3fr_2fr]">
-            <Panel title="Talukas and towns" note="From the chosen area, or the place the citizen wrote">
-              <CountTable rows={view.areas} label="Talukas and towns" />
+            <Panel
+              title={collector ? "Areas with the most late cases" : "Talukas and towns"}
+              note="From the chosen area, or the place the citizen wrote"
+              action={
+                collector && (
+                  <Link href="/dashboard/talukas" className="text-link">
+                    All talukas and map
+                  </Link>
+                )
+              }
+            >
+              <CountTable rows={collector ? view.areas.slice(0, 5) : view.areas} label="Talukas and towns" />
             </Panel>
             <Panel title="Where open cases are" note="By escalation level">
               <BarList
@@ -184,27 +155,31 @@ export default function DistrictPage() {
             <CountTable rows={view.departments} label="Departments" />
           </Panel>
 
-          {view.recurring_areas && view.recurring_areas.length > 0 && (
-            <Panel title="Recurring hotspots" note="Areas with repeated reopenings, escalations, or overdue queues">
-              <CountTable rows={view.recurring_areas} label="Recurring hotspots" />
-            </Panel>
-          )}
+          {!collector && (
+            <>
+              {view.recurring_areas && view.recurring_areas.length > 0 && (
+                <Panel title="Recurring hotspots" note="Areas with repeated reopenings, escalations, or overdue queues">
+                  <CountTable rows={view.recurring_areas} label="Recurring hotspots" />
+                </Panel>
+              )}
 
-          {view.reopened_cases && view.reopened_cases.length > 0 && (
-            <CaseList
-              title="Repeatedly reopened or escalated reviews"
-              empty="None."
-              items={view.reopened_cases}
-              desk={desk}
-            />
+              {view.reopened_cases && view.reopened_cases.length > 0 && (
+                <CaseList
+                  title="Repeatedly reopened or escalated reviews"
+                  empty="None."
+                  items={view.reopened_cases}
+                  desk={desk}
+                />
+              )}
+              <CaseList
+                title="Cases that need attention"
+                empty="Nothing is late or escalated."
+                items={view.attention}
+                desk={desk}
+              />
+              <CasePanel desk={desk} people={team?.people ?? []} />
+            </>
           )}
-          <CaseList
-            title="Cases that need attention"
-            empty="Nothing is late or escalated."
-            items={view.attention}
-            desk={desk}
-          />
-          <CasePanel desk={desk} people={people} />
         </>
       )}
     </AppShell>

@@ -140,12 +140,15 @@ export function CaseList({
   empty,
   items,
   desk,
+  tags,
 }: {
   title: string;
   note?: string;
   empty: string;
   items: DeskCase[];
   desk: Desk;
+  /** Short words under a case that say why it is listed. */
+  tags?: (item: DeskCase) => string[];
 }) {
   return (
     <section>
@@ -163,6 +166,9 @@ export function CaseList({
                   {item.complaint_id}, {item.area}, {item.department_name}. {LEVELS[item.level]}.
                   {item.due_at ? ` Due ${formatDateTime(item.due_at)}.` : ""}
                 </p>
+                {tags && tags(item).length > 0 && (
+                  <p className="mt-0.5 text-[13px] leading-5 font-medium">{tags(item).join(", ")}</p>
+                )}
               </div>
               <div className="flex items-center gap-4">
                 {item.late && (

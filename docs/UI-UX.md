@@ -1,6 +1,6 @@
 # UI and UX Specification
 
-All screens share one design, renewed on 2026-12-30. This file fixes what the screens must do, and the brand values in code.
+All screens share one design, renewed on 2026-12-30. This file says what screens must do.
 
 ## 1. Design goals
 
@@ -17,12 +17,12 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | `/login` | Everyone | Citizen account, code for one complaint, staff by role and department | Built |
 | `/features`, `/app`, `/policies` | Everyone | Capabilities and seven extensions; app; privacy and rules | Built |
 | `/dashboard/district` | Collector, authority head | Late and escalated cases by area, instructions | Built |
+| `/dashboard/critical`, `/dashboard/talukas`, `/dashboard/audit` | Collector | Serious cases; taluka map and figures; audit records | Built; audit shows examples only |
 | `/dashboard/team` | Supervisor, authority head, collector | People below, moved-up cases, own controls | Built |
 | `/track/new` | Citizen | File a complaint: form, chat, voice note | Built |
 | `/track` | Citizen | Dashboard: figures, own and area complaints | Built |
-| `/track/complaints`, `/track/area`, `/track/account` | Citizen | Own list, area feed and votes, account | Built |
+| `/track/complaints`, `/track/area`, `/track/account`, `/track/preferences` | Citizen | Own list, area feed and votes, account, notification choices | Built |
 | `/track/[complaintId]` | Citizen | Progress, clarification, confirm or dispute | Built |
-| `/track/preferences` | Citizen | Notification choices | Built |
 | `/dashboard` | Officer | Summary and work queue | Built |
 | `/dashboard/workspace` | Officer, supervisor | Start, prove, check or move a case | Built |
 | `/dashboard/complaints` | Officer | Search and filter | Built |
