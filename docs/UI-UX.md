@@ -1,6 +1,6 @@
 # UI and UX Specification
 
-All screens share one design. This file says what they must do.
+All screens share one design. Their duties are below.
 
 ## 1. Design goals
 
