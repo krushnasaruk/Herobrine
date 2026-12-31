@@ -67,7 +67,7 @@ Derived directly from `https://hackfusion.in/problem-statement`, [`01_Source_Cod
 
 ## 4. Runtime AI Model & Provider Inventory
 
-*OpenCode development subagents in [`.opencode/agent/`](../../.opencode/agent/) (`backend-engineer`, `frontend-engineer`, `database-engineer`, `qa-engineer`, `infrastructure-engineer`, `security-reviewer`) are development-time engineering tools and are **excluded** from runtime complaint processing.*
+*OpenCode development subagents in `.opencode/agent/` (since removed from the repository) (`backend-engineer`, `frontend-engineer`, `database-engineer`, `qa-engineer`, `infrastructure-engineer`, `security-reviewer`) are development-time engineering tools and are **excluded** from runtime complaint processing.*
 
 | Component | Responsibility | Model (Active Config) | Provider (Active Config) | Execution Mode | Invocation | Output Schema / Structure | Validation | Fallback on Failure | Evidence |
 |---|---|---|---|---|---|---|---|---|---|

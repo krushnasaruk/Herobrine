@@ -6,7 +6,7 @@
 - Read [START_HERE.md](../02_Documentation/Project_Docs/implementation/START_HERE.md) for local setup, then [HANDOFF.md](../02_Documentation/Project_Docs/implementation/HANDOFF.md), [STATUS.md](../02_Documentation/Project_Docs/implementation/STATUS.md), [TASKS.md](../02_Documentation/Project_Docs/implementation/TASKS.md), and [DECISIONS.md](../02_Documentation/Project_Docs/implementation/DECISIONS.md). These files carry the checkpoint between sessions.
 - Use the [implementation brief](../02_Documentation/Project_Docs/implementation/REQUIREMENTS.md) for HackFusion extension requirements and the [organizer lab instructions](../04_Test_Cases/Sample_Test_Data/policy_updates/README.txt) for policy fixtures.
 - Follow an unfinished task in the handoff, or select the next unblocked task. Work on one task at a time and update the three checkpoint files immediately after focused verification. Continue beyond that task if the user requested a batch.
-- The existing specialist setup is optional. A single primary coding agent can perform the work using this repository. The legacy PowerShell generator can replace this file and is unnecessary for onboarding.
+- The OpenCode specialist files were removed and are not needed. A single primary coding agent can perform the work using this repository. The legacy PowerShell generator can replace this file and is unnecessary for onboarding.
 
 ## 1. Architecture & Technology Stack
 TakrarSetu is an AI-assisted citizen grievance system for Nanded district, built for the official brief (https://hackfusion.in/problem-statement). It is not a college or hostel system. Requirements are in `02_Documentation/Project_Docs/PRD.md`:
