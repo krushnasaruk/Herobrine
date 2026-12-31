@@ -2,7 +2,7 @@
 
 State after the work of 30 December 2026. State before it: [baseline](PS_EXTENSIONS_AUDIT_BASELINE.md).
 
-**Result:** all seven extensions are verified on this computer. The problem statement is **not** 100% complete: five rows below are partial, and one is not implemented by the team's choice.
+**Result:** all seven extensions are verified on this computer. The problem statement is **not** 100% complete: five rows below are partial. The evidence for each judging criterion is in the [judging guide](../JUDGING_GUIDE.md).
 
 ## 1. Revision and checks
 
@@ -37,14 +37,14 @@ Tests are in `01_Source_Code/Backend/tests`. Paths start at `01_Source_Code/Back
 | PS-05 | Prediction | VERIFIED | `prediction/` | `test_phase7_postgres_end_to_end…` | |
 | PS-06 | Real actions | VERIFIED | `services/` | `test_tools_reject_everything_outside_the_allowlist` | Department webhooks are simulated, as the brief asks |
 | PS-08 | `AI_SYSTEM` audit | VERIFIED | `models/audit.py`, `infrastructure/audit.py` | `test_ai_system_audit_entry_requires_component_and_reason` | |
-| PS-09 | Observability and public link | PARTIAL | `services/observability_service.py` | Redacted public trace works | Langfuse needs keys; public hosting |
+| PS-09 | Observability and public link | PARTIAL | `services/observability_service.py` | Redacted public trace works, [example](https://takrarsetu-web.pranavms09.workers.dev/track/HF-2026-Q2SH4TNH/trace) | Langfuse needs keys |
 | PS-10 | Screens | VERIFIED | `01_Source_Code/Frontend/src/app/` | Seen on desktop and phone size, collector and senior officer included | |
 | PS-10D | Dispute | VERIFIED | `services/complaint_workflow_service.py` | `test_dispute_and_deadline_advance_to_scoped_owners_once` | |
 | PS-11 | Responsible AI | VERIFIED | `policy/`, `ai/` | `test_hijacked_model_cannot_act…` | |
 | PS-12 | Demo evidence | PARTIAL | `01_Source_Code/Other_Files/scripts/demo_*.py` | Scripts pass | The video |
 | XCH | Telegram and web in one dashboard | PARTIAL | `channels/telegram/` | `test_telegram_flow.py`, one real Telegram complaint | Voice and closing on the real bot |
 | PRIV | Privacy | PARTIAL | `services/` | Identity hidden in staff views, trace and logs | Names are not removed before text goes to Gemini |
-| ZERO | One local model, no cloud AI | NOT_IMPLEMENTED | `ai/providers/` | | The team uses Gemini. See section 6 |
+| ZERO | One local model, no cloud AI | NOT REQUIRED | `ai/providers/` | | This row came from our own audit brief, not from the organisers. See section 6 |
 
 ## 3. Seven extensions
 
@@ -91,11 +91,11 @@ Location checks only inform staff. They never reject or delay a complaint.
 | A recording | Demo video | Follow the two demo scripts |
 | Migrations `0029` and `0030`, demo posts, V2 to V4 on the live database | Google and email accounts, collector, live escalation | `alembic upgrade head`, `01_Source_Code/Other_Files/scripts/seed_demo_staff.py`, then **Admin** |
 
-The official page https://hackfusion.in/problem-statement could not be read: it is empty without a browser. The rows in section 2 follow the audit brief. Compare them with the page once.
+The rows in section 2 follow our own audit brief. The rubric, the deliverables and the rule on models were compared with the [official page](https://hackfusion.in/problem-statement) on 31 December 2026.
 
-## 6. Gemini or local Qwen
+## 6. Gemini or a local model
 
-The brief asks for one local Qwen model and no paid AI. The team chose Gemini `gemini-3.5-flash-lite`. The code can use Ollama through `AI_PROVIDER=openai_compatible` and `AI_BASE_URL=http://127.0.0.1:11434/v1/`, and `qwen3.5:4b` is installed. It is not switched, because this computer has about 2 GB of free memory and no graphics card, so answers would be slow. No live Qwen test was run. If the judges insist on this rule, decide before the demo.
+The official problem statement does not ask for a local model. Its example of an AI log entry names "gpt-4o / gemini". Our own audit brief had asked for one local Qwen model. The team chose Gemini `gemini-3.5-flash-lite`. Another service with the same interface, also a local one, can be set through `AI_PROVIDER=openai_compatible` and `AI_BASE_URL`. No local language model was tested with this version.
 
 ## 7. Changed files
 

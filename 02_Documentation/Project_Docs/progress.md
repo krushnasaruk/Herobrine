@@ -30,7 +30,7 @@ Run the six-agent workflow on one shared model for all channels.
 
 ## Verified
 
-- 702 backend, 36 website and 35 app tests pass; one more needs `av`.
+- 701 backend, 36 website and 35 app tests pass in CI.
 - AI type check (Gemini, texts by an AI assistant): 120 of 120 clear, 38 of 40 hard.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 

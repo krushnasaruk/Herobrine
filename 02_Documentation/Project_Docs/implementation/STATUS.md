@@ -1,5 +1,7 @@
 # Implementation status
 
+> **Historical document.** Work log up to 31 December 2026. Its test totals belong to single work steps. For the current state, read the [README](../../README.md) and the [judging guide](../../JUDGING_GUIDE.md).
+
 **Nanded Collector map** · The Collector's **Talukas and map** page shows complaint dots and totals. Both the image and aggregate endpoints require an active Nanded Collector posting. The district integration suite passed all 6 tests on PostgreSQL, including new complaints, jurisdiction exclusion, and revoked access. Frontend typecheck and focused lint passed.
 
 ## Controls for every level of the hierarchy · 2026-12-31

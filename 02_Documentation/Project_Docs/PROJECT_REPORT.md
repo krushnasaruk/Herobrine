@@ -1,5 +1,7 @@
 # TakrarSetu: what we have built so far
 
+> **Historical document.** Written on 30 December 2026, before the work of 31 December. For the current state, read the [README](../README.md) and the [judging guide](../JUDGING_GUIDE.md).
+
 Date: 2026-12-30. Based on the Git history, the code and the test results.
 
 ## 1. Summary

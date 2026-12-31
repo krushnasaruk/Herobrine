@@ -1,6 +1,8 @@
 # HACKFUSION 4.0 — OFFICIAL PROBLEM STATEMENT + SEVEN EXTENSIONS
 # FULL REPOSITORY AUDIT, GAP REMEDIATION AND COMPLETION PLAN
 
+> **Historical document.** Task brief for the audit of 30 December 2026. It asks for a local model, which the organisers do not. For the current state, read the [README](../README.md) and the [judging guide](../JUDGING_GUIDE.md).
+
 **File purpose:** Give a coding agent one authoritative task to audit the existing HackFusion/TakrarSetu repository against the official problem statement and all seven mandatory extensions, implement every missing or incomplete requirement, and verify the complete system end to end.
 
 **Project:** HackFusion 4.0 — TakrarSetu  

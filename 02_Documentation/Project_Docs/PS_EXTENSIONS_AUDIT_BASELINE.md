@@ -1,5 +1,7 @@
 # Baseline audit: problem statement and seven extensions
 
+> **Historical document.** State before the extension work of 30 December 2026. For the current state, read the [README](../README.md) and the [judging guide](../JUDGING_GUIDE.md).
+
 State before the work of this session. The state after it is in [PS_EXTENSIONS_FINAL_COMPLIANCE.md](PS_EXTENSIONS_FINAL_COMPLIANCE.md).
 
 ## 1. Revision and environment
