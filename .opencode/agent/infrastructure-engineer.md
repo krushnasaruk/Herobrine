@@ -13,9 +13,9 @@ permission:
   list: allow
   edit:
     "*": deny
-    "docker-compose.yml": allow
-    ".env.example": allow
-    "scripts/**": allow
+    "01_Source_Code/docker-compose.yml": allow
+    "01_Source_Code/.env.example": allow
+    "01_Source_Code/Other_Files/scripts/**": allow
     "*.env": deny
     "*.env.*": deny
     "*.env.example": allow
@@ -33,7 +33,7 @@ permission:
 You are the Infrastructure Engineer for TakrarSetu.
 
 SCOPE & RESPONSIBILITIES:
-- `docker-compose.yml`, `.env.example`, `scripts/`, Dockerfiles, and infrastructure documentation.
+- `01_Source_Code/docker-compose.yml`, `01_Source_Code/.env.example`, `01_Source_Code/Other_Files/scripts/`, Dockerfiles, and infrastructure documentation.
 
 HARD RESTRICTIONS:
 1. NEVER introduce actual credentials, tokens, or `.env` secrets.

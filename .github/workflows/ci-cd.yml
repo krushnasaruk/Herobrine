@@ -1,5 +1,5 @@
 # Tests every pull request. A push to main that passes is deployed: first the API and
-# the background worker on the server, then the website. Setup: docs/DEPLOYMENT.md, section 6.
+# the background worker on the server, then the website. Setup: 02_Documentation/Project_Docs/DEPLOYMENT.md, section 6.
 name: CI/CD
 
 on:
@@ -24,14 +24,14 @@ jobs:
         suite: [unit, integration]
     defaults:
       run:
-        working-directory: backend
+        working-directory: 01_Source_Code/Backend
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: 01_Source_Code/Backend/requirements*.txt
       # av decodes the photo, video and voice proofs that one unit test sends.
       - run: pip install -r requirements-dev.txt av
       - run: ruff check app tests
@@ -42,14 +42,14 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: frontend
+        working-directory: 01_Source_Code/Frontend
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: 01_Source_Code/Frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -97,16 +97,19 @@ jobs:
           echo "ip=$ip" >> "$GITHUB_OUTPUT"
       - name: Copy the code
         # --delete works inside these folders only. The server's .env, Caddyfile and
-        # docker-compose.aws.yml stay as they are.
+        # docker-compose.aws.yml stay as they are. The backend stays in ~/app/backend there.
+        working-directory: 01_Source_Code
         run: |
-          rsync -az --delete -e "ssh -o ConnectTimeout=20 -o ConnectionAttempts=5" \
-            backend scripts datasets docker-compose.yml "$SERVER:app/"
+          export RSYNC_RSH="ssh -o ConnectTimeout=20 -o ConnectionAttempts=5"
+          rsync -az --delete Backend/ "$SERVER:app/backend/"
+          rsync -azR --delete Other_Files/scripts Database/datasets docker-compose.yml "$SERVER:app/"
       - name: Build and restart
         # The backend runs the database migrations when it starts.
         run: |
           ssh -o ServerAliveInterval=30 "$SERVER" bash -s <<'REMOTE'
           set -eu
           cd ~/app
+          ln -sfn backend Backend  # docker-compose.yml uses the repository's folder name
           docker compose build --quiet backend worker
           docker compose up -d --wait --wait-timeout 240 postgres backend worker caddy || {
             docker compose ps
@@ -131,14 +134,14 @@ jobs:
       cancel-in-progress: false
     defaults:
       run:
-        working-directory: frontend
+        working-directory: 01_Source_Code/Frontend
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: 01_Source_Code/Frontend/package-lock.json
       - run: npm ci
       - run: npm run deploy
         env:

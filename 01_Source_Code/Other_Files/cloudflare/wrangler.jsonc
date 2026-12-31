@@ -1,0 +1,45 @@
+{
+  // FastAPI and the background worker on Cloudflare Containers. Steps: 02_Documentation/Project_Docs/DEPLOYMENT.md, section 6.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "takrarsetu-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "BackendContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "backend": { "dockerfile": "../../Backend/Dockerfile", "build_context": "../../Backend" }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "BACKEND", "class_name": "BackendContainer" }]
+  },
+  "exports": {
+    "BackendContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // Starts both containers, and restarts one that stopped.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // A new deployment or a changed secret gets a new version, which restarts the containers.
+  "version_metadata": { "binding": "VERSION" },
+  // Every variable and secret here is passed to the containers. Names are those in .env.example.
+  "vars": {
+    // Demo only. For real complaints use "production".
+    "ENVIRONMENT": "staging",
+    "PERSISTENCE_BACKEND": "postgres",
+    "DATABASE_SSL_MODE": "require",
+    // Two containers use up to 5 connections each. Keep the total below the Supabase pool size.
+    "DATABASE_POOL_SIZE": "5",
+    "DATABASE_MAX_OVERFLOW": "0",
+    // The exact address of the website, without a slash at the end.
+    "CORS_ALLOWED_ORIGINS": "[\"https://takrarsetu-web.YOUR-SUBDOMAIN.workers.dev\"]",
+    // Only src/index.ts can reach the container, and it replaces X-Forwarded-For.
+    "FORWARDED_ALLOW_IPS": "*",
+    "VOICE_PROVIDER": "disabled",
+    "VOICE_FALLBACK_CATEGORY_CODE": "c028"
+  },
+  // Set with `npx wrangler secret put NAME`. Never write their values in this file.
+  "secrets": { "required": ["DATABASE_URL", "AUTH_SIGNING_SECRET", "SYSTEM_ADMIN_USERNAME", "FIREBASE_SERVICE_ACCOUNT"] }
+}
