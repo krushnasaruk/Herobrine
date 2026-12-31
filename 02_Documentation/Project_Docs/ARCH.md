@@ -49,7 +49,6 @@ HackFusion 2.0/
 ├── OPENCODE_SETUP_README.md          # OpenCode bootstrap documentation
 ├── setup-hackfusion.ps1              # PowerShell script generating .opencode/agent/*.md
 ├── docker-compose.yml                # 4-service stack: postgres, backend, worker, frontend
-├── .opencode/agent/                  # 6 dev-time OpenCode subagent specs (NOT runtime AI)
 ├── 01_Source_Code/Database/datasets/official/                # 3 official synthetic CSVs (30 cats, 20 depts, 800 hist) + PDF guide
 ├── 01_Source_Code/Other_Files/scripts/                          # Data loaders, hierarchy seed, SLA trainer, channel simulator
 ├── 01_Source_Code/Backend/
@@ -181,7 +180,7 @@ erDiagram
 
 ## 9. Runtime AI and Agent Architecture
 
-*Distinction:* `.opencode/agent/*.md` files are **development-time** coding subagents, **not** runtime complaint-processing agents. `01_Source_Code/Backend/app/agents/` is an empty placeholder (`UNUSED/DEPRECATED`).
+*Distinction:* the OpenCode subagents (section 20) were **development-time** coding subagents, **not** runtime complaint-processing agents. `01_Source_Code/Backend/app/agents/` is an empty placeholder (`UNUSED/DEPRECATED`).
 
 ### Six logical agents
 
@@ -449,7 +448,7 @@ flowchart TB
 
 ## 20. OpenCode Development Agent Architecture
 
-Defined in [`AGENTS.md`](../../.claude/AGENTS.md), [`.opencode/agent/`](../../.opencode/agent/), [`setup-hackfusion.ps1`](../../01_Source_Code/Other_Files/setup-hackfusion.ps1), and [`OPENCODE_SETUP_README.md`](OPENCODE_SETUP_README.md). These are **development-time engineering governance roles**, completely separate from runtime application execution.
+Defined in [`AGENTS.md`](../../.claude/AGENTS.md), `.opencode/agent/` (removed from the repository, kept in Git history), [`setup-hackfusion.ps1`](../../01_Source_Code/Other_Files/setup-hackfusion.ps1), and [`OPENCODE_SETUP_README.md`](OPENCODE_SETUP_README.md). These are **development-time engineering governance roles**, completely separate from runtime application execution.
 
 | OpenCode Agent | Edit Scope | Denied Paths / Tools | Role |
 |---|---|---|---|
@@ -538,4 +537,4 @@ flowchart LR
 * **`AI_SYSTEM`:** Reserved `ActorType` in `audit_logs` distinguishing AI-initiated actions from `USER` and `SYSTEM` actions.
 * **`realtime_events`:** PostgreSQL append-only event table enabling cross-process SSE delivery from Telegram/worker processes to FastAPI clients.
 * **`sla-model-1.0.0`:** Trained `xgboost` artifact bundle (`model_bundle.joblib`) predicting SLA resolution duration and breach probability.
-* **OpenCode Subagents:** Development-time engineering personas in `.opencode/agent/` governing code edits; never invoked at runtime.
+* **OpenCode Subagents:** Development-time engineering personas that governed code edits (files removed, see section 20); never invoked at runtime.
