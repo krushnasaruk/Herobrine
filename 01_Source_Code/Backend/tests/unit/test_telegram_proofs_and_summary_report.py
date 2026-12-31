@@ -521,3 +521,39 @@ async def test_the_language_a_citizen_picked_stays_when_they_type_in_another() -
     asked = await handler.handle_event(_message("There is no water coming in our lane"))
     question = build_clarification_question(field="location", language=Language.MR)
     assert question in asked[0].text
+
+
+async def test_chat_that_reports_no_problem_never_becomes_a_complaint() -> None:
+    container = await _proof_container()
+    handler = container.telegram_handler
+    refused = await handler.handle_event(_message("Good morning, how are you?"))
+    assert "does not look like a complaint" in refused[-1].text
+    assert refused[-1].keyboard is None
+    session = await container.conversation_store.get("42")
+    assert session is not None and session.state == ConversationState.IDLE
+    assert session.description is None
+
+    marathi = await handler.handle_event(_message("नमस्कार, तुम्ही कसे आहात?"))
+    assert "ही तक्रार वाटत नाही" in marathi[-1].text
+
+    # A greeting in front of a real problem is still a complaint.
+    asked = await handler.handle_event(_message("Hello, there is no water coming in our lane"))
+    question = build_clarification_question(field="location", language=Language.EN)
+    assert question in asked[-1].text
+
+
+async def test_chat_after_a_photo_keeps_the_photo_for_the_real_complaint() -> None:
+    container = await _proof_container()
+    handler = container.telegram_handler
+    await handler.handle_event(_photo())
+    refused = await handler.handle_event(_message("thank you very much"))
+    assert "does not look like a complaint" in refused[-1].text
+    session = await container.conversation_store.get("42")
+    assert session is not None and session.state == ConversationState.DESCRIPTION
+    assert session.description is None and len(session.staged_proof_summaries) == 1
+
+    await handler.handle_event(
+        _message("Streetlight not working at Vazirabad Chowk Nanded for 4 days")
+    )
+    done = await handler.handle_event(_tap("action:confirm"))
+    assert "added your proof (1)" in done[0].text

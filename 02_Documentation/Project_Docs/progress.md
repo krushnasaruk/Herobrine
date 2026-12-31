@@ -24,7 +24,7 @@ Run the six-agent workflow on one shared model for all channels.
 - **Hierarchy** ([demo](DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Currently filing** (admin, collector): live agent checks.
 - **Collector pages**: critical matters, taluka map. Audit has example data only.
-- **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. WhatsApp tested without Meta.
+- **Telegram and WhatsApp**: same conversation, AI chat, proof, voice; sign-in codes. Telegram refuses unrelated chat. WhatsApp tested without Meta.
 - **Audit** ([report](PS_EXTENSIONS_FINAL_COMPLIANCE.md)): Google sign-in, district view, public pages, CI.
 - **Owner's database**: at `0032`, policy V4 active, demo postings for every level.
 
