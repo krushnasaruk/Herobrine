@@ -55,7 +55,14 @@ const NAV: Record<Role, Array<{ href: string; label: string }>> = {
   supervisor: SUPERVISOR_NAV,
   admin: ADMIN_NAV,
   authority_head: SENIOR_NAV,
-  collector: [SENIOR_NAV[0], FILING, ...SENIOR_NAV.slice(1)],
+  collector: [
+    SENIOR_NAV[0],
+    { href: "/dashboard/critical", label: "Critical matters" },
+    { href: "/dashboard/talukas", label: "Talukas and map" },
+    { href: "/dashboard/audit", label: "Audit" },
+    FILING,
+    ...SENIOR_NAV.slice(1),
+  ],
 };
 
 interface AppShellProps {
