@@ -65,8 +65,7 @@ const samples = <SampleComplaint>[
 ];
 
 class SampleThreads extends ChangeNotifier {
-  SampleThreads(String server, String phone)
-    : _key = 'sample-comments-${sha256.convert(utf8.encode('$server|$phone'))}';
+  SampleThreads(String server) : _key = 'sample-comments-${sha256.convert(utf8.encode(server))}';
 
   static const _storage = FlutterSecureStorage();
   final String _key;

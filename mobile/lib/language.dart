@@ -114,10 +114,6 @@ const _translations = <String, ({String mr, String hi})>{
   'Account': (mr: 'खाते', hi: 'खाता'),
   'Language': (mr: 'भाषा', hi: 'भाषा'),
   'Sign out': (mr: 'बाहेर पडा', hi: 'साइन आउट करें'),
-  'Phone number, only you see it': (
-    mr: 'मोबाइल क्रमांक फक्त तुम्हाला दिसतो',
-    hi: 'मोबाइल नंबर सिर्फ़ आपको दिखता है',
-  ),
   'Your area': (mr: 'तुमचा परिसर', hi: 'आपका क्षेत्र'),
   'Change': (mr: 'बदला', hi: 'बदलें'),
   'Change area': (mr: 'परिसर बदला', hi: 'क्षेत्र बदलें'),
@@ -134,13 +130,15 @@ const _translations = <String, ({String mr, String hi})>{
     mr: 'या भागातील तक्रारी तुम्हाला दिसतील आणि त्यांवर मत देता येईल. नंतर परिसर बदलता येईल.',
     hi: 'इस क्षेत्र की शिकायतें देख सकेंगे और उन पर वोट दे सकेंगे। क्षेत्र बाद में बदल सकते हैं।',
   ),
-  'Taluka': (mr: 'तालुका', hi: 'तहसील'),
-  'Choose your taluka': (mr: 'तालुका निवडा', hi: 'तहसील चुनें'),
+  'Taluka or municipal body': (mr: 'तालुका किंवा नगरपालिका', hi: 'तहसील या नगरपालिका'),
+  'Choose from the list': (mr: 'यादीतून निवडा', hi: 'सूची से चुनें'),
+  'Village, town or ward': (mr: 'गाव, शहर किंवा प्रभाग', hi: 'गाँव, शहर या वार्ड'),
   'Village or town': (mr: 'गाव किंवा शहर', hi: 'गाँव या शहर'),
-  'Choose this if your village is not listed': (
-    mr: 'तुमचे गाव यादीत नसल्यास हा पर्याय निवडा',
-    hi: 'गाँव सूची में न हो तो इसे चुनें',
+  'Choose this if your place is not listed': (
+    mr: 'तुमचे ठिकाण यादीत नसल्यास हा पर्याय निवडा',
+    hi: 'आपकी जगह सूची में न हो तो इसे चुनें',
   ),
+  'All of {}': (mr: 'संपूर्ण {}', hi: 'पूरा {}'),
   'All of {} taluka': (mr: 'संपूर्ण {} तालुका', hi: 'पूरी {} तहसील'),
   'Citizen 1': (mr: 'नागरिक १', hi: 'नागरिक १'),
   'Citizen 2': (mr: 'नागरिक २', hi: 'नागरिक २'),
@@ -170,42 +168,56 @@ const _translations = <String, ({String mr, String hi})>{
     hi: 'नमूना डेटा वाला ऐप। यह सरकारी सेवा नहीं है।',
   ),
   'Sign in as a test citizen': (mr: 'चाचणीसाठी नागरिक निवडा', hi: 'टेस्ट के लिए नागरिक चुनें'),
+  'Enter your username.': (mr: 'वापरकर्तानाव टाका.', hi: 'यूज़रनेम दर्ज करें।'),
+  'Use 3 to 32 English letters or digits, starting with a letter.': (
+    mr: '३ ते ३२ इंग्रजी अक्षरे किंवा अंक वापरा. सुरुवात अक्षराने करा.',
+    hi: '३ से ३२ अंग्रेज़ी अक्षर या अंक लिखें। शुरुआत अक्षर से करें।',
+  ),
   'Enter your 10-digit mobile number.': (
-    mr: '१० अंकी मोबाइल क्रमांक टाका.',
-    hi: '१० अंकों का मोबाइल नंबर दर्ज करें।',
+    mr: 'तुमचा १० अंकी मोबाइल क्रमांक टाका.',
+    hi: 'अपना १० अंकों का मोबाइल नंबर दर्ज करें।',
   ),
   'Enter your password.': (mr: 'पासवर्ड टाका.', hi: 'पासवर्ड दर्ज करें।'),
   'Use at least 8 characters.': (mr: 'किमान ८ अक्षरे वापरा.', hi: 'कम से कम ८ अक्षर लिखें।'),
   'Create your account': (mr: 'तुमचे खाते तयार करा', hi: 'अपना खाता बनाएँ'),
   'Welcome back': (mr: 'पुन्हा स्वागत आहे', hi: 'फिर से स्वागत है'),
-  'Neighbours never see your phone number.': (
-    mr: 'शेजाऱ्यांना तुमचा मोबाइल क्रमांक दिसत नाही.',
-    hi: 'पड़ोसियों को आपका मोबाइल नंबर नहीं दिखता।',
+  'Neighbours never see your username or number.': (
+    mr: 'शेजाऱ्यांना तुमचे वापरकर्तानाव किंवा क्रमांक दिसत नाही.',
+    hi: 'पड़ोसियों को आपका यूज़रनेम या नंबर नहीं दिखता।',
   ),
   'Sign in to vote and follow your complaints.': (
     mr: 'मत देण्यासाठी आणि तक्रारींची स्थिती पाहण्यासाठी प्रवेश करा.',
     hi: 'वोट देने और अपनी शिकायतों की स्थिति देखने के लिए साइन इन करें।',
   ),
-  'Phone number': (mr: 'मोबाइल क्रमांक', hi: 'मोबाइल नंबर'),
+  'Username': (mr: 'वापरकर्तानाव', hi: 'यूज़रनेम'),
+  'Mobile number': (mr: 'मोबाइल क्रमांक', hi: 'मोबाइल नंबर'),
+  'Complaints you make by phone call from this number appear in the app.': (
+    mr: 'या क्रमांकावरून फोन करून केलेल्या तक्रारी ॲपमध्ये दिसतील.',
+    hi: 'इस नंबर से फ़ोन करके की गई शिकायतें ऐप में दिखेंगी।',
+  ),
   'Password': (mr: 'पासवर्ड', hi: 'पासवर्ड'),
   'At least 8 characters': (mr: 'किमान ८ अक्षरे', hi: 'कम से कम ८ अक्षर'),
   'Show password': (mr: 'पासवर्ड दाखवा', hi: 'पासवर्ड दिखाएँ'),
   'Hide password': (mr: 'पासवर्ड लपवा', hi: 'पासवर्ड छिपाएँ'),
   'Forgot your password?': (mr: 'पासवर्ड विसरलात?', hi: 'पासवर्ड भूल गए?'),
-  'This prototype cannot change it in the app. Ask the TakrarSetu team to set a new password.': (
-    mr: 'या आवृत्तीत पासवर्ड बदलण्यासाठी तक्रारसेतू टीमशी संपर्क साधा.',
-    hi: 'इस संस्करण में पासवर्ड बदलने के लिए तक्रारसेतु टीम से संपर्क करें।',
+  'If this address has an account, we sent it a link to choose a new password.': (
+    mr: 'या पत्त्यावर खाते असेल, तर नवीन पासवर्ड निवडण्याची लिंक पाठवली आहे.',
+    hi: 'अगर इस पते पर खाता है, तो हमने नया पासवर्ड चुनने का लिंक भेज दिया है।',
+  ),
+  'A username has no email address to send a link to. Ask the TakrarSetu team for help.': (
+    mr: 'वापरकर्तानावाला लिंक पाठवण्यासाठी ईमेल पत्ता नाही. तक्रारसेतू टीमची मदत घ्या.',
+    hi: 'यूज़रनेम के साथ कोई ईमेल पता नहीं है, इसलिए लिंक नहीं भेजा जा सकता। तक्रारसेतु टीम से मदद लें।',
+  ),
+  'Too many wrong tries. Wait a few minutes.': (
+    mr: 'खूप वेळा चुकीचा प्रयत्न झाला. काही मिनिटे थांबा.',
+    hi: 'बहुत बार गलत कोशिश हुई। कुछ मिनट रुकें।',
   ),
   'Close': (mr: 'बंद करा', hi: 'बंद करें'),
   'I already have an account': (mr: 'माझे खाते आधीच आहे', hi: 'मेरा खाता पहले से है'),
   'Create an account': (mr: 'नवीन खाते तयार करा', hi: 'नया खाता बनाएँ'),
-  'This phone number already has an account. Sign in instead.': (
-    mr: 'या क्रमांकाचे खाते आहे. प्रवेश करा.',
-    hi: 'इस नंबर का खाता पहले से है। साइन इन करें।',
-  ),
-  'Wrong phone number or password. After 5 wrong tries, wait 15 minutes.': (
-    mr: 'क्रमांक किंवा पासवर्ड चुकीचा आहे. ५ चुकीच्या प्रयत्नांनंतर १५ मिनिटे थांबा.',
-    hi: 'नंबर या पासवर्ड गलत है। ५ गलत प्रयासों के बाद १५ मिनट रुकें।',
+  'This username is taken. Sign in or choose another.': (
+    mr: 'हे वापरकर्तानाव आधीच घेतले आहे. प्रवेश करा किंवा दुसरे निवडा.',
+    hi: 'यह यूज़रनेम पहले से लिया गया है। साइन इन करें या दूसरा चुनें।',
   ),
   'Cannot reach TakrarSetu': (
     mr: 'तक्रारसेतूशी संपर्क होत नाही',
@@ -347,6 +359,17 @@ const _translations = <String, ({String mr, String hi})>{
   'You confirmed the fix': (mr: 'तुम्ही निराकरणाची पुष्टी केली', hi: 'आपने समाधान की पुष्टि की'),
   'Place': (mr: 'ठिकाण', hi: 'जगह'),
   'Support': (mr: 'समर्थन', hi: 'समर्थन'),
+  'Attach photo': (mr: 'फोटो जोडा', hi: 'फ़ोटो जोड़ें'),
+  'Post to public': (mr: 'सर्वांना दाखवा', hi: 'सबको दिखाएँ'),
+  'Keep it private': (mr: 'खाजगी ठेवा', hi: 'निजी रखें'),
+  'Neighbours will see this photo.': (
+    mr: 'हा फोटो शेजाऱ्यांना दिसेल.',
+    hi: 'यह फ़ोटो पड़ोसियों को दिखेगी।',
+  ),
+  'Your name, number and the exact place stay hidden. You cannot undo this.': (
+    mr: 'तुमचे नाव, क्रमांक आणि नेमके ठिकाण लपलेले राहील. हे नंतर बदलता येणार नाही.',
+    hi: 'आपका नाम, नंबर और सटीक जगह छिपी रहेगी। इसे बाद में बदला नहीं जा सकता।',
+  ),
   'Private, not in the area feed': (
     mr: 'खाजगी, परिसरात दिसत नाही',
     hi: 'निजी, क्षेत्र की फ़ीड में नहीं',
@@ -492,7 +515,7 @@ const _translations = <String, ({String mr, String hi})>{
   'Location of the photo': (mr: 'फोटोचे ठिकाण', hi: 'फ़ोटो की जगह'),
   'Urgency': (mr: 'तातडी', hi: 'प्राथमिकता'),
   'Reporter': (mr: 'तक्रारदार', hi: 'शिकायतकर्ता'),
-  'Your phone number': (mr: 'तुमचा मोबाइल क्रमांक', hi: 'आपका मोबाइल नंबर'),
+  'Your account': (mr: 'तुमचे खाते', hi: 'आपका खाता'),
   'Your complaint is sent': (mr: 'तक्रार पाठवली आहे', hi: 'शिकायत भेज दी गई है'),
   'People in {} can now vote on it.': (
     mr: '{} येथील लोक आता मत देऊ शकतात.',
@@ -814,9 +837,21 @@ const _translations = <String, ({String mr, String hi})>{
   'Sent for checking': (mr: 'तपासणीसाठी पाठवले', hi: 'जाँच के लिए भेजा गया'),
   'Share': (mr: 'शेअर करा', hi: 'साझा करें'),
   'Staff ID': (mr: 'कर्मचारी आयडी', hi: 'कर्मचारी आईडी'),
-  'Staff sign-in is switched off on this server.': (
-    mr: 'या सर्व्हरवर कर्मचारी साइन इन बंद आहे.',
-    hi: 'इस सर्वर पर कर्मचारी साइन इन बंद है।',
+  'Choose your own password': (mr: 'तुमचा स्वतःचा पासवर्ड निवडा', hi: 'अपना पासवर्ड चुनें'),
+  'You signed in with a temporary password. Only you should know the new one.': (
+    mr: 'तुम्ही तात्पुरत्या पासवर्डने साइन इन केले आहे. नवीन पासवर्ड फक्त तुम्हालाच माहीत असावा.',
+    hi: 'आपने अस्थायी पासवर्ड से साइन इन किया है। नया पासवर्ड सिर्फ़ आपको पता होना चाहिए।',
+  ),
+  'New password': (mr: 'नवीन पासवर्ड', hi: 'नया पासवर्ड'),
+  'New password again': (mr: 'नवीन पासवर्ड पुन्हा', hi: 'नया पासवर्ड फिर से'),
+  'Save and sign in': (mr: 'जतन करा आणि साइन इन करा', hi: 'सहेजें और साइन इन करें'),
+  'The two passwords are not the same.': (
+    mr: 'दोन्ही पासवर्ड सारखे नाहीत.',
+    hi: 'दोनों पासवर्ड एक जैसे नहीं हैं।',
+  ),
+  'Choose a password that differs from the one you were given.': (
+    mr: 'दिलेल्या पासवर्डपेक्षा वेगळा पासवर्ड निवडा.',
+    hi: 'दिए गए पासवर्ड से अलग पासवर्ड चुनें।',
   ),
   'Staff username': (mr: 'कर्मचारी वापरकर्तानाव', hi: 'कर्मचारी यूज़रनेम'),
   'Stand where the reported photo was taken. No gallery photos.': (

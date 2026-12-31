@@ -22,12 +22,15 @@ from sqlalchemy import text
 
 from alembic import command
 from app.api.container import ServiceContainer, build_default_container
+from app.api.dependencies import get_firebase
 from app.core.config import Settings
 from app.core.security import create_signed_token
 from app.main import create_app
 from app.master_data.official_dataset import convert_categories, convert_departments
-from app.models.enums import Role
+from app.models.enums import Channel, Language, Role, UrgencyLevel
 from app.schemas.master_data import MasterDataImportRequest
+from app.services.firebase_identity import STAFF_EMAIL_DOMAIN
+from tests.fake_firebase import FakeFirebase
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND_DIR.parent))
@@ -112,10 +115,15 @@ def pg_uri(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 class Api:
     """The running application with shortcuts for app accounts and officers."""
 
-    def __init__(self, http: httpx.AsyncClient, container: ServiceContainer) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, container: ServiceContainer, firebase: FakeFirebase
+    ) -> None:
         self.http = http
         self.container = container
-        self._phone = 9_000_000_000 + uuid4().int % 900_000_000
+        self.firebase = firebase
+
+    async def sign_in(self, id_token: str, **fields: str) -> httpx.Response:
+        return await self.http.post("/api/v1/auth/firebase", json={"id_token": id_token} | fields)
 
     async def sql(self, statement: str, **params: Any) -> Any:
         assert self.container.database_manager is not None
@@ -128,13 +136,11 @@ class Api:
         assert unit is not None
         return str(unit.id)
 
-    async def citizen(self, area: str | None = None) -> dict[str, str]:
-        self._phone += 1
-        made = await self.http.post(
-            "/api/v1/auth/citizen/register",
-            json={"phone": str(self._phone), "password": PASSWORD},
-        )
-        assert made.status_code == 201, made.text
+    async def citizen(self, area: str | None = None, **fields: str) -> dict[str, str]:
+        email = f"{uuid4().hex}@example.org"
+        self.firebase.register(email, PASSWORD)
+        made = await self.sign_in(self.firebase.token(email, PASSWORD), **fields)
+        assert made.status_code == 200, made.text
         headers = {"Authorization": f"Bearer {made.json()['access_token']}"}
         if area is not None:
             saved = await self.http.put(
@@ -207,10 +213,13 @@ class Api:
 @asynccontextmanager
 async def running(uri: str) -> AsyncIterator[Api]:
     container = _container(uri)
-    transport = httpx.ASGITransport(app=create_app(container=container))
+    firebase = FakeFirebase()
+    app = create_app(container=container)
+    app.dependency_overrides[get_firebase] = lambda: firebase
+    transport = httpx.ASGITransport(app=app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-            yield Api(http, container)
+            yield Api(http, container, firebase)
     finally:
         await container.aclose()
 
@@ -227,102 +236,55 @@ def jpeg() -> bytes:
     return out.getvalue()
 
 
-async def test_accounts_register_sign_in_and_lock(pg_uri: str) -> None:
+async def test_citizens_sign_in_through_firebase_and_report(pg_uri: str) -> None:
     async with running(pg_uri) as api:
-        account = {"phone": "+91 98765-43210", "password": PASSWORD}
-        made = await api.http.post("/api/v1/auth/citizen/register", json=account)
-        assert made.status_code == 201
-        assert made.json()["expires_in"] == 604_800
-        # The phone number must not travel as the identity stored on complaints.
-        UUID(made.json()["actor_id"])
-        again = await api.http.post(
-            "/api/v1/auth/citizen/register", json={**account, "phone": "09876543210"}
-        )
-        assert (again.status_code, again.json()["code"]) == (409, "phone_taken")
-        for bad in ({**account, "phone": "12345"}, {**account, "password": "short"}):
-            refused = await api.http.post("/api/v1/auth/citizen/register", json=bad)
-            assert refused.status_code == 422
+        assert (await api.http.get("/api/v1/auth/options")).json() == {
+            "accounts": False,
+            "developer": False,
+        }
+        api.container.settings.firebase_service_account = SecretStr("{}")
+        assert (await api.http.get("/api/v1/auth/options")).json()["accounts"] is True
 
-        async def sign_in(phone: str, password: str) -> httpx.Response:
-            return await api.http.post(
-                "/api/v1/auth/citizen/login", json={"phone": phone, "password": password}
-            )
+        email = "asha.patil@example.org"
+        api.firebase.register(email, PASSWORD)
+        wrong = await api.sign_in(api.firebase.token(email, "wrong password"))
+        assert (wrong.status_code, wrong.json()["code"]) == (401, "invalid_sign_in")
+        first = await api.sign_in(api.firebase.token(email, PASSWORD))
+        again = await api.sign_in(api.firebase.token(email, PASSWORD))
+        assert first.status_code == again.status_code == 200, first.text
+        assert (first.json()["role"], first.json()["expires_in"]) == ("student", 604_800)
+        # Neither the address nor the Firebase user travels as the identity on complaints.
+        UUID(first.json()["actor_id"])
+        assert first.json()["actor_id"] == again.json()["actor_id"]
 
-        assert (await sign_in("9876543210", PASSWORD)).status_code == 200
-        unknown = await sign_in("9876500000", PASSWORD)
-        wrong = [await sign_in("9876543210", "wrong password") for _ in range(5)]
-        locked = await sign_in("9876543210", PASSWORD)
-        assert {r.status_code for r in (unknown, *wrong, locked)} == {401}
-        messages = {r.json()["message"] for r in (unknown, *wrong, locked)}
-        assert len(messages) == 1
-
-        await api.sql(
-            "UPDATE citizen_accounts SET locked_until = now() - interval '1 second' "
-            "WHERE phone = '+919876543210'"
-        )
-        assert (await sign_in("9876543210", "wrong password")).status_code == 401
-        assert (await sign_in("9876543210", PASSWORD)).status_code == 200
-
-        await api.sql("UPDATE citizen_accounts SET is_active = false WHERE phone = '+919876543210'")
-        headers = {"Authorization": f"Bearer {made.json()['access_token']}"}
-        assert (await sign_in("9876543210", PASSWORD)).status_code == 401
-        profile = await api.http.get("/api/v1/citizen/profile", headers=headers)
-        assert profile.status_code == 403
-
-
-async def test_email_accounts_sign_in_and_report(pg_uri: str) -> None:
-    async with running(pg_uri) as api:
-
-        async def call(action: str, **body: str) -> httpx.Response:
-            return await api.http.post(f"/api/v1/auth/citizen/{action}", json=body)
-
-        made = await call("register", email=" Asha.Patil@Example.org ", password=PASSWORD)
-        assert made.status_code == 201, made.text
-        taken = await call("register", email="asha.patil@example.org", password=PASSWORD)
-        assert (taken.status_code, taken.json()["code"]) == (409, "email_taken")
-        bad: tuple[dict[str, str], ...] = (
-            {},
-            {"email": "asha"},
-            {"email": "asha@localhost"},
-            {"email": "a@b.org", "phone": "9876512345"},
-        )
-        for body in bad:
-            assert (await call("register", password=PASSWORD, **body)).status_code == 422
-            assert (await call("login", password=PASSWORD, **body)).status_code == 422
-
-        signed_in = await call("login", email="ASHA.patil@example.org", password=PASSWORD)
-        assert signed_in.status_code == 200
-        assert signed_in.json()["actor_id"] == made.json()["actor_id"]
-        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
-        profile = (await api.http.get("/api/v1/citizen/profile", headers=headers)).json()
-        assert (profile["signs_in_with"], profile["email"], profile["phone"]) == (
-            "email",
-            "asha.patil@example.org",
-            None,
-        )
+        headers = {"Authorization": f"Bearer {first.json()['access_token']}"}
         saved = await api.http.put(
             "/api/v1/citizen/profile/area",
             headers=headers,
             json={"unit_id": await api.unit("tal-kandhar")},
         )
         assert saved.status_code == 200, saved.text
-        # The address never becomes part of a complaint.
-        number = await api.reported(headers, policy_answers='{"landmark": "Old well"}')
-        stored = await api.sql(
-            "SELECT c::text FROM complaints c WHERE complaint_id = :id", id=number
-        )
-        assert "asha" not in stored[0][0]
+        await api.reported(headers, policy_answers='{"landmark": "Old well"}')
         unread = await api.report(headers, policy_answers="[1]")
         assert (unread.status_code, unread.json()["code"]) == (422, "invalid_policy_answers")
 
-        wrong = [
-            await call("login", email="asha.patil@example.org", password="wrong password")
-            for _ in range(5)
-        ]
-        locked = await call("login", email="asha.patil@example.org", password=PASSWORD)
-        unknown = await call("login", email="nobody@example.org", password=PASSWORD)
-        assert {r.status_code for r in (*wrong, locked, unknown)} == {401}
-        assert len({r.json()["message"] for r in (*wrong, locked, unknown)}) == 1
+        await api.sql(
+            "UPDATE citizen_accounts SET is_active = false WHERE id = :id",
+            id=UUID(first.json()["actor_id"]),
+        )
+        refused = await api.sign_in(api.firebase.token(email, PASSWORD))
+        assert (refused.status_code, refused.json()["code"]) == (401, "account_disabled")
+        profile = await api.http.get("/api/v1/citizen/profile", headers=headers)
+        assert profile.status_code == 403
+
+
+async def test_a_staff_address_alone_opens_no_staff_account(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        email = f"root.admin@{STAFF_EMAIL_DOMAIN}"
+        api.container.settings.system_admin_username = "root.admin"
+        api.firebase.register(email, PASSWORD)
+        stranger = await api.sign_in(api.firebase.token(email, PASSWORD))
+        assert (stranger.status_code, stranger.json()["role"]) == (200, "student")
 
 
 async def test_area_must_be_a_taluka_or_village(pg_uri: str) -> None:
@@ -484,6 +446,142 @@ async def test_photo_is_required_and_checked(pg_uri: str) -> None:
             assert "comment" not in image.info
 
 
+async def _call(api: Api, caller: str, category: str = POTHOLES) -> str:
+    """A complaint exactly as the phone channel files it at the end of a call."""
+    record = await api.container.intake_service.submit_confirmed_complaint(
+        originating_channel=Channel.VOICE,
+        channel_user_ref=caller,
+        language=Language.EN,
+        category_code=category,
+        description=TEXT + " Call me on 98220 11223.",
+        location="Bhokar Town",
+        urgency=UrgencyLevel.NORMAL,
+        idempotency_key=f"voice:{uuid4().hex}",
+        ai_decision_id=None,
+        ai_summary=None,
+        original_message=TEXT,
+        request_id=None,
+    )
+    return str(record.complaint_id)
+
+
+async def test_calls_from_the_own_number_appear_and_can_be_shared(pg_uri: str) -> None:
+    area, number = "loc-bhokar-bhokar_town", "9822011223"
+    async with running(pg_uri) as api:
+        # The village is shared with other tests, so only this complaint is looked at.
+        asha, family = await api.citizen(area, phone=number), await api.citizen(area, phone=number)
+        ravi = await api.citizen(area, phone="9822011224")
+        profile = await api.http.get("/api/v1/citizen/profile", headers=asha)
+        assert profile.json()["phone"] == number
+
+        in_app = await api.reported(asha, is_public="false")
+        called = await _call(api, f"91{number}")
+        latest = await api.reported(asha, is_public="false")
+        assigned = "SELECT assigned_officer_id, administrative_unit_id FROM complaints "
+        assigned += "WHERE complaint_id = :id"
+        before = await api.sql(assigned, id=called)
+
+        async def listed(headers: dict[str, str], **page: int) -> list[str]:
+            answer = await api.http.get(
+                "/api/v1/citizen/complaints", headers=headers, params=cast(Any, page)
+            )
+            return [item["complaint_id"] for item in answer.json()["items"]]
+
+        assert await listed(asha) == [latest, called, in_app]
+        assert await listed(asha, limit=1, offset=1) == [called]
+        assert await listed(asha, limit=2, offset=2) == [in_app]
+        assert await listed(family) == [called]
+        assert await listed(ravi) == []
+
+        path = f"/api/v1/citizen/complaints/{called}"
+        place = {
+            "latitude": "19.219012",
+            "longitude": "77.670034",
+            "accuracy_m": "8",
+            "captured_at": datetime.now(UTC).isoformat(),
+        }
+
+        async def add_photo(headers: dict[str, str]) -> httpx.Response:
+            files = {"photo": ("photo.jpg", jpeg(), "image/jpeg")}
+            return await api.http.post(f"{path}/photo", headers=headers, data=place, files=files)
+
+        for refused in (
+            await api.http.get(path, headers=ravi),
+            await add_photo(ravi),
+            await api.http.post(f"{path}/publish", headers=ravi),
+        ):
+            assert refused.status_code == 403
+
+        def neighbours_see(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [item for item in items if "Call me on" in item["description"]]
+
+        assert neighbours_see(await api.feed(ravi)) == []
+        own = await api.http.get(f"{path}/community", headers=asha)
+        assert (own.json()["can_share"], own.json()["has_photo"]) == (True, False)
+        assert (await api.http.post(f"{path}/publish", headers=asha)).status_code == 204
+        (post,) = neighbours_see(await api.feed(ravi))
+        assert (post["area_name"], post["has_photo"], post["is_own"]) == (
+            "Bhokar Town",
+            False,
+            False,
+        )
+        assert number not in str(post) and "98220 11223" not in str(post)
+
+        assert (await add_photo(asha)).status_code == 204
+        again = await add_photo(asha)
+        assert (again.status_code, again.json()["code"]) == (409, "photo_exists")
+        photo = await api.http.get(f"/api/v1/community/posts/{post['post_id']}/photo", headers=ravi)
+        assert photo.status_code == 200
+        assert (await api.vote(ravi, post["post_id"], 1)).status_code == 200
+        for owner in (asha, family):
+            voted = await api.vote(owner, post["post_id"], 1)
+            assert (voted.status_code, voted.json()["code"]) == (409, "own_complaint")
+
+        # Sharing changes nothing about who works on the case.
+        assert await api.sql(assigned, id=called) == before
+        assert before[0].administrative_unit_id is None
+
+        await api.sql(
+            "UPDATE complaints SET status = 'resolution_proposed' WHERE complaint_id = :id",
+            id=called,
+        )
+        own = await api.http.get(f"{path}/community", headers=asha)
+        assert own.json()["can_share"] is False
+        late = await api.http.post(f"{path}/publish", headers=asha)
+        assert (late.status_code, late.json()["code"]) == (409, "cannot_publish")
+
+
+async def test_a_sensitive_call_stays_private(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        asha = await api.citizen("loc-loha-malgund", phone="9822011225")
+        path = f"/api/v1/citizen/complaints/{await _call(api, '919822011225', WOMEN_SAFETY)}"
+        own = await api.http.get(f"{path}/community", headers=asha)
+        assert own.json()["can_share"] is False
+        assert (await api.http.post(f"{path}/publish", headers=asha)).status_code == 409
+
+
+async def test_the_number_is_checked_and_saved_once(pg_uri: str) -> None:
+    async with running(pg_uri) as api:
+        email = "caller@example.org"
+        api.firebase.register(email, PASSWORD)
+        token = api.firebase.token(email, PASSWORD)
+        for wrong in ("12345", "5822011223", "+919822011223"):
+            assert (await api.sign_in(token, phone=wrong)).status_code == 422
+
+        async def number() -> str | None:
+            rows = await api.sql(
+                "SELECT contact_phone FROM citizen_accounts ORDER BY created_at DESC LIMIT 1"
+            )
+            return cast("str | None", rows[0][0])
+
+        # A sign-up that stopped before the number was saved can be finished.
+        assert (await api.sign_in(token)).status_code == 200
+        assert await number() is None
+        for phone in ("9822011226", "9822011227"):
+            assert (await api.sign_in(token, phone=phone)).status_code == 200
+            assert await number() == "919822011226"
+
+
 async def _account_id(api: Api) -> str:
     rows = await api.sql("SELECT id FROM citizen_accounts ORDER BY created_at DESC LIMIT 1")
     return str(rows[0][0])
@@ -634,9 +732,7 @@ async def _start(api: Api, headers: dict[str, str], complaint_id: str) -> None:
     assert started.status_code == 200, started.text
 
 
-async def _approve(
-    api: Api, complaint_id: str, review_id: str, **decision: Any
-) -> None:
+async def _approve(api: Api, complaint_id: str, review_id: str, **decision: Any) -> None:
     supervisor = api.staff("d001", Role.SUPERVISOR, "SUP-ROADS-01")
     decided = await api.http.put(
         f"/api/v1/staff/complaints/{complaint_id}/execution/reviews/{review_id}/decision",

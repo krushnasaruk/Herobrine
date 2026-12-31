@@ -73,7 +73,7 @@ That is the most serious risk. The AI can also flag a message as sensitive, and 
 The demo has a simple test sign-in. In production it is switched off and refuses to start with it. A real office would connect its own staff sign-in.
 
 **How are passwords stored?**
-App passwords are stored as a slow one-way hash, never as text. Five wrong tries lock the account for a while.
+Google Firebase checks the passwords, so our server stores none. It also slows down repeated wrong tries.
 
 **Why should rules decide and not the AI? AI is smarter.**
 Rules give the same answer every time and can be explained to a citizen or a court. AI can give two answers to the same question.

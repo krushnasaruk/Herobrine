@@ -14,7 +14,8 @@ All screens share one design, renewed on 2026-12-30. This file fixes what the sc
 | Route | User | Purpose | State |
 |---|---|---|---|
 | `/` | Everyone | Landing page | Built for Nanded district. States that this is a prototype on synthetic data |
-| `/login` | Everyone | Citizen account, code for one complaint, staff by role and department | Built |
+| `/login` | Everyone | Citizen account, code for one complaint, staff with username and password | Built |
+| `/dashboard/accounts` | Staff above officer | Create, reset and deactivate accounts below | Built |
 | `/features`, `/app`, `/policies` | Everyone | Capabilities and seven extensions; app; privacy and rules | Built |
 | `/dashboard/district` | Collector, authority head | Late and escalated cases by area, instructions | Built |
 | `/dashboard/team` | Supervisor, authority head, collector | People below, moved-up cases, own controls | Built |

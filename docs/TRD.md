@@ -50,10 +50,11 @@ Base path `/api/v1`. JSON. Bearer token except health, metadata, login and webho
 
 | Area | Endpoints |
 |---|---|
-| Sign-in | `POST /auth/login`, `/auth/citizen/challenge`, `/auth/citizen/session` |
+| Sign-in | `POST /auth/firebase`, `/auth/staff/password`, `/auth/citizen/challenge`, `/auth/citizen/session` |
 | AI | `POST /ai/triage` |
 | Complaints | `POST /complaints`, `GET /complaints`, `GET /complaints/{id}`, `/related`, `/prediction`, `POST /duplicate-check` |
 | Citizen actions | `/citizen/complaints/{id}`: `/clarify`, `/resolution/confirm`, `/resolution/dispute` |
+| Staff accounts | `GET`, `POST /staff/accounts`; `POST /staff/accounts/{username}/password`, `/deactivate` |
 | Staff views | `GET /staff/complaints`, `/staff/complaints/{id}`, `/staff/dashboard/summary` |
 | Staff actions | `POST /complaints/{id}`: `/assign`, `/status`, `/notes`, `/request-clarification`, `/propose-resolution`, `/escalate`. `GET /staff/workspace`, `GET /staff/complaints/{id}/transfer` |
 | Master data | `GET /categories`, `GET /departments`, `POST /admin/master-data/validate`, `/import` |

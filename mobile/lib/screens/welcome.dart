@@ -10,9 +10,9 @@ import '../style.dart';
 /// Accounts on the developer's own server. Release builds leave these out.
 const _testPassword = 'synthetic-demo-1';
 const _testCitizens = [
-  ('9000000001', 'Citizen 1', 'Bhokar Town, has sent complaints'),
-  ('9000000002', 'Citizen 2', 'Bhokar Town, a neighbour who can vote'),
-  ('9000000003', 'Citizen 3', 'Another village'),
+  ('demo1', '9000000001', 'Citizen 1', 'Bhokar Town, has sent complaints'),
+  ('demo2', '9000000002', 'Citizen 2', 'Bhokar Town, a neighbour who can vote'),
+  ('demo3', '9000000003', 'Citizen 3', 'Another village'),
 ];
 
 /// The first page: who are you? The language can be changed here too.
@@ -128,7 +128,7 @@ class WelcomeScreen extends StatelessWidget {
   );
 
   Future<void> _developerSignIn(BuildContext context) async {
-    final phone = await showModalBottomSheet<String>(
+    final chosen = await showModalBottomSheet<(String, String)>(
       context: context,
       isScrollControlled: true,
       builder: (context) => SafeArea(
@@ -141,28 +141,22 @@ class WelcomeScreen extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(context.t('Sign in as a test citizen'), style: t20),
               ),
-              for (final (phone, name, note) in _testCitizens)
+              for (final (username, phone, name, note) in _testCitizens)
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                   title: Text(context.t(name), style: t16b),
                   subtitle: Text(context.t(note), style: t14),
-                  onTap: () => Navigator.pop(context, phone),
+                  onTap: () => Navigator.pop(context, (username, phone)),
                 ),
             ],
           ),
         ),
       ),
     );
-    if (phone == null || !context.mounted) return;
-    final session = AppScope.of(context).session;
+    if (chosen == null || !context.mounted) return;
     try {
-      try {
-        await session.signIn(phone, _testPassword);
-      } on ApiException catch (e) {
-        // A new database does not have the test account yet.
-        if (e.code != 'invalid_credentials') rethrow;
-        await session.register(phone, _testPassword);
-      }
+      // This also signs in to an account that exists.
+      await AppScope.of(context).session.register(chosen.$1, _testPassword, chosen.$2);
     } on ApiException catch (e) {
       if (context.mounted) showMessage(context, e.message);
     }
@@ -237,6 +231,10 @@ class StaffSignInScreen extends StatefulWidget {
 
 class _StaffSignInScreenState extends State<StaffSignInScreen> {
   final _name = TextEditingController(), _password = TextEditingController();
+  final _own = TextEditingController(), _repeated = TextEditingController();
+
+  /// The server asked for an own password, because the one that was typed is temporary.
+  bool _choosing = false;
   bool _busy = false;
   String? _error;
 
@@ -244,6 +242,8 @@ class _StaffSignInScreenState extends State<StaffSignInScreen> {
   void dispose() {
     _name.dispose();
     _password.dispose();
+    _own.dispose();
+    _repeated.dispose();
     super.dispose();
   }
 
@@ -253,19 +253,37 @@ class _StaffSignInScreenState extends State<StaffSignInScreen> {
       setState(() => _error = context.t('Enter your username and password.'));
       return;
     }
+    if (_choosing && (_own.text.length < 8 || _own.text != _repeated.text)) {
+      setState(
+        () => _error = context.t(
+          _own.text.length < 8 ? 'At least 8 characters' : 'The two passwords are not the same.',
+        ),
+      );
+      return;
+    }
+    if (_choosing && _own.text == _password.text) {
+      setState(
+        () => _error = context.t('Choose a password that differs from the one you were given.'),
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await AppScope.of(context).session.signInStaff(name, _password.text);
+      await AppScope.of(context).session
+          .signInStaff(name, _password.text, newPassword: _choosing ? _own.text : null);
       TextInput.finishAutofillContext();
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.code == 'password_change_required') {
+        setState(() => _choosing = true);
+        return;
+      }
       setState(
         () => _error = context.t(switch (e.code) {
           'invalid_credentials' => 'The username or password is wrong.',
-          'interactive_login_disabled' => 'Staff sign-in is switched off on this server.',
           _ => e.message,
         }),
       );
@@ -296,44 +314,78 @@ class _StaffSignInScreenState extends State<StaffSignInScreen> {
                 liveRegion: true,
                 child: Text(error, style: t16.copyWith(color: danger)),
               ),
-            BusyButton(context.t('Sign in'), busy: _busy, onPressed: _submit),
-          ],
-          children: [
-            const SizedBox(height: 4),
-            Text(context.t('Department sign in'), style: t32),
-            Text(
-              context.t("For officers and supervisors. You see only your own department's cases."),
-              style: t16.copyWith(color: iron),
-            ),
-            Labelled(
-              context.t('Staff username'),
-              child: TextField(
-                controller: _name,
-                autocorrect: false,
-                autofillHints: const [AutofillHints.username],
-                textInputAction: TextInputAction.next,
-                maxLength: 64,
-                decoration: const InputDecoration(counterText: ''),
-              ),
-            ),
-            Labelled(
-              context.t('Password'),
-              child: TextField(
-                controller: _password,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                autofillHints: const [AutofillHints.password],
-                onSubmitted: (_) => _busy ? null : _submit(),
-                maxLength: 256,
-                decoration: const InputDecoration(counterText: ''),
-              ),
+            BusyButton(
+              context.t(_choosing ? 'Save and sign in' : 'Sign in'),
+              busy: _busy,
+              onPressed: _submit,
             ),
           ],
+          children: _choosing
+              ? _ownPassword()
+              : [
+                  const SizedBox(height: 4),
+                  Text(context.t('Department sign in'), style: t32),
+                  Text(
+                    context.t(
+                      "For officers and supervisors. You see only your own department's cases.",
+                    ),
+                    style: t16.copyWith(color: iron),
+                  ),
+                  Labelled(
+                    context.t('Staff username'),
+                    child: TextField(
+                      controller: _name,
+                      autocorrect: false,
+                      autofillHints: const [AutofillHints.username],
+                      textInputAction: TextInputAction.next,
+                      maxLength: 64,
+                      decoration: const InputDecoration(counterText: ''),
+                    ),
+                  ),
+                  Labelled(
+                    context.t('Password'),
+                    child: TextField(
+                      controller: _password,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      autofillHints: const [AutofillHints.password],
+                      onSubmitted: (_) => _busy ? null : _submit(),
+                      maxLength: 256,
+                      decoration: const InputDecoration(counterText: ''),
+                    ),
+                  ),
+                ],
         ),
       ),
     ),
   );
+
+  List<Widget> _ownPassword() => [
+    const SizedBox(height: 4),
+    Text(context.t('Choose your own password'), style: t32),
+    Text(
+      context.t('You signed in with a temporary password. Only you should know the new one.'),
+      style: t16.copyWith(color: iron),
+    ),
+    for (final (label, field) in [('New password', _own), ('New password again', _repeated)])
+      Labelled(
+        context.t(label),
+        child: TextField(
+          key: ValueKey(label),
+          controller: field,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          autofillHints: const [AutofillHints.newPassword],
+          maxLength: 128,
+          decoration: InputDecoration(
+            counterText: '',
+            helperText: field == _own ? context.t('At least 8 characters') : null,
+          ),
+        ),
+      ),
+  ];
 }
 
 /// Sign in, or create an account.
@@ -347,40 +399,79 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
-  final _phone = TextEditingController(), _password = TextEditingController();
+  final _name = TextEditingController(), _password = TextEditingController();
+  final _phone = TextEditingController();
   bool _hidden = true, _busy = false;
-  String? _phoneError, _passwordError;
+  String? _nameError, _phoneError, _passwordError;
 
   @override
   void dispose() {
-    _phone.dispose();
+    _name.dispose();
     _password.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
+  Future<void> _sendLink() async {
+    final name = _name.text.trim();
+    if (!name.contains('@')) {
+      return showMessage(
+        context,
+        'A username has no email address to send a link to. Ask the TakrarSetu team for help.',
+      );
+    }
+    setState(() => _busy = true);
+    try {
+      await AppScope.of(context).session.api.sendResetLink(name);
+      if (mounted) {
+        showMessage(
+          context,
+          'If this address has an account, we sent it a link to choose a new password.',
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) showMessage(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Firebase refuses a name that ends with a dot or has two in a row.
+  bool _isUsername(String name) =>
+      name.length >= 3 &&
+      name.length <= 32 &&
+      RegExp(r'^[a-z][a-z0-9]*([._][a-z0-9]+)*$').hasMatch(name.toLowerCase());
+
   Future<void> _submit() async {
-    final phone = _phone.text.replaceAll(RegExp(r'[\s-]'), '');
+    final name = _name.text.trim(), phone = _phone.text.replaceAll(RegExp(r'[\s-]'), '');
     setState(() {
-      _phoneError = RegExp(r'^[6-9]\d{9}$').hasMatch(phone)
-          ? null
-          : context.t('Enter your 10-digit mobile number.');
+      _nameError = name.isEmpty
+          ? context.t('Enter your username.')
+          : widget.isNew && !_isUsername(name)
+          ? context.t('Use 3 to 32 English letters or digits, starting with a letter.')
+          : null;
+      _phoneError = widget.isNew && !RegExp(r'^[6-9]\d{9}$').hasMatch(phone)
+          ? context.t('Enter your 10-digit mobile number.')
+          : null;
       _passwordError = switch (_password.text.length) {
         0 => context.t('Enter your password.'),
         < 8 when widget.isNew => context.t('Use at least 8 characters.'),
         _ => null,
       };
     });
-    if (_phoneError != null || _passwordError != null) return;
+    if ((_nameError ?? _phoneError ?? _passwordError) != null) return;
     setState(() => _busy = true);
     final session = AppScope.of(context).session;
     try {
-      await (widget.isNew ? session.register : session.signIn)(phone, _password.text);
+      await (widget.isNew
+          ? session.register(name, _password.text, phone)
+          : session.signIn(name, _password.text));
       TextInput.finishAutofillContext();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        if (e.code == 'phone_taken') {
-          _phoneError = context.t('${e.message} Sign in instead.');
+        if (e.code == 'username_taken') {
+          _nameError = context.t(e.message);
         } else if (e.code == 'invalid_credentials') {
           _passwordError = context.t(e.message);
         } else {
@@ -444,29 +535,51 @@ class _SignInScreenState extends State<SignInScreen> {
                               ),
                               Text(
                                 isNew
-                                    ? context.t('Neighbours never see your phone number.')
+                                    ? context.t('Neighbours never see your username or number.')
                                     : context.t('Sign in to vote and follow your complaints.'),
                                 style: t16.copyWith(color: iron),
                               ),
                             ],
                           ),
                           Labelled(
-                            context.t('Phone number'),
+                            context.t('Username'),
                             child: TextField(
-                              controller: _phone,
-                              keyboardType: TextInputType.phone,
-                              autofillHints: const [AutofillHints.telephoneNumberNational],
+                              controller: _name,
+                              autocorrect: false,
+                              autofillHints: [
+                                isNew ? AutofillHints.newUsername : AutofillHints.username,
+                              ],
                               textInputAction: TextInputAction.next,
-                              maxLength: 12,
+                              maxLength: 254,
                               decoration: InputDecoration(
-                                prefixText: '+91  ',
-                                // Without this the prefix shows only while typing.
-                                floatingLabelBehavior: FloatingLabelBehavior.always,
                                 counterText: '',
-                                errorText: _phoneError,
+                                errorText: _nameError,
+                                errorMaxLines: 3,
                               ),
                             ),
                           ),
+                          if (isNew)
+                            Labelled(
+                              context.t('Mobile number'),
+                              child: TextField(
+                                controller: _phone,
+                                keyboardType: TextInputType.phone,
+                                autofillHints: const [AutofillHints.telephoneNumberNational],
+                                textInputAction: TextInputAction.next,
+                                maxLength: 12,
+                                decoration: InputDecoration(
+                                  prefixText: '+91  ',
+                                  // Without this the prefix shows only while typing.
+                                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                                  counterText: '',
+                                  helperText: context.t(
+                                    'Complaints you make by phone call from this number appear in the app.',
+                                  ),
+                                  helperMaxLines: 4,
+                                  errorText: _phoneError,
+                                ),
+                              ),
+                            ),
                           Labelled(
                             context.t('Password'),
                             child: TextField(
@@ -498,23 +611,7 @@ class _SignInScreenState extends State<SignInScreen> {
                               alignment: Alignment.centerLeft,
                               child: TextButton(
                                 style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (context) => AlertDialog(
-                                    title: Text(context.t('Forgot your password?'), style: t20),
-                                    content: Text(
-                                      context.t(
-                                        'This prototype cannot change it in the app. Ask the TakrarSetu team to set a new password.',
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(context),
-                                        child: Text(context.t('Close')),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                onPressed: _busy ? null : _sendLink,
                                 child: Text(context.t('Forgot your password?')),
                               ),
                             ),

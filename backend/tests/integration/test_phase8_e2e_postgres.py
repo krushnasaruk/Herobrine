@@ -23,11 +23,12 @@ from app.api.container import build_default_container
 from app.channels.whatsapp.client import MockWhatsAppTransport
 from app.core.config import Settings
 from app.main import create_app
-from app.models.enums import Channel, Language, NotificationChannel, UrgencyLevel
+from app.models.enums import Channel, Language, NotificationChannel, Role, UrgencyLevel
 from app.notifications.channels import TelegramNotificationSender
 from app.schemas.complaint import ComplaintCreateRequest
 from app.schemas.historical import HistoricalImportRequest
 from app.schemas.master_data import MasterDataImportRequest
+from tests.staff_tokens import staff_token
 
 pytestmark = pytest.mark.integration
 
@@ -101,8 +102,6 @@ async def pg_phase8_settings(pg_phase8_uri: str) -> AsyncIterator[Settings]:
         database_pool_size=5,
         database_max_overflow=5,
         auth_signing_secret=SecretStr("phase8-e2e-postgres-signing-secret-min-32"),
-        auth_demo_accounts_enabled=True,
-        auth_demo_password=SecretStr("e2e-staff-secret"),
         telegram_webhook_secret=SecretStr("tg-e2e-secret"),
         whatsapp_verify_token=SecretStr("wa-e2e-verify"),
         whatsapp_app_secret=SecretStr("wa-e2e-app-secret"),
@@ -246,14 +245,8 @@ async def test_phase8_e2e_all_six_scenarios_a_through_f_on_postgres(
 
     with TestClient(app) as client:
         # Staff authentication
-        officer_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer", "password": "e2e-staff-secret"},
-        ).json()["access_token"]
-        supervisor_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "supervisor", "password": "e2e-staff-secret"},
-        ).json()["access_token"]
+        officer_tok = staff_token(pg_phase8_settings, Role.OFFICER)
+        supervisor_tok = staff_token(pg_phase8_settings, Role.SUPERVISOR)
         off_h = {"Authorization": f"Bearer {officer_tok}"}
         sup_h = {"Authorization": f"Bearer {supervisor_tok}"}
 

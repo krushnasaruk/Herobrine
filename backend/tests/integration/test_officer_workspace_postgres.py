@@ -7,14 +7,11 @@ from uuid import uuid4
 
 import pytest
 
-from app.api.v1.auth import get_google_verifier
 from app.channels.telegram.handlers import IncomingTelegramEvent, IncomingTelegramEventType
 from app.channels.telegram.keyboards import KeyboardMarkupSpec
-from app.core.config import GoogleStaffAccount
 from app.core.security import create_signed_token
 from app.models.enums import NotificationChannel, Role
 from app.notifications.channels import TelegramNotificationSender
-from app.services.google_identity import GoogleIdentityVerifier
 from tests.integration.test_community_postgres import (
     SECRET,
     WOMEN_SAFETY,
@@ -29,7 +26,6 @@ from tests.integration.test_district_and_google_postgres import (
     _get,
     district,
 )
-from tests.unit.test_google_identity import CLIENT_ID, LocalKeys, token
 
 pytestmark = pytest.mark.integration
 
@@ -253,52 +249,3 @@ async def test_transfer_follows_the_authority_level(pg_uri: str) -> None:
         officer = _staff("PRIVATE-1", Role.OFFICER, str(owner[0][0]))
         refused = await _get(api, f"/staff/complaints/{private}/transfer", officer)
         assert refused["allowed"] is False and "protected" in refused["reason"]
-
-
-async def test_one_google_person_can_choose_every_role(pg_uri: str) -> None:
-    async with running(pg_uri) as api:
-        app = api.http._transport.app  # type: ignore[attr-defined]
-        app.dependency_overrides[get_google_verifier] = lambda: GoogleIdentityVerifier(
-            CLIENT_ID, LocalKeys()
-        )
-        api.container.settings.google_staff_accounts = {
-            "boss@example.org": GoogleStaffAccount(actor_id="BOSS", role="all"),
-            "one@example.org": GoogleStaffAccount(actor_id="SUP-1", role="supervisor"),
-        }
-
-        async def sign_in(email: str, **chosen: str) -> Any:
-            credential = token(sub=f"g-{email}", email=email, hd="example.org")
-            return await api.http.post(
-                "/api/v1/auth/google", json={"credential": credential, **chosen}
-            )
-
-        names = await _get(api, "/auth/departments", {})
-        assert {"department_code": "d002", "department_name": "Water Supply Department"} in names
-        expected = {
-            "supervisor": "DEMO-SUPERVISOR-ALL",
-            "admin": "DEMO-ADMIN-ALL",
-            "authority_head": "DEMO-SENIOR-OFFICER",
-            "collector": "DEMO-COLLECTOR",
-        }
-        for role, actor in expected.items():
-            made = (await sign_in("boss@example.org", role=role)).json()
-            assert (made["role"], made["actor_id"]) == (role, actor)
-        officer = (await sign_in("boss@example.org", role="officer", department_code="d002")).json()
-        assert (officer["role"], officer["department_code"]) == ("officer", "d002")
-        assert (await sign_in("boss@example.org", role="officer")).status_code == 401
-        named = await api.sql(
-            "SELECT count(*) FROM audit_logs WHERE action = 'staff_signed_in_with_google' "
-            "AND actor_id = 'BOSS'"
-        )
-        assert named[0][0] == 5
-
-        assert (await sign_in("one@example.org", role="supervisor")).json()["actor_id"] == "SUP-1"
-        higher = await sign_in("one@example.org", role="admin")
-        assert (higher.status_code, higher.json()["code"]) == (403, "role_not_allowed")
-        # The staff form never turns a stranger into a citizen account.
-        stranger = await sign_in("who@example.org", role="officer", department_code="d002")
-        assert (stranger.status_code, stranger.json()["code"]) == (403, "not_staff")
-        accounts = await api.sql(
-            "SELECT count(*) FROM citizen_accounts WHERE google_sub = 'g-who@example.org'"
-        )
-        assert accounts[0][0] == 0

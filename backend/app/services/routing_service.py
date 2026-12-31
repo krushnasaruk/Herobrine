@@ -143,6 +143,21 @@ class JurisdictionRoutingService:
         area = infer_area(location, await self._hierarchy.list_units(active_only=True))
         return area.unit.id if area is not None else None
 
+    async def place_for_officer(self, unit_id: UUID | None, location: str) -> UUID | None:
+        """Where to look for an officer: the chosen area, or a place inside it that the text names.
+
+        The result only finds who is responsible. It is never stored as confirmed.
+        """
+        named = await self.infer_unit(location)
+        if unit_id is None or named is None:
+            return unit_id or named
+        cursor = await self._hierarchy.get_unit_by_id(named)
+        while cursor is not None and cursor.id != unit_id:
+            cursor = (
+                await self._hierarchy.get_unit_by_id(cursor.parent_id) if cursor.parent_id else None
+            )
+        return named if cursor is not None else unit_id
+
     async def infer_taluka(self, location: str) -> str | None:
         """Return the taluka the text names, for the policy's local rules."""
         _, taluka = await self.extract_policy_geography(await self.infer_unit(location))
@@ -377,6 +392,7 @@ class JurisdictionRoutingService:
                         await session.execute(
                             select(
                                 department_officers_table.c.officer_id,
+                                department_officers_table.c.department_code,
                                 department_officers_table.c.is_active,
                                 department_officers_table.c.is_available,
                                 department_officers_table.c.max_active_workload,
@@ -404,10 +420,13 @@ class JurisdictionRoutingService:
                     .tuples()
                     .all()
                 )
+            wanted = (department_code or "").strip().lower()
             ranked: list[tuple[int, str]] = []
             for oid in eligible_ids:
                 prof = profile_by_id.get(oid)
                 if prof is not None and (not prof["is_active"] or not prof["is_available"]):
+                    continue
+                if prof is not None and prof["department_code"].lower() != wanted:
                     continue
                 cap = int(prof["max_active_workload"]) if prof is not None else 25
                 open_load = int(counts.get(oid, 0))
@@ -421,8 +440,8 @@ class JurisdictionRoutingService:
                     officer_id=None,
                     routing_status="awaiting_officer",
                     reason=(
-                        "All eligible local officers in this jurisdiction are currently "
-                        "unavailable or at active capacity."
+                        "No local officer of this area and department is available with free "
+                        "capacity."
                     ),
                 )
         else:

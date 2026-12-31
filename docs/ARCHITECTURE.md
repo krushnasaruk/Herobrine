@@ -59,7 +59,7 @@ The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `compone
 
 1. The citizen writes text. `POST /ai/triage` returns a suggested draft. No complaint exists yet.
 2. The citizen corrects and confirms. `POST /complaints` creates it.
-3. In the same transaction the policy engine stores a decision with the selected department. The case appears in that department's queue. `assigned_department_code` stays empty until staff assign it.
+3. In the same transaction the policy engine stores a decision with the selected department. A fixed rule picks the least busy officer of that department and place, if there is one. `assigned_department_code` stays empty until staff assign it.
 4. An event and a notification go out.
 
 ### Work and closure
@@ -87,7 +87,7 @@ The frontend (`frontend/src/`) has the pages in `app/`, shared parts in `compone
 | Application to audit tables | Insert only; triggers refuse changes |
 | Internet to Supabase | Only the API and worker connect, over TLS. The Data API stays off |
 
-Citizens authenticate with Google, with phone and password, or with a one-time code tied to one complaint. Staff use Google from a fixed list, an external token, or demo login in development. Details are in [SECURITY.md](SECURITY.md).
+Citizens authenticate through Firebase (Google, or email and password), or with a one-time code tied to one complaint. The API swaps the Firebase token for its own ([FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md)). Staff use the account that the level above made ([STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md)); the administrator comes from the settings. Details: [SECURITY.md](SECURITY.md).
 
 ## 6. Data
 

@@ -37,9 +37,9 @@ def test_prototype_context_switcher_and_department_scope() -> None:
         assert sup_data["role"] == "supervisor"
         assert sup_data["department_code"] is None
 
-        # Officer without department_code is rejected
+        # Without a department the newest officer account opens, and there is none here
         bad_off = client.post("/api/v1/auth/prototype-context", json={"role": "officer"})
-        assert bad_off.status_code == 401
+        assert (bad_off.status_code, bad_off.json()["code"]) == (404, "no_local_officer")
 
         # Unknown department is rejected
         bad_dept = client.post(

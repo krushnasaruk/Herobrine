@@ -48,7 +48,7 @@ Future<PhonePlace?> findPhonePlace() async {
   }
 }
 
-/// Finds the village, town or taluka of the user, who confirms it or chooses another one.
+/// Finds the place where the user lives, who confirms it or chooses another one.
 class AreaScreen extends StatefulWidget {
   const AreaScreen({super.key, this.findPlace = findPhonePlace});
 
@@ -111,8 +111,12 @@ class _AreaScreenState extends State<AreaScreen> {
   Future<void> _loadTalukas() async {
     setState(() => _error = null);
     try {
-      final talukas = await _units({'unit_type': 'taluka'});
-      if (mounted) setState(() => _talukas = talukas);
+      // Municipal bodies sit beside the talukas. Below them are zones and wards.
+      final lists = await Future.wait([
+        _units({'unit_type': 'taluka'}),
+        _units({'unit_type': 'urban_local_body'}),
+      ]);
+      if (mounted) setState(() => _talukas = [...lists[0], ...lists[1]]);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -124,7 +128,7 @@ class _AreaScreenState extends State<AreaScreen> {
       _villages = _chosen = _error = null;
     });
     try {
-      final villages = await _units({'unit_type': 'village', 'parent_id': taluka.id});
+      final villages = await _units({'parent_id': taluka.id});
       if (mounted && _taluka == taluka) setState(() => _villages = villages);
     } on ApiException catch (e) {
       if (mounted && _taluka == taluka) setState(() => _error = e);
@@ -177,12 +181,12 @@ class _AreaScreenState extends State<AreaScreen> {
                     const Center(child: CircularProgressIndicator())
                   else
                     Labelled(
-                      context.t('Taluka'),
+                      context.t('Taluka or municipal body'),
                       child: DropdownButtonFormField<Unit>(
                         initialValue: _taluka,
                         isExpanded: true,
                         icon: const AppIcon(Glyph.down, color: iron),
-                        hint: Text(context.t('Choose your taluka')),
+                        hint: Text(context.t('Choose from the list')),
                         items: [
                           for (final t in talukas)
                             DropdownMenuItem(value: t, child: Text(_talukaName(t.name))),
@@ -194,7 +198,7 @@ class _AreaScreenState extends State<AreaScreen> {
                     villages == null
                         ? const Center(child: CircularProgressIndicator())
                         : Labelled(
-                            context.t('Village or town'),
+                            context.t('Village, town or ward'),
                             child: RadioGroup<String>(
                               groupValue: _chosen,
                               onChanged: (id) => setState(() => _chosen = id),
@@ -204,8 +208,10 @@ class _AreaScreenState extends State<AreaScreen> {
                                   for (final v in villages) _choice(v.id, v.name),
                                   _choice(
                                     _taluka!.id,
-                                    context.t('All of {} taluka', _talukaName(_taluka!.name)),
-                                    context.t('Choose this if your village is not listed'),
+                                    _taluka!.isTaluka
+                                        ? context.t('All of {} taluka', _talukaName(_taluka!.name))
+                                        : context.t('All of {}', _taluka!.name),
+                                    context.t('Choose this if your place is not listed'),
                                   ),
                                 ],
                               ),

@@ -32,9 +32,21 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.api.container import build_default_container  # noqa: E402
 from app.core.config import Settings  # noqa: E402
+from app.core.security import create_signed_token  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.models.enums import Role  # noqa: E402
 from app.schemas.historical import HistoricalImportRequest  # noqa: E402
 from app.schemas.master_data import MasterDataImportRequest  # noqa: E402
+
+
+def officer_token(settings: Settings) -> str:
+    assert settings.auth_signing_secret is not None  # noqa: S101
+    return create_signed_token(
+        actor_id="OFF-001",
+        role=Role.OFFICER,
+        signing_secret=settings.auth_signing_secret.get_secret_value(),
+        scopes=("complaints:read", "complaints:triage", "complaints:manage"),
+    )
 
 
 def _discover_pg_bin_dir() -> Path | None:
@@ -174,8 +186,6 @@ async def run_all() -> dict[str, Any]:
                 database_pool_size=5,
                 database_max_overflow=5,
                 auth_signing_secret=SecretStr("phase9-benchmark-signing-secret-min-32chars"),
-                auth_demo_accounts_enabled=True,
-                auth_demo_password=SecretStr("bench-pass"),
                 rate_limit_enabled=False,
                 ai_provider="mock",
                 embedding_provider="mock",
@@ -232,11 +242,7 @@ async def run_all() -> dict[str, Any]:
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://benchmark.local",
             ) as client:
-                login = await client.post(
-                    "/api/v1/auth/login",
-                    json={"username": "officer", "password": "bench-pass"},
-                )
-                tok = login.json()["access_token"]
+                tok = officer_token(settings)
                 headers = {"Authorization": f"Bearer {tok}"}
 
                 # Warmup one write & prediction
@@ -470,8 +476,6 @@ async def run_all() -> dict[str, Any]:
                 database_url=dst_sqla_uri,
                 persistence_backend="postgres",
                 auth_signing_secret=SecretStr("phase9-benchmark-signing-secret-min-32chars"),
-                auth_demo_accounts_enabled=True,
-                auth_demo_password=SecretStr("bench-pass"),
             )
             res_container = build_default_container(res_settings)
             if res_container.database_manager is None:
@@ -502,12 +506,7 @@ async def run_all() -> dict[str, Any]:
                     transport=httpx.ASGITransport(app=restored_app),
                     base_url="http://restored.local",
                 ) as res_client:
-                    tok2 = (
-                        await res_client.post(
-                            "/api/v1/auth/login",
-                            json={"username": "officer", "password": "bench-pass"},
-                        )
-                    ).json()["access_token"]
+                    tok2 = officer_token(res_settings)
                     got_c = await res_client.get(
                         f"/api/v1/staff/complaints/{sample_cid}",
                         headers={"Authorization": f"Bearer {tok2}"},

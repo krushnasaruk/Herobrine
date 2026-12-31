@@ -11,7 +11,7 @@ Flutter app for citizens and department staff. What it does and its limits: [doc
 
 Debug builds show "Developer sign-in" on the first page: three test citizens, no typing. It makes the accounts when the database lacks them. Release builds leave it out.
 
-Staff sign in with a username such as `officer_roads` and the server's `AUTH_DEMO_PASSWORD`. For demo complaints, run `scripts/seed_app_demo.py` on a local database.
+Staff sign in with the account that the level above made for them ([STAFF_ACCOUNTS.md](../docs/STAFF_ACCOUNTS.md)). For demo complaints, run `scripts/seed_app_demo.py` on a local database.
 
 ## Other server
 

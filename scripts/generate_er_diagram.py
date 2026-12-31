@@ -26,6 +26,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "offices",
         "department_officers",
         "user_assignments",
+        "staff_accounts",
         "grievance_categories",
         "category_department_mappings",
     ),

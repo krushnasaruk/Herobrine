@@ -50,7 +50,8 @@ DEFAULT_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "telegram_bot_token",
         "telegram_webhook_secret",
         "auth_signing_secret",
-        "auth_demo_password",
+        "firebase_service_account",
+        "id_token",
         "whatsapp_access_token",
         "whatsapp_app_secret",
         "whatsapp_verify_token",
@@ -96,6 +97,8 @@ class ActorContext(BaseModel):
     department_code: str | None = None
     channel: str | None = None
     channel_user_ref: str | None = None
+    # The number an app account gave at sign-up, as phone calls store it.
+    caller_ref: str | None = None
     scoped_complaint_id: str | None = None
     designation: str | None = None
     office_code: str | None = None
@@ -108,6 +111,10 @@ class ActorContext(BaseModel):
             return normalize_role(self.role)
         except ValueError:
             return None
+
+    def is_caller(self, channel: str, channel_user_ref: str) -> bool:
+        """True for a complaint made by phone call from the number of this account."""
+        return channel == "voice" and channel_user_ref == self.caller_ref
 
 
 def ensure_actor_authorized(
@@ -230,6 +237,7 @@ def create_signed_token(
     department_code: str | None = None,
     channel: str | None = None,
     channel_user_ref: str | None = None,
+    caller_ref: str | None = None,
     scoped_complaint_id: str | None = None,
 ) -> str:
     """Mint an HS256 JWT bearing minimal RBAC claims without sensitive PII."""
@@ -253,6 +261,8 @@ def create_signed_token(
         claims["channel"] = channel.strip().lower()
     if channel_user_ref:
         claims["channel_user_ref"] = channel_user_ref.strip()
+    if caller_ref:
+        claims["caller_ref"] = caller_ref
     if scoped_complaint_id:
         claims["complaint_id"] = scoped_complaint_id.strip().upper()
 
@@ -358,6 +368,7 @@ def verify_signed_token(
         )
         cref_raw = claims.get("channel_user_ref")
         cref = str(cref_raw).strip() if isinstance(cref_raw, str) and cref_raw.strip() else None
+        caller_raw = claims.get("caller_ref")
         comp_raw = claims.get("complaint_id")
         scoped_cid = (
             str(comp_raw).strip().upper()
@@ -373,6 +384,7 @@ def verify_signed_token(
             department_code=dept,
             channel=chan,
             channel_user_ref=cref,
+            caller_ref=caller_raw if isinstance(caller_raw, str) and caller_raw else None,
             scoped_complaint_id=scoped_cid,
         )
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, OverflowError):
@@ -436,30 +448,3 @@ def verify_twilio_signature(
     digest = hmac.new(auth_token.encode("utf-8"), signed.encode("utf-8"), hashlib.sha1).digest()
     expected = base64.b64encode(digest)
     return hmac.compare_digest(expected, signature_header.strip().encode("utf-8"))
-
-
-PASSWORD_HASH_ITERATIONS = 600_000
-
-
-def hash_password(password: str, *, salt_hex: str | None = None) -> str:
-    """Derive a salted PBKDF2-HMAC-SHA256 credential hash string."""
-    salt = bytes.fromhex(salt_hex) if salt_hex is not None else secrets.token_bytes(16)
-    derived = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, PASSWORD_HASH_ITERATIONS
-    )
-    return f"pbkdf2_sha256${PASSWORD_HASH_ITERATIONS}${salt.hex()}${derived.hex()}"
-
-
-def verify_password(password: str, encoded_hash: str) -> bool:
-    """Verify a plaintext password against a stored PBKDF2-HMAC-SHA256 hash."""
-    parts = encoded_hash.split("$")
-    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
-        return False
-    try:
-        iterations = int(parts[1])
-        salt = bytes.fromhex(parts[2])
-        expected = parts[3]
-    except ValueError:
-        return False
-    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations).hex()
-    return hmac.compare_digest(derived, expected)

@@ -107,7 +107,7 @@ class _ShellScreenState extends State<ShellScreen> with WidgetsBindingObserver {
           bottomNavigationBar: BottomBar(
             tabs: _tabs,
             current: current,
-            raised: 2,
+            action: 2,
             onTap: (i) => i == 2 ? openReport(context) : tab.value = i,
           ),
         ),
@@ -152,15 +152,15 @@ class BottomBar extends StatelessWidget {
     required this.tabs,
     required this.current,
     required this.onTap,
-    this.raised,
+    this.action,
   });
 
   final List<(Glyph, String)> tabs;
   final int current;
   final ValueChanged<int> onTap;
 
-  /// The tab drawn as a blue button.
-  final int? raised;
+  /// Opens a page of its own, so it is outlined. Blue only ever marks the current tab.
+  final int? action;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -191,26 +191,25 @@ class BottomBar extends StatelessWidget {
                           height: 36,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: i == raised ? brand : null,
+                            color: i == current ? tint : null,
+                            border: i == action ? Border.all(color: border, width: 1.5) : null,
                             borderRadius: radius,
                           ),
                           child: AppIcon(
                             glyph,
-                            color: i == raised
-                                ? Colors.white
-                                : i == current
+                            color: i == current
                                 ? brand
+                                : i == action
+                                ? ink
                                 : iron,
                           ),
                         ),
                         Text(
                           context.t(name),
                           textAlign: TextAlign.center,
-                          style: i == raised
-                              ? t14.copyWith(color: ink, fontWeight: FontWeight.bold)
-                              : i == current
+                          style: i == current
                               ? t14.copyWith(color: brand, fontWeight: FontWeight.bold)
-                              : t14,
+                              : t14.copyWith(color: i == action ? ink : iron),
                         ),
                       ],
                     ),

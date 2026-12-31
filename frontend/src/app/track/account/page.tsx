@@ -47,14 +47,8 @@ export default function CitizenAccountPage() {
             !error && <ListSkeleton rows={1} label={t("Loading")} />
           ) : (
             <>
-              <p className="font-semibold break-all">
-                {profile.signs_in_with === "google" ? t("Google account") : (profile.email ?? profile.phone)}
-              </p>
-              <p className="text-iron">
-                {profile.signs_in_with === "google"
-                  ? t("We do not store your Google email address or name.")
-                  : t("Neighbours never see this.")}
-              </p>
+              <p className="font-semibold">{t("You are signed in.")}</p>
+              <p className="text-iron">{t("Google keeps your email address and password for us. Neighbours never see them.")}</p>
             </>
           )}
         </Row>

@@ -8,7 +8,7 @@
 | **SEV-2 (Service Outage / Channel Disruption)** | PostgreSQL unreachable (`503 /api/v1/health/ready`), Telegram/WhatsApp webhook failures, worker stopped (`worker_status != healthy`) | < 30 min |
 | **SEV-3 (Degraded AI / Notification Backlog)** | External LLM timeouts (manual category fallback active), notification retry queue growing (`failed_notifications_persisted > 0`) | < 2 hours |
 
-**Non-Negotiable Containment Rule:** Never relax `PolicyService` human-review gates, enable `AUTH_DEMO_ACCOUNTS_ENABLED` in production, or bypass webhook signature verification to mitigate an outage.
+**Non-Negotiable Containment Rule:** Never relax `PolicyService` human-review gates, enable `AUTH_DEV_LOGIN_ENABLED` outside development, or bypass webhook signature verification to mitigate an outage.
 
 ---
 

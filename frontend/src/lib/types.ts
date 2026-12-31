@@ -158,9 +158,6 @@ export interface CitizenArea {
 }
 
 export interface CitizenProfile {
-  signs_in_with: "phone" | "email" | "google";
-  phone: string | null;
-  email: string | null;
   area: CitizenArea | null;
 }
 

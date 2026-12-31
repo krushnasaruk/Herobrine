@@ -396,6 +396,9 @@ class ComplaintService:
         policy_jurisdiction: str | None = None
         policy_taluka: str | None = None
         admin_unit_id = payload.administrative_unit_id
+        place_unit_id = admin_unit_id
+        if self._routing_service is not None:
+            place_unit_id = await self._routing_service.place_for_officer(admin_unit_id, location)
         if admin_unit_id is not None:
             if self._routing_service is not None:
                 await self._routing_service.validate_active_unit(admin_unit_id)
@@ -416,7 +419,7 @@ class ComplaintService:
                     code="hierarchy_not_configured",
                 )
         elif self._routing_service is not None:
-            policy_taluka = await self._routing_service.infer_taluka(location)
+            _, policy_taluka = await self._routing_service.extract_policy_geography(place_unit_id)
 
         now = self._clock.now_utc()
         complaint_id = generate_complaint_id(issued_at=now)
@@ -545,7 +548,7 @@ class ComplaintService:
                 officer_result = None
                 if self._routing_service is not None:
                     officer_result = await self._routing_service.resolve_officer(
-                        administrative_unit_id=admin_unit_id,
+                        administrative_unit_id=place_unit_id,
                         assigned_office_id=resolved_office_id,
                         department_code=policy_dept,
                         sensitive=policy_sensitive,
@@ -573,6 +576,23 @@ class ComplaintService:
                         ),
                         policy_decision_id=decision.decision_id if decision else None,
                     )
+                    if officer_result is not None and chosen_officer:
+                        await self._audit_sink.record(
+                            AuditEntry(
+                                complaint_id=persisted.complaint_id,
+                                actor_type=ActorType.SYSTEM,
+                                actor_id="officer-routing",
+                                action="officer_chosen_by_area_and_department",
+                                timestamp=now,
+                                reason=officer_result.reason,
+                                request_id=request_id,
+                                metadata={
+                                    "officer_id": chosen_officer,
+                                    "department_code": policy_dept,
+                                    "place_confirmed": admin_unit_id is not None,
+                                },
+                            )
+                        )
                 if before_commit is not None:
                     await before_commit(persisted, decision)
             if (

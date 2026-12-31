@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.api.dependencies import get_firebase
 from app.core.config import Settings
 from app.core.security import ActorContext, create_signed_token
 from app.main import create_app
@@ -20,6 +22,8 @@ from app.realtime.broker import actor_can_receive_event
 from app.schemas.complaint import ComplaintCreateRequest
 from app.worker import run_worker_iteration
 from tests.conftest import FixedClock, make_test_container
+from tests.fake_firebase import FakeFirebase
+from tests.staff_tokens import staff_token
 
 
 def _sign_whatsapp(payload: dict[str, Any], secret: str) -> tuple[bytes, dict[str, str]]:
@@ -34,8 +38,7 @@ def _sign_whatsapp(payload: dict[str, Any], secret: str) -> tuple[bytes, dict[st
 def _phase8_settings() -> Settings:
     return Settings.for_testing(
         auth_signing_secret=SecretStr("phase8-integration-signing-secret-32chars-min"),
-        auth_demo_accounts_enabled=True,
-        auth_demo_password=SecretStr("dev-portal-pass"),
+        system_admin_username="root.admin",
         whatsapp_verify_token=SecretStr("wa-verify-secret"),
         whatsapp_app_secret=SecretStr("wa-app-secret"),
         whatsapp_webhook_signature_required=True,
@@ -60,20 +63,28 @@ def test_phase8_auth_login_and_citizen_ownership_protection() -> None:
     app = create_app(settings=settings, container=container)
 
     with TestClient(app) as client:
+        # Without Firebase nobody signs in
+        body = {"id_token": "x" * 30}
+        assert client.post("/api/v1/auth/firebase", json=body).status_code == 503
+        firebase = FakeFirebase()
+        app.dependency_overrides[get_firebase] = lambda: firebase
+        asyncio.run(firebase.set_staff_password("root.admin", "synthetic-admin-pass"))
+
         # Wrong password fails closed
         bad_login = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer", "password": "wrong"},
+            "/api/v1/auth/firebase",
+            json={"id_token": firebase.staff_token("root.admin", "wrong")},
         )
         assert bad_login.status_code == 401
 
-        # Configured dev staff login mints HS256 JWT
+        # The administrator of the settings gets a signed session
         ok_login = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer", "password": "dev-portal-pass"},
+            "/api/v1/auth/firebase",
+            json={"id_token": firebase.staff_token("root.admin", "synthetic-admin-pass")},
         )
         assert ok_login.status_code == 200
-        officer_token = ok_login.json()["access_token"]
+        assert ok_login.json()["role"] == "admin"
+        officer_token = staff_token(settings, Role.OFFICER)
         off_headers = {"Authorization": f"Bearer {officer_token}"}
 
         # Officer submits or creates complaints across departments
@@ -130,10 +141,7 @@ def test_phase8_auth_login_and_citizen_ownership_protection() -> None:
         )
 
         # Department-scoped officer (hostel) cannot inspect or mutate facilities complaint
-        hostel_off = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer_hostel", "password": "dev-portal-pass"},
-        ).json()["access_token"]
+        hostel_off = staff_token(settings, Role.OFFICER, "hostel")
         assert (
             client.get(
                 f"/api/v1/staff/complaints/{cid_alpha}",

@@ -2,62 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import ComplaintStatus
-
-
-def _normalize_phone(raw: str) -> str:
-    digits = re.sub(r"[\s-]", "", raw)
-    match = re.fullmatch(r"(?:\+?91|0)?([6-9][0-9]{9})", digits)
-    if match is None:
-        raise ValueError("Enter a 10-digit Indian mobile number.")
-    return f"+91{match.group(1)}"
-
-
-IndianMobile = Annotated[str, Field(max_length=24), AfterValidator(_normalize_phone)]
-
-
-def _normalize_email(raw: str) -> str:
-    email = raw.strip().lower()
-    if re.fullmatch(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+", email) is None:
-        raise ValueError("Enter a full email address, for example name@example.org.")
-    return email
-
-
-EmailAddress = Annotated[str, Field(max_length=254), AfterValidator(_normalize_email)]
-
-
-class CitizenLoginName(BaseModel):
-    """What a password account signs in with: a phone number or an email address."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    phone: IndianMobile | None = None
-    email: EmailAddress | None = None
-
-    @model_validator(mode="after")
-    def _exactly_one(self) -> Self:
-        if (self.phone is None) == (self.email is None):
-            raise ValueError("Give a phone number or an email address.")
-        return self
-
-
-class CitizenRegisterRequest(CitizenLoginName):
-    """New citizen account."""
-
-    password: str = Field(min_length=8, max_length=128)
-
-
-class CitizenLoginRequest(CitizenLoginName):
-    """Citizen sign-in."""
-
-    password: str = Field(min_length=1, max_length=128)
 
 
 class CitizenArea(BaseModel):
@@ -70,12 +21,10 @@ class CitizenArea(BaseModel):
 
 
 class CitizenProfileResponse(BaseModel):
-    """The caller's own account."""
+    """The caller's own account. The number is the ten digits given at sign-up."""
 
-    signs_in_with: Literal["phone", "email", "google"]
-    phone: str | None
-    email: str | None
     area: CitizenArea | None
+    phone: str | None
 
 
 class SetAreaRequest(BaseModel):
@@ -186,6 +135,7 @@ class OwnComplaintCommunityResponse(BaseModel):
     upvotes: int
     downvotes: int
     has_photo: bool
+    can_share: bool
     fix_yes: int
     fix_no: int
 

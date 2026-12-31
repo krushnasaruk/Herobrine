@@ -2,9 +2,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
 
 export interface SignInOptions {
-  google_client_id: string | null;
-  citizen_password: boolean;
-  staff_password: boolean;
+  accounts: boolean;
   developer: boolean;
 }
 

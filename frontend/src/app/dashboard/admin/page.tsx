@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Field, KpiRow, KpiSkeleton, ListSkeleton, Notice, SectionTitle } from "@/components/ui";
 import { RuntimePolicyAdmin } from "@/components/RuntimePolicyAdmin";
-import { StaffAssignmentsPanel } from "@/components/StaffAssignmentsPanel";
 import { WhatsAppSetup } from "@/components/WhatsAppSetup";
 import { CommunityModerationPanel } from "@/components/CommunityModerationPanel";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -365,8 +364,6 @@ export default function AdminConsolePage() {
               </div>
             )}
           </section>
-
-          {session && <StaffAssignmentsPanel token={session.accessToken} onUnauthorized={logout} />}
 
           {session && <WhatsAppSetup token={session.accessToken} onUnauthorized={logout} />}
 

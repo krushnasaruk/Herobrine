@@ -13,9 +13,9 @@ const SECTIONS: Array<{ id: string; title: string; points: string[] }> = [
     title: "What we store",
     points: [
       "Your complaint: the text, the place, the type of problem, and photos or voice notes you send.",
-      "How to reach you: the phone number or email address of your account, or your WhatsApp or Telegram ID. With Google sign-in we keep only the account number Google gives us, not your name or email.",
+      "How to reach you: your WhatsApp or Telegram ID. For an account, our database keeps the account number that Google Firebase gives us and, from the app, your mobile number. We use it to show you the complaints you made by phone call. We do not check that the number is yours.",
       "For a photo taken in the app: the position and time, so an officer can check it. The copy that others see has no hidden position data.",
-      "Your password only in a protected form that nobody can read.",
+      "Google Firebase keeps the email address or username and the password of your account, and your name when you use Google sign-in. We never see your password.",
     ],
   },
   {

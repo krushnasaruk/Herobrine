@@ -364,7 +364,7 @@ class _FixedStrip extends StatelessWidget {
   );
 }
 
-/// The week in one sentence. It stays in the app: the phone numbers are not verified.
+/// The week in one sentence. It stays in the app: the accounts are not verified.
 class _Week extends StatelessWidget {
   const _Week(this.area, this.summary);
 

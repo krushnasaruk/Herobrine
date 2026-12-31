@@ -52,6 +52,7 @@ from app.realtime.broker import RealtimeEventBroker
 from app.services.authorization_service import HierarchicalAuthorizationService
 from app.services.complaint_service import ComplaintService
 from app.services.complaint_workflow_service import ComplaintWorkflowService
+from app.services.firebase_identity import FirebaseIdentity
 from app.services.health_service import HealthService
 from app.services.master_data_service import MasterDataService
 from app.services.policy_service import PolicyService
@@ -73,6 +74,21 @@ def get_app_settings(
 ) -> Settings:
     """Provide active application Settings."""
     return container.settings
+
+
+def get_firebase(
+    request: Request, settings: Annotated[Settings, Depends(get_app_settings)]
+) -> FirebaseIdentity:
+    """Keep one client per app, so Google's public keys are fetched once and reused."""
+    if settings.firebase_service_account is None:
+        raise ServiceUnavailableError(
+            "Sign-in is not set up on this server.", code="sign_in_not_configured"
+        )
+    firebase = getattr(request.app.state, "firebase", None)
+    if not isinstance(firebase, FirebaseIdentity):
+        firebase = FirebaseIdentity(settings.firebase_service_account.get_secret_value())
+        request.app.state.firebase = firebase
+    return firebase
 
 
 def get_clock(

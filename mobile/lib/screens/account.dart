@@ -39,14 +39,12 @@ class AccountScreen extends StatelessWidget {
             children: [
               Column(
                 children: [
-                  _row(
-                    Glyph.phone,
-                    (profile?.phone ?? '').replaceFirstMapped(
-                      RegExp(r'^\+91(\d{5})(\d{5})$'),
-                      (m) => '+91 ${m[1]} ${m[2]}',
+                  if (profile?.phone case final phone?)
+                    _row(
+                      Glyph.phone,
+                      '+91 ${phone.substring(0, 5)} ${phone.substring(5)}',
+                      context.t('Mobile number'),
                     ),
-                    context.t('Phone number, only you see it'),
-                  ),
                   _row(
                     Glyph.eye,
                     languages[context.language]!,

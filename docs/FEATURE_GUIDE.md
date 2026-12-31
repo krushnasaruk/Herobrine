@@ -4,7 +4,7 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 
 | Owner | Feature | Works today |
 |---|---|---|
-| Krushna | [Accounts and sign-in](#1-accounts-and-sign-in-krushna) | Yes. The Google button needs a client ID |
+| Krushna | [Accounts and sign-in](#1-accounts-and-sign-in-krushna) | Yes |
 | Krushna | [Officer workspace](#officer-workspace) | Yes |
 | Krushna | [Features page](#2-features-page-krushna) | Yes |
 | Samy | [District view](#3-district-view-samy) | Yes |
@@ -13,7 +13,7 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 | Shivam | [Location checks](#6-location-checks-shivam) | Yes |
 | Shivam | [ER diagram and policies](#7-er-diagram-and-policies-shivam) | Yes |
 
-**Before the first start:** `alembic upgrade head` (migrations `0029` and `0030`), then `python scripts/seed_demo_staff.py` for the demo posts of the collector and the authority head. Without them citizen accounts fail.
+**Before the first start:** `alembic upgrade head` (up to `0035`), and set up [Firebase sign-in](FIREBASE_SIGN_IN.md) with `SYSTEM_ADMIN_USERNAME`. For made-up staff run `python scripts/seed_demo_staff.py`.
 
 ## 1. Accounts and sign-in (Krushna)
 
@@ -21,26 +21,26 @@ What was built on 30 December 2026, by owner: how to use it, the rules, the code
 
 | Tab | For | Ways in |
 |---|---|---|
-| Citizen | Reporting and following | Email address and password. Phone accounts of the app also work |
+| Citizen | Reporting and following | Email address and password, or Google. In the app: username and password |
 | Track a complaint | One report from WhatsApp, a call or Telegram | Complaint number and a code |
-| Staff | Staff | Choose role and department, then Google, the demo password, or an access token |
+| Staff | Staff | Username and password of the account that the level above made, or an access token |
 
 **Rules**
 
 - The page asks the server which ways work, and shows only those.
 - Staff pages always ask for sign-in. Before, developer mode silently opened them as a supervisor.
 - After sign-in you return to the page you wanted, only inside this website and only if your role fits.
-- Google is for staff. A person in `GOOGLE_STAFF_ACCOUNTS` gets their role, or any role with `all`. Everyone else is refused. We keep Google's account number, not the name or e-mail.
-- "Continue without a password" appears only with `AUTH_DEV_LOGIN_ENABLED=true`, never in staging or production.
+- Nobody registers as staff. Each level creates the accounts below it ([STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md)).
+- "View as" without a password appears only with `AUTH_DEV_LOGIN_ENABLED=true`, never in staging or production.
 
 | Part | Where |
 |---|---|
-| API | `GET /auth/options`, `GET /auth/departments`, `POST /auth/google`, `POST /auth/citizen/register`, `POST /auth/citizen/login` |
-| Backend | `api/v1/auth.py`, `services/google_identity.py` |
-| Website | `app/login/page.tsx`, `components/StaffSignIn.tsx`, `components/GoogleButton.tsx`, `lib/roles.ts` |
-| Tests | `test_google_identity.py`, `test_district_and_google_postgres.py`, `test_community_postgres.py`, `frontend/tests/roles.test.ts` |
+| API | `GET /auth/options`, `POST /auth/firebase`, `POST /auth/staff/password`, `/staff/accounts` |
+| Backend | `api/v1/auth.py`, `api/v1/staff_accounts.py`, `services/staff_accounts.py`, `services/firebase_identity.py` |
+| Website | `app/login/page.tsx`, `app/dashboard/accounts/page.tsx`, `components/StaffSignIn.tsx`, `lib/roles.ts` |
+| Tests | `test_staff_accounts_postgres.py`, `test_firebase_identity.py`, `test_district_and_google_postgres.py`, `test_community_postgres.py`, `frontend/tests/roles.test.ts` |
 
-**Missing:** no real Google account was tested yet ([GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md)). A forgotten password cannot be reset on the page; the team uses `scripts/reset_citizen_password.py`. Phone numbers and email addresses are not proven. An email account and a Google account with the same address stay separate. The app has phone sign-in only.
+**Missing:** the app has no Google button. Email addresses are not proven. See [FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md).
 
 ### Officer workspace
 

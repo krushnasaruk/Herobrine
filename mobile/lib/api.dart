@@ -21,7 +21,10 @@ class ApiException implements Exception {
   String toString() => '$status $code';
 }
 
-/// Talks to the TakrarSetu server.
+// Public: it names the Firebase project and gives no access to it. The website uses the same one.
+const _firebaseKey = 'AIzaSyDEsjQyMHpXb9Chg36H7BOBhA0bjVxTIlc';
+
+/// Talks to the TakrarSetu server, and to Firebase for passwords.
 class Api {
   Api(String baseUrl, [http.Client? client])
     : baseUrl = baseUrl.trim().replaceFirst(RegExp(r'/+$'), ''),
@@ -59,9 +62,16 @@ class Api {
   }) async {
     final sentToken = token;
     request.headers.addAll(authHeaders);
-    final http.Response response;
+    final response = await _reach(request, timeout);
+    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode < 300) return text.isEmpty ? null : jsonDecode(text);
+    if (response.statusCode == 401 && sentToken != null && sentToken == token) onExpired?.call();
+    throw _error(response.statusCode, text);
+  }
+
+  Future<http.Response> _reach(http.BaseRequest request, Duration timeout) async {
     try {
-      response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      return await _client.send(request).then(http.Response.fromStream).timeout(timeout);
     } on TimeoutException {
       throw ApiException.unreachable;
     } on IOException {
@@ -69,10 +79,58 @@ class Api {
     } on http.ClientException {
       throw ApiException.unreachable;
     }
-    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (response.statusCode < 300) return text.isEmpty ? null : jsonDecode(text);
-    if (response.statusCode == 401 && sentToken != null && sentToken == token) onExpired?.call();
-    throw _error(response.statusCode, text);
+  }
+
+  /// Checks a password at Firebase, or makes an account. Our server accepts the returned ID token.
+  Future<String> firebaseToken(String email, String password, {bool isNew = false}) async {
+    final answer = await _firebase(isNew ? 'signUp' : 'signInWithPassword', {
+      'email': email,
+      'password': password,
+      'returnSecureToken': true,
+    });
+    return answer['idToken'] as String;
+  }
+
+  /// Firebase does not say whether the address has an account.
+  Future<void> sendResetLink(String email) =>
+      _firebase('sendOobCode', {'requestType': 'PASSWORD_RESET', 'email': email});
+
+  Future<Map<String, dynamic>> _firebase(String action, Map<String, Object> body) async {
+    // Not through [send]: our own token must not go to another service.
+    final response = await _reach(
+      http.Request(
+          'POST',
+          Uri.https('identitytoolkit.googleapis.com', '/v1/accounts:$action', {
+            'key': _firebaseKey,
+          }),
+        )
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode(body),
+      const Duration(seconds: 20),
+    );
+    final Object? answer;
+    try {
+      answer = jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
+    } on FormatException {
+      throw _error(500, '');
+    }
+    if (response.statusCode < 300) return answer as Map<String, dynamic>;
+    final reason = answer is Map && answer['error'] is Map ? '${answer['error']['message']}' : '';
+    throw switch (reason.split(' ').first) {
+      'EMAIL_EXISTS' => const ApiException(
+        409,
+        'username_taken',
+        'This username is taken. Sign in or choose another.',
+      ),
+      'INVALID_LOGIN_CREDENTIALS' || 'INVALID_PASSWORD' || 'EMAIL_NOT_FOUND' || 'INVALID_EMAIL' =>
+        const ApiException(401, 'invalid_credentials', 'The username or password is wrong.'),
+      'TOO_MANY_ATTEMPTS_TRY_LATER' => const ApiException(
+        429,
+        'too_many_attempts',
+        'Too many wrong tries. Wait a few minutes.',
+      ),
+      _ => _error(500, ''),
+    };
   }
 
   ApiException _error(int status, String text) {

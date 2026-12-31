@@ -32,6 +32,7 @@ from app.models.enums import (
     NotificationChannel,
     NotificationDeliveryStatus,
     NotificationEventType,
+    Role,
     UrgencyLevel,
 )
 from app.models.historical import HistoricalCaseRecord, ResolutionStatus
@@ -40,6 +41,7 @@ from app.schemas.complaint import ComplaintCreateRequest
 from app.schemas.historical import HistoricalImportRequest
 from app.schemas.master_data import MasterDataImportRequest
 from app.worker import run_worker_iteration
+from tests.staff_tokens import staff_token
 
 pytestmark = pytest.mark.integration
 
@@ -113,8 +115,6 @@ async def pg_phase9_settings(pg_phase9_uri: str) -> AsyncIterator[Settings]:
         database_pool_size=5,
         database_max_overflow=5,
         auth_signing_secret=SecretStr("phase9-acceptance-postgres-signing-secret-min-32"),
-        auth_demo_accounts_enabled=True,
-        auth_demo_password=SecretStr("phase9-staff-pass"),
         telegram_webhook_secret=SecretStr("tg-phase9-accept-secret-012345"),
         whatsapp_verify_token=SecretStr("wa-phase9-verify"),
         whatsapp_app_secret=SecretStr("wa-phase9-app-secret"),
@@ -305,22 +305,10 @@ async def test_phase9_ten_scenario_acceptance_on_postgres(
         return str(sess.json()["access_token"])
 
     with TestClient(app) as client:
-        off_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer", "password": "phase9-staff-pass"},
-        ).json()["access_token"]
-        off_hostel_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "officer_hostel", "password": "phase9-staff-pass"},
-        ).json()["access_token"]
-        sup_hostel_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "supervisor_hostel", "password": "phase9-staff-pass"},
-        ).json()["access_token"]
-        sup_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "supervisor", "password": "phase9-staff-pass"},
-        ).json()["access_token"]
+        off_tok = staff_token(pg_phase9_settings, Role.OFFICER)
+        off_hostel_tok = staff_token(pg_phase9_settings, Role.OFFICER, "hostel")
+        sup_hostel_tok = staff_token(pg_phase9_settings, Role.SUPERVISOR, "hostel")
+        sup_tok = staff_token(pg_phase9_settings, Role.SUPERVISOR)
         off_h = {"Authorization": f"Bearer {off_tok}"}
         off_hostel_h = {"Authorization": f"Bearer {off_hostel_tok}"}
         sup_hostel_h = {"Authorization": f"Bearer {sup_hostel_tok}"}

@@ -15,7 +15,7 @@ For a fresh coding session, start at [implementation/START_HERE.md](implementati
 | [SECURITY.md](SECURITY.md) | Access, privacy, responsible AI, known gaps |
 | [COMMUNITY.md](COMMUNITY.md) | Citizen app, area feed, votes, photos and their limits |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Settings, data loading, chat channels, hosting, CI |
-| [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md), [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) | Accounts the owner must make |
+| [FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md), [STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md), [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) | Sign-in; staff accounts; Meta setup |
 | [APP_MARKETING.md](APP_MARKETING.md) | App texts, test APK |
 | [FEATURE_GUIDE.md](FEATURE_GUIDE.md), [DEMO_GUIDE.md](DEMO_GUIDE.md) | Newest features; judges' demo |
 | [Baseline](PS_EXTENSIONS_AUDIT_BASELINE.md), [compliance](PS_EXTENSIONS_FINAL_COMPLIANCE.md) | Audit before and after |

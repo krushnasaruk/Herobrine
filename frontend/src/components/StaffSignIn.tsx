@@ -1,24 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { GoogleButton } from "@/components/GoogleButton";
-import { MasterSelect } from "@/components/MasterSelect";
+import React, { useState } from "react";
 import { Field, Notice } from "@/components/ui";
-import { apiFetch } from "@/lib/api";
-import { isSenior, ROLE_LABEL, STAFF_ROLES } from "@/lib/roles";
+import { staffToken } from "@/lib/firebase";
+import { ROLE_LABEL, STAFF_ROLES } from "@/lib/roles";
 import type { SignInOptions } from "@/lib/signInOptions";
 
-type StaffRole = (typeof STAFF_ROLES)[number];
-
-const WORK: Record<StaffRole, string> = {
-  officer: "Solves the complaints of one department.",
-  supervisor: "Checks the fixes and takes the cases that officers raise.",
-  authority_head: "Follows all departments of an area and gives instructions.",
-  collector: "Sees the whole district and gives instructions.",
-  admin: "Sees every department and manages the settings.",
-};
-
-/** Staff choose their role first. The server checks that the person may have it. */
+/** Staff use the account that the level above made for them. */
 export function StaffSignIn({
   options,
   loading,
@@ -27,113 +15,139 @@ export function StaffSignIn({
 }: {
   options: SignInOptions;
   loading: boolean;
-  signIn: (path: string, body: Record<string, string>) => Promise<void>;
+  /** Returns the error code when the server refuses. */
+  signIn: (path: string, prepare: () => Promise<Record<string, string>>) => Promise<string | null>;
   onToken: () => void;
 }) {
-  const [role, setRole] = useState<StaffRole>("officer");
-  const [department, setDepartment] = useState("");
-  const [departments, setDepartments] = useState<Array<[string, string]>>([]);
-  const [listFailed, setListFailed] = useState(false);
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [own, setOwn] = useState("");
+  const [repeated, setRepeated] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [role, setRole] = useState<(typeof STAFF_ROLES)[number]>("officer");
 
-  useEffect(() => {
-    let active = true;
-    apiFetch<Array<{ department_code: string; department_name: string }>>("/auth/departments")
-      .then((items) => active && setDepartments(items.map((d) => [d.department_code, d.department_name])))
-      .catch(() => active && setListFailed(true));
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const hasDepartment = role === "officer" || role === "supervisor";
-  const ready = role !== "officer" || department !== "";
-  const post: Record<string, string> = { role };
-  if (hasDepartment && department) post.department_code = department;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = async () => ({ id_token: await staffToken(username, password) });
+    if (!choosing) {
+      setChoosing((await signIn("/auth/firebase", token)) === "password_change_required");
+      return;
+    }
+    const wrong =
+      own !== repeated
+        ? "The two passwords are not the same."
+        : own === password
+          ? "Choose a password that differs from the one you were given."
+          : null;
+    setProblem(wrong);
+    if (!wrong) await signIn("/auth/staff/password", async () => ({ ...(await token()), new_password: own }));
+  };
 
   return (
     <div className="space-y-6">
-      <Field id="staffRole" label="Your role" hint={WORK[role]}>
-        <select
-          id="staffRole"
-          value={role}
-          onChange={(e) => setRole(e.target.value as StaffRole)}
-          className="input"
-        >
-          {STAFF_ROLES.map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABEL[r]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {hasDepartment && (
-        <Field id="staffDepartment" label={role === "officer" ? "Department" : "Department (optional)"}>
-          <MasterSelect
-            id="staffDepartment"
-            empty={role === "officer" ? "Choose your department" : "All departments"}
-            options={departments}
-            value={department}
-            onChange={setDepartment}
-          />
-        </Field>
-      )}
-      {isSenior(role) && (
-        <p className="text-[14px] leading-6 text-iron">You see the cases of the area that you are posted to.</p>
-      )}
-      {listFailed && <Notice tone="error">We could not load the departments. Please reload this page.</Notice>}
-
-      {options.google_client_id &&
-        (ready ? (
-          <GoogleButton
-            clientId={options.google_client_id}
-            onCredential={(credential) => void signIn("/auth/google", { credential, ...post })}
-          />
-        ) : (
-          <p className="text-[15px] text-iron">Choose your department to sign in.</p>
-        ))}
-
-      {options.staff_password && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const { role: username, ...rest } = post;
-            void signIn("/auth/login", { username, password, ...rest });
-          }}
-          className="space-y-6 border-t border-brand-100 pt-6"
-        >
-          <Field id="password" label="Staff password">
-            <input
-              id="password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="input"
-            />
-          </Field>
-          <button type="submit" disabled={loading || !ready} className="btn btn-primary">
-            {loading ? "Please wait" : "Sign in"}
+      {options.accounts && (
+        <form onSubmit={(e) => void submit(e)} className="space-y-6">
+          {choosing ? (
+            <>
+              <div>
+                <h2 className="text-[20px] leading-7 font-semibold tracking-[-0.02em]">Choose your own password</h2>
+                <p className="mt-1 text-[15px] leading-6 text-iron">
+                  You signed in with a temporary password. Only you should know the new one.
+                </p>
+              </div>
+              {problem && <Notice tone="error">{problem}</Notice>}
+              <Field id="ownPassword" label="New password" hint="At least 8 characters">
+                <input
+                  id="ownPassword"
+                  type="password"
+                  required
+                  autoFocus
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  value={own}
+                  onChange={(e) => setOwn(e.target.value)}
+                  className="input"
+                />
+              </Field>
+              <Field id="repeatPassword" label="New password again">
+                <input
+                  id="repeatPassword"
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="new-password"
+                  value={repeated}
+                  onChange={(e) => setRepeated(e.target.value)}
+                  className="input"
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field id="staffUsername" label="Username" hint="The person one level above you creates your account.">
+                <input
+                  id="staffUsername"
+                  required
+                  maxLength={64}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="input"
+                />
+              </Field>
+              <Field id="staffPassword" label="Password">
+                <input
+                  id="staffPassword"
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input"
+                />
+              </Field>
+            </>
+          )}
+          <button type="submit" disabled={loading} className="btn btn-primary">
+            {loading ? "Please wait" : choosing ? "Save and sign in" : "Sign in"}
           </button>
         </form>
       )}
 
-      <div className="flex flex-wrap gap-x-7 gap-y-1 text-[15px]">
-        {options.developer && (
+      {options.developer && (
+        <div className="space-y-4 border-t border-brand-100 pt-6">
+          <Field id="viewAs" label="View as" hint="Local development only, without a password">
+            <select
+              id="viewAs"
+              value={role}
+              onChange={(e) => setRole(e.target.value as typeof role)}
+              className="input"
+            >
+              {STAFF_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_LABEL[r]}
+                </option>
+              ))}
+            </select>
+          </Field>
           <button
             type="button"
-            disabled={loading || !ready}
-            onClick={() => void signIn("/auth/prototype-context", post)}
-            className="text-link min-h-11 cursor-pointer font-medium disabled:cursor-default disabled:opacity-50"
+            disabled={loading}
+            onClick={() => void signIn("/auth/prototype-context", async () => ({ role }))}
+            className="btn btn-ghost"
           >
-            Continue without a password (local development only)
+            Continue without a password
           </button>
-        )}
-        <button type="button" onClick={onToken} className="text-link min-h-11 cursor-pointer font-medium">
-          Use an access token
-        </button>
-      </div>
+        </div>
+      )}
+      <button type="button" onClick={onToken} className="text-link min-h-11 cursor-pointer text-[15px] font-medium">
+        Use an access token
+      </button>
     </div>
   );
 }

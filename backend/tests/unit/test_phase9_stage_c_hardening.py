@@ -66,7 +66,6 @@ pytestmark = pytest.mark.unit
 def _stage_c_settings(**overrides: object) -> Settings:
     defaults: dict[str, object] = {
         "auth_signing_secret": SecretStr("phase9-stage-c-secret-key-min-32-chars!!"),
-        "auth_demo_accounts_enabled": False,
         "telegram_webhook_secret": SecretStr("tg-sec-stage-c-0123456789abcdef"),
         "whatsapp_verify_token": SecretStr("wa-verify-stage-c"),
         "whatsapp_app_secret": SecretStr("wa-app-secret-stage-c"),

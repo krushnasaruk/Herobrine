@@ -11,7 +11,8 @@
 - Technical identifiers keep `hackfusion`. Complaint IDs keep `HF-`.
 - All pages share the landing page design ([docs/UI-UX.md](docs/UI-UX.md)).
 - Citizen app (`mobile/`): public posts and photos follow [docs/COMMUNITY.md](docs/COMMUNITY.md). Photos come from the app's camera only; only officers see the place.
-- Applied migrations are never edited. `0024` and `0025` join two lines.
+- Applied migrations are never edited.
+- Sign-in: [Firebase](docs/FIREBASE_SIGN_IN.md). Staff: [accounts from the level above](docs/STAFF_ACCOUNTS.md).
 - Hosting: database on Supabase, FastAPI and worker on Cloudflare Containers, Next.js on Cloudflare Workers.
 
 ## Constraints
@@ -22,7 +23,6 @@
 
 ## Traps
 
-- Mock AI matches keywords.
 - Supabase allows 15 connections for all programs together; API 7, worker 3, bot 3.
 - Run `alembic upgrade head` before starting new code on any database.
 - e5 cannot separate two similar problems in one locality; no threshold fixes this, so an officer confirms.

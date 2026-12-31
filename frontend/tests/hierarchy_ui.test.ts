@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { CITIZEN_TEXT } from "../src/lib/citizenText.ts";
-import { homeFor, isSenior } from "../src/lib/roles.ts";
+import { homeFor, isSenior, STAFF_ROLES } from "../src/lib/roles.ts";
+import { placesFor, worksForChoices, type AreaChoice, type StaffAccounts } from "../src/lib/staffAccounts.ts";
 
 const src = join(import.meta.dirname, "..", "src");
 
@@ -40,4 +41,54 @@ test("completion photo and citizen confirmation labels have EN/MR/HI translation
     assert.ok(entry?.mr, `${label} missing Marathi`);
     assert.ok(entry?.hi, `${label} missing Hindi`);
   }
+});
+
+test("staff accounts are open to every level that has one below it", () => {
+  const appShell = readFileSync(join(src, "components", "AppShell.tsx"), "utf8");
+  const nav = (name: string) => appShell.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`))?.[1] ?? "";
+  for (const name of ["ADMIN_NAV", "SENIOR_NAV", "SUPERVISOR_NAV"]) assert.match(nav(name), /ACCOUNTS/, name);
+  assert.doesNotMatch(nav("OFFICER_NAV"), /ACCOUNTS/);
+});
+
+test("the prototype list offers the five levels and no department", () => {
+  assert.deepEqual([...STAFF_ROLES], ["officer", "supervisor", "authority_head", "collector", "admin"]);
+  for (const file of ["AppShell.tsx", "StaffSignIn.tsx"]) {
+    const code = readFileSync(join(src, "components", file), "utf8");
+    assert.match(code, /STAFF_ROLES\.map/, file);
+    assert.doesNotMatch(code, /Dept|department_code: value/, file);
+  }
+});
+
+test("an officer's place depends on who they work for and on the chosen taluka or town", () => {
+  const area = (unit_id: string, unit_type: string, parent_id: string): AreaChoice => ({
+    unit_id,
+    name: unit_id,
+    unit_type,
+    parent_id,
+    roles: unit_type === "taluka" ? ["local_supervisor"] : ["local_officer"],
+  });
+  const areas = [
+    area("loha", "taluka", "district"),
+    area("gp", "gram_panchayat", "loha"),
+    area("village", "village", "gp"),
+    area("other", "village", "umri"),
+    area("town", "urban_local_body", "district"),
+    area("zone", "municipal_zone", "town"),
+    area("ward", "ward", "zone"),
+  ];
+  const ids = (list: AreaChoice[]) => list.map((item) => item.unit_id);
+  assert.deepEqual(ids(placesFor(areas, "local_officer", "gram_panchayat", "loha")), ["gp", "village"]);
+  assert.deepEqual(ids(placesFor(areas, "local_officer", "municipal", "town")), ["zone", "ward"]);
+  assert.deepEqual(ids(placesFor(areas, "local_supervisor")), ["loha"]);
+
+  const data = (list: AreaChoice[]): StaffAccounts => ({ roles: ["local_officer"], areas: list, parents: [], accounts: [] });
+  assert.deepEqual(worksForChoices(data(areas)), ["gram_panchayat", "municipal"]);
+  assert.deepEqual(worksForChoices(data(areas.slice(5))), ["municipal"]);
+  assert.deepEqual(
+    worksForChoices({
+      ...data([]),
+      parents: [{ unit_id: "loha", name: "Loha", unit_type: "taluka", adds: "gram_panchayat" }],
+    }),
+    ["gram_panchayat"],
+  );
 });

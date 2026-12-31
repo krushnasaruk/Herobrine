@@ -10,9 +10,10 @@ import type { CitizenProfile } from "@/lib/types";
 interface Unit {
   id: string;
   name: string;
+  unit_type: string;
 }
 
-/** Choose the village, town or taluka whose shared complaints are shown. */
+/** Choose the place whose shared complaints are shown and whose officers get the reports. */
 export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenProfile) => void; onCancel?: () => void }) {
   const { session, logout } = useAuth();
   const { t } = useCitizenLanguage();
@@ -27,10 +28,19 @@ export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenPr
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    const query = taluka ? `unit_type=village&parent_id=${taluka}` : "unit_type=taluka";
-    apiFetch<{ items: Unit[] }>(`/hierarchy/units?${query}`, { token, signal: controller.signal, onUnauthorized: logout })
-      .then(({ items }) => {
-        const sorted = items.sort((a, b) => a.name.localeCompare(b.name));
+    // Municipal bodies sit beside the talukas. Below them are zones and wards instead of villages.
+    const queries = taluka ? [`parent_id=${taluka}`] : ["unit_type=taluka", "unit_type=urban_local_body"];
+    Promise.all(
+      queries.map((query) =>
+        apiFetch<{ items: Unit[] }>(`/hierarchy/units?${query}`, {
+          token,
+          signal: controller.signal,
+          onUnauthorized: logout,
+        }),
+      ),
+    )
+      .then((lists) => {
+        const sorted = lists.flatMap((list) => list.items).sort((a, b) => a.name.localeCompare(b.name));
         if (taluka) setVillages(sorted);
         else setTalukas(sorted);
         setError(null);
@@ -60,13 +70,14 @@ export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenPr
     }
   };
 
+  const chosenTaluka = talukas?.find((unit) => unit.id === taluka);
   const shortName = (name: string) => name.replace(/ Taluka$/, "");
 
   return (
     <form onSubmit={save} className="max-w-[560px] space-y-5">
       {error && <Notice tone="error">{t(error)}</Notice>}
       <label className="block text-[14px] font-medium">
-        {t("Taluka")}
+        {t("Taluka or municipal body")}
         <select
           className="input mt-1.5"
           required
@@ -79,7 +90,7 @@ export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenPr
           }}
         >
           <option value="" disabled>
-            {t("Choose your taluka")}
+            {t("Choose")}
           </option>
           {talukas?.map((unit) => (
             <option key={unit.id} value={unit.id}>
@@ -90,7 +101,7 @@ export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenPr
       </label>
       {taluka && (
         <label className="block text-[14px] font-medium">
-          {t("Village or town")}
+          {t("Village, town or ward")}
           <select
             className="input mt-1.5"
             required
@@ -107,11 +118,13 @@ export function AreaPicker({ onSaved, onCancel }: { onSaved: (profile: CitizenPr
               </option>
             ))}
             <option value={taluka}>
-              {t("All of {} taluka", shortName(talukas?.find((unit) => unit.id === taluka)?.name ?? ""))}
+              {chosenTaluka?.unit_type === "taluka"
+                ? t("All of {} taluka", shortName(chosenTaluka.name))
+                : t("All of {}", chosenTaluka?.name ?? "")}
             </option>
           </select>
           <span className="mt-1.5 block font-normal text-iron">
-            {t("Choose the whole taluka if your village is not listed.")}
+            {t("Choose the whole area if your place is not listed.")}
           </span>
         </label>
       )}
