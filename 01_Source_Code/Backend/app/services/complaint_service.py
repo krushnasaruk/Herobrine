@@ -277,6 +277,12 @@ class ComplaintService:
             )
         return cleaned
 
+    async def names_no_area(self, location: str) -> bool:
+        """Say whether the place names no taluka, town or village we know."""
+        return self._routing_service is not None and await self._routing_service.names_no_area(
+            location
+        )
+
     def validate_location(self, raw_text: str) -> str:
         """Validate location string and strip surrounding whitespace."""
         cleaned = raw_text.strip()

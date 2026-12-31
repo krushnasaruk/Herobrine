@@ -22,7 +22,7 @@ from app.ai.models import AIExecutionStatus, AITriageResult
 from app.ai.prompts.clarification import build_clarification_question
 from app.ai.providers.mock import detect_language_heuristic
 from app.ai.services.ai_triage_service import AITriageService
-from app.channels.intake_service import UnifiedChannelIntakeService
+from app.channels.intake_service import TALUKA_FIELD, UnifiedChannelIntakeService
 from app.channels.telegram.conversation import (
     ACTIVE_DRAFT_STATES,
     ConversationSession,
@@ -797,7 +797,11 @@ class TelegramUpdateHandler:
             prompt_map = {
                 ConversationState.DESCRIPTION: description_prompt(chosen),
                 ConversationState.CATEGORY: category_prompt(chosen),
-                ConversationState.LOCATION: location_prompt(chosen),
+                ConversationState.LOCATION: (
+                    build_clarification_question(field=TALUKA_FIELD, language=chosen)
+                    if updated.pending_clarification_field == TALUKA_FIELD
+                    else location_prompt(chosen)
+                ),
                 ConversationState.URGENCY: urgency_prompt(chosen),
             }
             next_prompt = prompt_map.get(updated.state)
@@ -1309,8 +1313,15 @@ class TelegramUpdateHandler:
                 ),
             )
 
+        adds_taluka = (
+            session.location is not None and session.pending_clarification_field == TALUKA_FIELD
+        )
         try:
-            cleaned = self._complaint_service.validate_location(event.text or "")
+            cleaned = (
+                self._intake_service.add_taluka(session.location, event.text or "")
+                if session.location is not None and adds_taluka
+                else self._complaint_service.validate_location(event.text or "")
+            )
         except ValidationAppError as exc:
             return (
                 OutgoingTelegramAction(
@@ -1325,7 +1336,9 @@ class TelegramUpdateHandler:
             )
 
         now = self._clock.now_utc()
-        if (session.return_to_confirmation and session.is_ready_for_confirmation()) or (
+        if (
+            (session.return_to_confirmation or adds_taluka) and session.is_ready_for_confirmation()
+        ) or (
             session.intake_mode == "ai"
             and session.language is not None
             and session.description is not None
@@ -1340,8 +1353,11 @@ class TelegramUpdateHandler:
                     "location": cleaned,
                     # A summary written for another place must not stay on the complaint.
                     "ai_summary": (
-                        session.ai_summary if session.location in {None, cleaned} else None
+                        session.ai_summary
+                        if adds_taluka or session.location in {None, cleaned}
+                        else None
                     ),
+                    "pending_clarification_field": None,
                     "return_to_confirmation": False,
                     "updated_at": now,
                 }
@@ -1569,14 +1585,37 @@ class TelegramUpdateHandler:
         *,
         callback_answer: str | None = None,
     ) -> tuple[OutgoingTelegramAction, ...]:
-        """Show the finished draft and ask for proof unless a photo or video is already there."""
+        """Show the finished draft and ask for proof unless a photo or video is already there.
+
+        A place that names no area we know is asked about once before that.
+        """
+        lang = session.language or Language.EN
+        if session.location is not None and await self._intake_service.needs_taluka(
+            session.location, session.asked_fields
+        ):
+            assert_valid_transition(session.state, ConversationState.LOCATION)
+            await self._store.save(
+                session.model_copy(
+                    update={
+                        "state": ConversationState.LOCATION,
+                        "pending_clarification_field": TALUKA_FIELD,
+                        "asked_fields": (*session.asked_fields, TALUKA_FIELD),
+                    }
+                )
+            )
+            return (
+                OutgoingTelegramAction(
+                    chat_id=event.chat_id,
+                    text=build_clarification_question(field=TALUKA_FIELD, language=lang),
+                    callback_answer_text=callback_answer,
+                ),
+            )
         review = self._build_review_action(event.chat_id, session, callback_answer=callback_answer)
         has_picture = any(
             proof.startswith(("Photo:", "Video:")) for proof in session.staged_proof_summaries
         )
         if self._proof_service is None or has_picture:
             return (review,)
-        lang = session.language or Language.EN
         return (
             review,
             OutgoingTelegramAction(
@@ -1994,7 +2033,10 @@ class TelegramUpdateHandler:
     @staticmethod
     def _open_question(session: ConversationSession, lang: Language) -> str | None:
         """Repeat what the citizen was being asked; None once the draft is ready to send."""
-        if session.state == ConversationState.CLARIFICATION:
+        if (
+            session.state == ConversationState.CLARIFICATION
+            or session.pending_clarification_field == TALUKA_FIELD
+        ):
             return build_clarification_question(
                 field=session.pending_clarification_field or "description", language=lang
             )

@@ -6,7 +6,7 @@ Details: [HANDOFF.md](implementation/HANDOFF.md), [STATUS.md](implementation/STA
 
 ## Objective
 
-Run the six-agent workflow on one shared model for Telegram and the web, with extensions, citizen app and phone channel.
+Run the six-agent workflow on one shared model for all channels.
 
 ## Completed
 
@@ -20,6 +20,7 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - **Audit fixes**: status locking, department scope, sends, worker.
 - [Web design tokens](DESIGN-TOKENS.md).
 - **Web**: citizen dashboard; officer workspace with proof, transfers, solved messages.
+- **Places**: talukas and stored villages recognised in Hindi and Marathi; unknown place: taluka asked once.
 - **Hierarchy** ([demo](DEMO_GUIDE.md)): postings, team page per level, human help queue, collector sign-off. Admin cannot act on cases.
 - **Currently filing** (admin, collector): live agent checks.
 - **Collector pages**: critical matters, taluka map. Audit has example data only.
@@ -38,11 +39,11 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 - Photos do not affect the pre-submission duplicate check.
 - Department webhooks are simulated. Real Telegram bot: webhook set on the demo server; voice and closing untested.
 - Marathi and Hindi speech is not verified.
-- Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
+- Sarvam agent: not deployed, no phone number. Marathi passed by voice, others by text. Its prompt must speak each `reply`.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
 - The SLA backlog feature is always 0.
-- A repair counts for hotspots only after every linked citizen confirms it. Differently worded places are not joined.
+- A repair counts for hotspots only after every linked citizen confirms it.
 - Not run: Twilio calls, live WhatsApp, app on phone. Demo: `https://takrarsetu-web.pranavms09.workers.dev`, API on temporary AWS server `https://16-112-79-200.sslip.io`.
 
 ## Next

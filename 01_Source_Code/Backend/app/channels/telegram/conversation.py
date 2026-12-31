@@ -91,6 +91,8 @@ ALLOWED_TRANSITIONS: dict[ConversationState, frozenset[ConversationState]] = {
     ),
     ConversationState.LOCATION: frozenset(
         {
+            # The place is known, but its taluka is still asked.
+            ConversationState.LOCATION,
             ConversationState.URGENCY,
             ConversationState.CONFIRMATION,
             ConversationState.CANCELLED,

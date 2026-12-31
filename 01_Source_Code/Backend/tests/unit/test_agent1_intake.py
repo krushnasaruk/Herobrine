@@ -26,11 +26,11 @@ from app.channels.telegram.handlers import (
 from app.channels.telegram.messages import triage_working_message
 from app.core.config import Settings
 from app.core.errors import ServiceUnavailableError, ValidationAppError
-from app.core.security import create_signed_token
+from app.core.security import ActorContext, create_signed_token
 from app.main import create_app
-from app.models.enums import Channel, Language, Role, WebhookProcessingStatus
+from app.models.enums import Channel, Language, Role, UrgencyLevel, WebhookProcessingStatus
 from app.models.phase8 import WebhookEventRecord
-from tests.official_seed import seed_official
+from tests.official_seed import seed_official, seed_talukas
 
 pytestmark = pytest.mark.unit
 
@@ -437,6 +437,105 @@ async def test_web_chat_asks_for_missing_details_and_never_invents_them(
 
         filed = _chat(client, "web-gap-1", action="confirm")
         assert filed["complaint_id"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "place", "area"),
+    [
+        ("भोकरमध्ये", "शिवाजी चौक, भोकरमध्ये", "Bhokar, Nanded"),
+        ("माहीत नाही", "शिवाजी चौक, माहीत नाही", None),
+    ],
+)
+async def test_unknown_place_asks_the_taluka_once(
+    monkeypatch: pytest.MonkeyPatch, answer: str, place: str, area: str | None
+) -> None:
+    container = await _container()
+    await seed_talukas(container, "Bhokar", "Loha")
+
+    async def down(**_: Any) -> Any:
+        raise AIProviderUnavailableError("offline", code="ai_provider_unavailable")
+
+    monkeypatch.setattr(container.ai_provider, "generate_structured", down)
+    with TestClient(create_app(settings=container.settings, container=container)) as client:
+        _chat(client, "web-taluka-1", GARBAGE_MR)
+        _chat(client, "web-taluka-1", "c006")
+        asked = _chat(client, "web-taluka-1", "शिवाजी चौक")
+        assert asked["state"] == "location"
+        assert "तालुक्यात" in asked["reply"]
+        assert asked["draft"]["location"] == "शिवाजी चौक"
+        ready = _chat(client, "web-taluka-1", answer)
+        assert ready["requires_confirmation"] is True
+        assert ready["draft"]["location"] == place
+        filed = _chat(client, "web-taluka-1", action="confirm")
+
+    admin = ActorContext(actor_id="ADM-1", role=Role.ADMIN)
+    detail = await container.complaint_workflow_service.get_staff_complaint_detail(
+        admin, filed["complaint_id"], include_rag=False
+    )
+    assert detail.area_name == area
+    assert detail.policy_decisions[0].taluka == ("Bhokar" if area else None)
+    # Words are not proof of the place, so they never become the stored area.
+    assert detail.record.administrative_unit_id is None
+
+
+async def test_a_phone_agent_may_confirm_without_answering_the_taluka(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = await _container()
+    await seed_talukas(container, "Bhokar")
+
+    async def down(**_: Any) -> Any:
+        raise AIProviderUnavailableError("offline", code="ai_provider_unavailable")
+
+    monkeypatch.setattr(container.ai_provider, "generate_structured", down)
+    with TestClient(create_app(settings=container.settings, container=container)) as client:
+        _chat(client, "web-taluka-2", GARBAGE_MR)
+        _chat(client, "web-taluka-2", "c006")
+        assert _chat(client, "web-taluka-2", "शिवाजी चौक")["state"] == "location"
+        assert _chat(client, "web-taluka-2", action="confirm")["complaint_id"]
+
+
+@pytest.mark.parametrize("use_ai", [True, False])
+async def test_telegram_asks_the_taluka_once_and_then_shows_the_draft(use_ai: bool) -> None:
+    container = await _container()
+    await seed_talukas(container, "Bhokar", "Nanded")
+    now = datetime.now(UTC)
+    await container.conversation_store.save(
+        ConversationSession(
+            user_key="1",
+            state=ConversationState.LOCATION,
+            intake_mode="ai" if use_ai else "manual",
+            language=Language.MR,
+            description=GARBAGE_MR,
+            category_code="c006",
+            category_label="Garbage",
+            urgency=UrgencyLevel.NORMAL if use_ai else None,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    handle = container.telegram_handler.handle_event
+    asked = await handle(_event("1", "शिवाजी चौक"))
+    if not use_ai:
+        asked = await handle(_event("1", cb="urg:normal"))
+    assert "तालुक्यात" in asked[0].text
+    review = await handle(_event("1", "भोकर"))
+    session = await container.conversation_store.get("1")
+    assert session is not None
+    assert session.state == ConversationState.CONFIRMATION
+    assert session.location == "शिवाजी चौक, भोकर"
+    assert session.pending_clarification_field is None
+    assert "शिवाजी चौक, भोकर" in review[0].text
+
+
+async def test_a_known_place_is_never_asked_for_its_taluka() -> None:
+    container = await _container()
+    await seed_talukas(container, "Bhokar")
+    text = "Streetlight broken near Shivaji Chowk, Bhokar for two days"
+    review = await container.telegram_handler.handle_event(_event("1", text))
+    session = await container.conversation_store.get("1")
+    assert session is not None and session.state == ConversationState.CONFIRMATION
+    assert text in review[0].text
 
 
 WEB_SECRET = "web-chat-test-secret-with-32-characters!"

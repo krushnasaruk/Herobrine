@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from app.api.container import ServiceContainer
 from app.master_data.official_dataset import (
@@ -10,6 +12,7 @@ from app.master_data.official_dataset import (
     convert_departments,
     convert_history,
 )
+from app.models.hierarchy import AdministrativeUnitRecord, AdministrativeUnitType
 from app.schemas.historical import HistoricalImportRequest
 from app.schemas.master_data import MasterDataImportRequest
 
@@ -43,3 +46,28 @@ async def seed_official(
             actor_id="test-admin",
         )
         assert imported.valid, imported.errors[:3]
+
+
+async def seed_talukas(container: ServiceContainer, *names: str) -> None:
+    """Store Nanded district with these talukas, without any other spelling of their names."""
+    now = datetime.now(UTC)
+
+    def unit(code: str, name: str, kind: AdministrativeUnitType) -> AdministrativeUnitRecord:
+        return AdministrativeUnitRecord(
+            id=uuid4(),
+            unit_code=code,
+            name=name,
+            unit_type=kind,
+            parent_id=None,
+            source_version="test",
+            created_at=now,
+            updated_at=now,
+        )
+
+    repo = container.hierarchy_repository
+    district, _ = await repo.upsert_unit(
+        unit("dist-nanded", "Nanded District", AdministrativeUnitType.DISTRICT)
+    )
+    for name in names:
+        taluka = unit(f"tal-{name.lower()}", f"{name} Taluka", AdministrativeUnitType.TALUKA)
+        await repo.upsert_unit(taluka.model_copy(update={"parent_id": district.id}))

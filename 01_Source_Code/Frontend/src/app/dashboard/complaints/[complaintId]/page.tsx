@@ -450,7 +450,7 @@ export default function ComplaintDetailWorkspacePage() {
                 <Facts
                   items={[
                     ["Place", detail.location],
-                    ["Area", policy?.taluka ?? policy?.jurisdiction ?? "Not recorded"],
+                    ["Area", detail.area_name ?? policy?.taluka ?? policy?.jurisdiction ?? "Not recorded"],
                     ["Department", departmentName(detail.assigned_department_code) ?? "None yet"],
                     ["Officer", detail.assigned_officer_id ?? "Nobody yet"],
                   ]}

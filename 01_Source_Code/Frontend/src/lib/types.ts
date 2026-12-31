@@ -466,6 +466,7 @@ export interface StaffComplaintDetail {
   category_label: string;
   description: string;
   location: string;
+  area_name?: string | null;
   urgency: UrgencyLevel;
   status: ComplaintStatus;
   assigned_department_code: string | null;

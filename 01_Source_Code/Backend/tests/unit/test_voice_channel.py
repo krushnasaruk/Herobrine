@@ -28,6 +28,7 @@ from app.main import create_app
 from app.models.complaint import ComplaintRecord
 from app.models.enums import Channel, Environment, Language, NotificationChannel
 from tests.conftest import make_test_container
+from tests.official_seed import seed_talukas
 
 pytestmark = pytest.mark.unit
 
@@ -291,6 +292,28 @@ def test_missing_location_is_asked_and_kept(line: Line) -> None:
         phone.say("since four days").wait_for_ai()
     phone.press("1")
     assert line.complaints()[0].location == "Vazirabad Chowk"
+
+
+@pytest.mark.parametrize(
+    ("answer", "place"),
+    [("Bhokar", "Vazirabad Chowk, Bhokar"), ("", "Vazirabad Chowk")],
+)
+def test_unknown_place_asks_the_taluka_once_and_silence_is_accepted(
+    line: Line, answer: str, place: str
+) -> None:
+    asyncio.run(seed_talukas(line.container, "Bhokar"))
+    # The shared test container leaves this out; the real one has it.
+    line.container.complaint_service._routing_service = line.container.routing_service
+    phone = Phone(line.client).post().press("1").say("The garbage has not been collected at all")
+    phone.wait_for_ai()
+    phone.say("Vazirabad Chowk").wait_for_ai()
+    while "Which taluka" not in phone.spoken:
+        assert phone.gather["input"] == "speech"
+        phone.say("since four days").wait_for_ai()
+    phone.say(answer)
+    assert phone.gather["input"] == "dtmf"
+    phone.press("1")
+    assert line.complaints()[0].location == place
 
 
 def test_say_again_and_cancel(line: Line) -> None:

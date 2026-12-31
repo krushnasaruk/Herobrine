@@ -131,6 +131,8 @@ class StaffComplaintDetail:
     incidents: tuple[Any, ...]
     recommendations: tuple[Any, ...]
     can_manage: bool = False
+    # The stored area the place names. Read from the citizen's words, so never proof.
+    area_name: str | None = None
 
 
 # The department has to act. A proposed fix waits for the citizen instead.
@@ -1027,6 +1029,11 @@ class ComplaintWorkflowService:
             can_manage = await self._can_access_staff_record(
                 actor, record, decisions=decs, action=ComplaintAccessAction.MANAGE
             )
+            area_name = (
+                await self._routing.area_label(record.administrative_unit_id, record.location)
+                if self._routing is not None
+                else None
+            )
 
         is_sensitive, _, _ = _is_sensitive_or_review_protected(decs)
 
@@ -1101,6 +1108,7 @@ class ComplaintWorkflowService:
             incidents=incidents,
             recommendations=recs,
             can_manage=can_manage,
+            area_name=area_name,
         )
 
     async def _transfer_right(
