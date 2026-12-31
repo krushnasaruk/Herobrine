@@ -7,17 +7,18 @@
 - Official files in `01_Source_Code/Database/datasets/official/` are the source of categories, departments and policy. One category code per sheet row (`c001` to `c030`).
 - Six logical agents share one model (`01_Source_Code/Backend/app/ai/agent_contracts.py`). Since 2026-12-30 the owner uses Gemini (`gemini-3.5-flash-lite`, `AI_PROVIDER=openai_compatible`). The Qwen/Ollama path was removed. Phone numbers and e-mails are removed before text is sent. The model only proposes; backend tools decide. Closure needs citizen confirmation.
 - All channels share the complaint workflow. WhatsApp runs the Telegram conversation (`TelegramUpdateHandler`).
-- Phone calls: Twilio keypad webhooks, or a Sarvam voice agent using the web chat API. Both need paid accounts.
-- Technical identifiers keep `hackfusion`. Complaint IDs keep `HF-`.
+- Phone calls: Twilio keypad webhooks, or a Sarvam voice agent using the web chat API. Both are paid.
+- Identifiers keep `hackfusion`; complaint IDs `HF-`.
 - All pages share the landing page design ([UI-UX.md](UI-UX.md)).
 - Citizen app (`01_Source_Code/Other_Files/mobile/`): public posts and photos follow [COMMUNITY.md](COMMUNITY.md). Photos come from the app's camera only; only officers see the place.
-- Applied migrations are never edited.
+- Never edit applied migrations.
+- Place spellings: `app/master_data/place_spellings.py`, no reseed needed.
 - Sign-in: [Firebase](FIREBASE_SIGN_IN.md). Staff: [accounts from the level above](STAFF_ACCOUNTS.md).
 - Hosting: database on Supabase, FastAPI and worker on Cloudflare Containers, Next.js on Cloudflare Workers.
 
 ## Constraints
 
-- Judging uses unseen complaints. Do not hard-code categories or tune to the supplied history.
+- Judging uses unseen complaints. Never hard-code categories or tune to supplied history.
 - Keep the Supabase Data API off: the migrations do not enable row level security.
 - Emails and webhook IDs in the official files are placeholders. Never contact them. Department webhooks are simulated and labelled so.
 

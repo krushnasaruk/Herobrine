@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 
 from app.core.errors import ValidationAppError
+from app.core.photos import place_label
 from app.core.security import ActorContext
 from app.database.tables import complaints_table, department_officers_table
 from app.interfaces.clock import Clock
@@ -157,6 +158,23 @@ class JurisdictionRoutingService:
                 await self._hierarchy.get_unit_by_id(cursor.parent_id) if cursor.parent_id else None
             )
         return named if cursor is not None else unit_id
+
+    async def names_no_area(self, location: str) -> bool:
+        """Say whether the text names no stored area. Never true while no talukas are stored."""
+        units = await self._hierarchy.list_units(active_only=True)
+        return (
+            any(unit.unit_type is AdministrativeUnitType.TALUKA for unit in units)
+            and infer_area(location, units) is None
+        )
+
+    async def area_label(self, unit_id: UUID | None, location: str) -> str | None:
+        """Name the chosen area, or the one the text names, such as "Tamsa, Hadgaon, Nanded"."""
+        place_id = await self.place_for_officer(unit_id, location)
+        unit = await self._hierarchy.get_unit_by_id(place_id) if place_id is not None else None
+        if unit is None:
+            return None
+        _, taluka = await self.extract_policy_geography(unit.id)
+        return place_label(unit.name, taluka)
 
     async def infer_taluka(self, location: str) -> str | None:
         """Return the taluka the text names, for the policy's local rules."""

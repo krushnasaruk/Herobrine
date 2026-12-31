@@ -13,6 +13,7 @@ from uuid import UUID
 from app.ai.models import AITriageResult
 from app.ai.services.ai_triage_service import AITriageService
 from app.core.config import Settings
+from app.core.errors import ValidationAppError
 from app.core.security import mask_identifier
 from app.historical.services.duplicate_detection_service import DuplicateDetectionService
 from app.interfaces.clock import Clock
@@ -20,6 +21,9 @@ from app.models.complaint import CategoryOption, ComplaintRecord
 from app.models.enums import Channel, Language, UrgencyLevel
 from app.schemas.complaint import ComplaintCreateRequest
 from app.services.complaint_service import ComplaintService
+
+# The value of pending_clarification_field and asked_fields for this question.
+TALUKA_FIELD = "taluka"
 
 
 class UnifiedChannelIntakeService:
@@ -68,6 +72,21 @@ class UnifiedChannelIntakeService:
     def validate_location(self, raw_text: str) -> str:
         """Validate grievance location via authoritative ComplaintService rules."""
         return self._complaint_service.validate_location(raw_text)
+
+    async def needs_taluka(self, location: str, asked_fields: Sequence[str]) -> bool:
+        """Ask for the taluka once, when the place names no area we know."""
+        return TALUKA_FIELD not in asked_fields and await self._complaint_service.names_no_area(
+            location
+        )
+
+    def add_taluka(self, location: str, answer: str) -> str:
+        """Add the answer to the place. It is optional, so an unusable answer changes nothing."""
+        if not answer.strip():
+            return location
+        try:
+            return self.validate_location(f"{location}, {answer.strip()}")
+        except ValidationAppError:
+            return location
 
     async def preview_verified_draft(
         self,

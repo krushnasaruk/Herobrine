@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from app.ai.models import AIExecutionStatus, AITriageResult
 from app.ai.prompts.clarification import build_clarification_question
-from app.channels.intake_service import UnifiedChannelIntakeService
+from app.channels.intake_service import TALUKA_FIELD, UnifiedChannelIntakeService
 from app.channels.telegram.conversation import (
     ConversationSession,
     ConversationState,
@@ -205,13 +205,16 @@ class VoiceCallHandler:
             return await self._begin_triage(session, known)
 
         if state == ConversationState.LOCATION:
-            try:
-                location = self._intake.validate_location(speech)
-            except ValidationAppError:
-                return await self._miss(session, turn)
-            return await self._move(
-                session, turn, ConversationState.CONFIRMATION, {"location": location}
-            )
+            if session.location and session.pending_clarification_field == TALUKA_FIELD:
+                # The taluka only helps, so silence here never ends the call.
+                location = self._intake.add_taluka(session.location, speech)
+            else:
+                try:
+                    location = self._intake.validate_location(speech)
+                except ValidationAppError:
+                    return await self._miss(session, turn)
+            target, changes = await self._after_location(session, location)
+            return await self._move(session, turn, target, changes)
 
         if state == ConversationState.CONFIRMATION:
             if turn.digits == "1":
@@ -352,18 +355,33 @@ class VoiceCallHandler:
             _voice_logger.error("VOICE_FALLBACK_CATEGORY_CODE is unset or not in master data")
             return self._to(session, ConversationState.CANCELLED, changes)
 
+        target, asked = await self._after_location(session, location)
         return self._to(
             session,
-            ConversationState.CONFIRMATION if location else ConversationState.LOCATION,
-            changes,
+            target,
+            {**changes, **asked},
             intake_mode=intake_mode,
             category_code=category.code,
             category_label=category.label_for(language),
             urgency=extraction.urgency if extraction else UrgencyLevel.NORMAL,
             ai_summary=extraction.summary if extraction else None,
             ai_decision_id=str(decision.decision_id) if decision else None,
-            pending_clarification_field=None,
         )
+
+    async def _after_location(
+        self, session: ConversationSession, location: str | None
+    ) -> tuple[ConversationState, dict[str, object]]:
+        """Read the draft back, or first ask for a missing place or an unknown taluka."""
+        changes: dict[str, object] = {"location": location, "pending_clarification_field": None}
+        if not location:
+            return ConversationState.LOCATION, changes
+        if await self._intake.needs_taluka(location, session.asked_fields):
+            return ConversationState.LOCATION, {
+                **changes,
+                "pending_clarification_field": TALUKA_FIELD,
+                "asked_fields": (*session.asked_fields, TALUKA_FIELD),
+            }
+        return ConversationState.CONFIRMATION, changes
 
     @staticmethod
     def _to(
@@ -482,7 +500,11 @@ class VoiceCallHandler:
                 officer_will_sort=session.intake_mode == "manual",
             )
         elif session.state == ConversationState.LOCATION:
-            text = messages.ASK_LOCATION[language]
+            text = (
+                build_clarification_question(field=TALUKA_FIELD, language=language)
+                if session.pending_clarification_field == TALUKA_FIELD
+                else messages.ASK_LOCATION[language]
+            )
         elif session.state == ConversationState.CLARIFICATION:
             field = session.pending_clarification_field or "description"
             if field == "category":

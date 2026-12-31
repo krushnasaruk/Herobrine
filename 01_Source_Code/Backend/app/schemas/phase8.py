@@ -301,6 +301,7 @@ class StaffComplaintDetailResponse(BaseModel):
     category_label: str
     description: str
     location: str
+    area_name: str | None = None
     urgency: UrgencyLevel
     status: ComplaintStatus
     assigned_department_code: str | None = None
@@ -346,6 +347,7 @@ class StaffComplaintDetailResponse(BaseModel):
             description="Protected complaint details." if protected else rec.description,
             ai_summary=None if protected else rec.ai_summary,
             location="Restricted location" if protected else rec.location,
+            area_name=None if protected else detail.area_name,
             urgency=rec.urgency,
             status=rec.status,
             assigned_department_code=rec.assigned_department_code,

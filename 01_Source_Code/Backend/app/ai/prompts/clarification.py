@@ -21,6 +21,11 @@ _CLARIFICATION_TEMPLATES: dict[str, dict[Language, str]] = {
             "म्हणजे टीम तिथे पोहोचू शकेल."
         ),
     },
+    "taluka": {
+        Language.EN: "Which taluka or village is this in? For example Bhokar, Loha or Kinwat.",
+        Language.HI: "यह किस तालुका या गाँव में है? जैसे भोकर, लोहा या किनवट।",
+        Language.MR: "हे कोणत्या तालुक्यात किंवा गावात आहे? उदा. भोकर, लोहा किंवा किनवट.",
+    },
     "reported_duration": {
         Language.EN: "Since when has this been happening? Today, a few days, or longer?",
         Language.HI: "यह कब से हो रहा है? आज से, कुछ दिनों से, या ज़्यादा समय से?",
@@ -52,6 +57,8 @@ def build_clarification_question(*, field: str, language: Language) -> str:
     normalized = field.strip().lower()
     if "location" in normalized:
         key = "location"
+    elif normalized == "taluka":
+        key = "taluka"
     elif "duration" in normalized or "when" in normalized:
         key = "reported_duration"
     elif "language" in normalized:

@@ -61,6 +61,7 @@ def _detail(*, sensitive: bool, identity_hiding: bool) -> StaffComplaintDetailRe
             related_candidates=None,
             incidents=(),
             recommendations=(),
+            area_name="Naigaon, Nanded",
         )
     )
 

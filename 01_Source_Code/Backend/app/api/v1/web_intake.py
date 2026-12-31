@@ -23,7 +23,7 @@ from app.api.dependencies import (
     get_optional_actor,
     get_web_conversation_store,
 )
-from app.channels.intake_service import UnifiedChannelIntakeService
+from app.channels.intake_service import TALUKA_FIELD, UnifiedChannelIntakeService
 from app.channels.telegram.conversation import (
     ConversationSession,
     ConversationState,
@@ -240,7 +240,20 @@ async def _advance_draft(
             session.model_copy(update={"state": ConversationState.LOCATION}),
             build_clarification_question(field="location", language=lang),
         )
-    ready = session.model_copy(update={"state": ConversationState.CONFIRMATION})
+    if await intake_service.needs_taluka(session.location, session.asked_fields):
+        return (
+            session.model_copy(
+                update={
+                    "state": ConversationState.LOCATION,
+                    "pending_clarification_field": TALUKA_FIELD,
+                    "asked_fields": (*session.asked_fields, TALUKA_FIELD),
+                }
+            ),
+            build_clarification_question(field=TALUKA_FIELD, language=lang),
+        )
+    ready = session.model_copy(
+        update={"state": ConversationState.CONFIRMATION, "pending_clarification_field": None}
+    )
     return ready, _confirmation_reply(lang, ready)
 
 
@@ -250,7 +263,9 @@ def _current_reply(session: ConversationSession) -> str:
     if session.state == ConversationState.CONFIRMATION:
         return _confirmation_reply(lang, session)
     if session.state == ConversationState.LOCATION:
-        return build_clarification_question(field="location", language=lang)
+        return build_clarification_question(
+            field=session.pending_clarification_field or "location", language=lang
+        )
     if session.state == ConversationState.CLARIFICATION and session.pending_clarification_field:
         return build_clarification_question(
             field=session.pending_clarification_field, language=lang
@@ -522,9 +537,12 @@ async def web_chat_intake(
                 return _respond(session_id, session, _category_question(lang, cats))
             # Callers answer in their own words, so the model reads them with the complaint below.
         if session.description and session.state == ConversationState.LOCATION:
-            session = session.model_copy(
-                update={"location": intake_service.validate_location(raw_msg), "updated_at": now}
+            location = (
+                intake_service.add_taluka(session.location, raw_msg)
+                if session.location and session.pending_clarification_field == TALUKA_FIELD
+                else intake_service.validate_location(raw_msg)
             )
+            session = session.model_copy(update={"location": location, "updated_at": now})
             session, reply = await _advance_draft(session, intake_service)
             await store.save(session)
             return _respond(session_id, session, reply)

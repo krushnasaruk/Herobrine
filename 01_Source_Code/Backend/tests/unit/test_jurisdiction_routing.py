@@ -396,6 +396,17 @@ def test_citizen_cannot_supply_assigned_office_id_and_invalid_unit_rejected() ->
     asyncio.run(_run())
 
 
+def test_area_label_names_the_chosen_area_or_the_one_in_the_text() -> None:
+    async def _run() -> None:
+        w = await _RoutingWorld().setup()
+        village = w.units["vil-1"].id
+        assert await w.routing.area_label(village, "x") == "Sample Village 1, Bhokar, Nanded"
+        assert await w.routing.area_label(None, "शिवाजी चौक भोकर") == "Bhokar, Nanded"
+        assert await w.routing.area_label(None, "शिवाजी चौक") is None
+
+    asyncio.run(_run())
+
+
 def test_complaint_creation_persists_geography_department_office_and_preserves_invariants() -> None:
     async def _run() -> None:
         w = await _RoutingWorld().setup()
