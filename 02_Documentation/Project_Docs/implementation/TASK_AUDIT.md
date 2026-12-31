@@ -1,5 +1,7 @@
 # TakrarSetu — Independent 35-Task Implementation Audit
 
+> **Historical document.** Audit of 30 December 2026 on a computer without the test tools. For the current state, read the [README](../../README.md) and the [judging guide](../../JUDGING_GUIDE.md).
+
 **Audit date:** 2026-12-30 (Asia/Kolkata)
 **Branch:** `main` · **HEAD:** `8886b6b2a084717fb842eff58768480d55102300` (PR #2 merged `feat/hackfusion-4-extensions`)
 **Mode:** Read-only independent audit (no application code, tests, migrations, config, or `.env` modified).

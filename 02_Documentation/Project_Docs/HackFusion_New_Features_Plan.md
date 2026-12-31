@@ -1,4 +1,7 @@
 # HackFusion — New Feature Implementation Plan
+
+> **Historical document.** Plan for the district hierarchy, written before it was built. For the current state, read the [README](../README.md) and the [judging guide](../JUDGING_GUIDE.md).
+
 ## Administrative hierarchy, jurisdiction-aware routing, fair officer assignment, role-based operations, citizen feedback, and nearby civic issues
 
 > **Purpose:** Implement the additional capabilities described in `HACKFUSION_CONTEXT.md` in the existing HackFusion/TakrarSetu repository.

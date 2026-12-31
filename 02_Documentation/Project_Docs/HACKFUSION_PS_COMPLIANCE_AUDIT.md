@@ -1,5 +1,7 @@
 # HACKFUSION 4.0 — Official Problem Statement Compliance & Implementation Audit
 
+> **Historical document.** Audit of 29 December 2026, before the seven extensions were finished. For the current state, read the [README](../README.md) and the [judging guide](../JUDGING_GUIDE.md).
+
 **Target System:** TakrarSetu (AI-Assisted Citizen Grievance Redressal System — Nanded District Demo)  
 **Primary Standard:** [HackFusion 4.0 Official Problem Statement](https://hackfusion.in/problem-statement) & [`01_Source_Code/Database/datasets/official/dataset_Guide.pdf`](../../01_Source_Code/Database/datasets/official/dataset_Guide.pdf)  
 **Audit Date:** 2026-12-29  
@@ -174,7 +176,7 @@ Citizen (Web / Telegram / WhatsApp)
 
 ## 13. Unseen Evaluation Readiness
 
-Executed [`audit_unseen_eval.py`](C:/Users/krish/.gemini/antigravity/brain/b2c99745-cc7a-40cd-a124-7e6f440589ed/scratch/audit_unseen_eval.py) in isolated in-memory mode loaded with official `01_Source_Code/Database/datasets/official/*.csv` (`30` categories, `20` departments, `800` historical cases) using **5 fresh unseen inputs** (NOT from CSVs) under the active `ai_provider="mock"`:
+Executed `audit_unseen_eval.py`, a temporary script that was not kept in the repository, in isolated in-memory mode loaded with official `01_Source_Code/Database/datasets/official/*.csv` (`30` categories, `20` departments, `800` historical cases) using **5 fresh unseen inputs** (NOT from CSVs) under the active `ai_provider="mock"`:
 
 | Unseen Test Case | Language | Output Category | Clarify? | Confidence Source | Result |
 |---|---|---|---|---|---|

@@ -1,5 +1,7 @@
 # TakrarSetu — HackFusion 4.0 complete implementation
 
+> **Historical document.** Task brief for the seven extensions, written before they were built. For the current state, read the [README](../../README.md) and the [judging guide](../../JUDGING_GUIDE.md).
+
 You are working on the existing repository `krushnasaruk/new-`, previously reviewed at commit `4e83f4dd509eb6116883664eaa70258d82f8a76b`.
 
 Your objective is to complete all seven compulsory HackFusion 4.0 extensions and integrate a verified WhatsApp reporting workflow, token-efficient incident deduplication and an original Reddit-inspired civic community platform.

@@ -1,5 +1,7 @@
 # TakrarSetu — Final Completion & Readiness Report
 
+> **Historical document.** Report of 30 December 2026, before the later pull requests. For the current state, read the [README](../../README.md) and the [judging guide](../../JUDGING_GUIDE.md).
+
 **Date:** 2026-12-30 (Asia/Kolkata)
 **Branch:** `main` · **HEAD:** `8886b6b2a084717fb842eff58768480d55102300` (PR #2 merged `feat/hackfusion-4-extensions`)
 **Git safety:** All modifications preserved uncommitted (`git diff --check` clean; zero files staged, committed, pushed, merged, or deployed). `01_Source_Code/Backend/.env` and mock provider defaults remain untouched.

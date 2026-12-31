@@ -1,10 +1,10 @@
 # Documentation Index
 
-For a fresh coding session, start at [implementation/START_HERE.md](implementation/START_HERE.md). Use the [extension brief](implementation/REQUIREMENTS.md), [current status](implementation/STATUS.md), [backlog](implementation/TASKS.md), and [handoff](implementation/HANDOFF.md) for design and implementation decisions.
+For a fresh coding session, start at [implementation/START_HERE.md](implementation/START_HERE.md). Use the [extension brief](implementation/REQUIREMENTS.md), [work log](implementation/STATUS.md), [backlog](implementation/TASKS.md), and [handoff](implementation/HANDOFF.md) for design and implementation decisions.
 
 | Document | Read it for |
 |---|---|
-| [PROJECT_REPORT.md](PROJECT_REPORT.md) | Everything built so far, test results, open gaps |
+| [PROJECT_REPORT.md](PROJECT_REPORT.md) | Snapshot of 30 December |
 | [PRD.md](PRD.md) | What we build, for whom, and what is done or planned |
 | [TRD.md](TRD.md) | Stack, API, data loading, quality requirements |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, flows, trust boundaries |
@@ -26,7 +26,7 @@ Other documents:
 
 | Document | Read it for |
 |---|---|
-| [README.md](../README.md) | Quick start and mock APIs |
+| [README.md](../README.md), [JUDGING_GUIDE.md](../JUDGING_GUIDE.md) | Quick start and mock APIs; evidence per criterion |
 | [progress.md](progress.md) | Earlier milestones |
 | [MEMORY.md](MEMORY.md) | Lasting decisions and known traps |
 | [AGENTS.md](../../.claude/AGENTS.md) | Rules for AI agents and contributors |

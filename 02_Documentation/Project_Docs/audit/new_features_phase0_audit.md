@@ -1,5 +1,7 @@
 # Phase 0 — Repository & Source-Data Audit (`HackFusion_New_Features_Plan.md`)
 
+> **Historical document.** Audit made before the district hierarchy was built. For the current state, read the [README](../../README.md) and the [judging guide](../../JUDGING_GUIDE.md).
+
 ## 1. Git State
 - **Branch:** `rebuild/takrarsetu-v2` (from `origin/main` `cf5fcbe`, tagged `baseline-pre-rebuild`)
 - **Working tree:** Contains Phase 1–9 TakrarSetu rebuild changes (`0010`–`0012` migrations reconciled, `web_intake.py`, `stt.py`, `sentiment.py`, `work_orders_webhooks.py`, public trace, prototype context switcher).

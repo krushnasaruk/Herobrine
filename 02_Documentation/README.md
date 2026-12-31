@@ -16,7 +16,7 @@ Six AI agents help the people of Nanded district report a problem in **Marathi, 
 ![Flutter](https://img.shields.io/badge/App-Flutter-02569b)
 ![PostgreSQL + pgvector](https://img.shields.io/badge/Data-PostgreSQL_+_pgvector-336791)
 
-[**Live demo**](https://takrarsetu-web.pranavms09.workers.dev) · [Features](https://takrarsetu-web.pranavms09.workers.dev/features) · [Workflow](#workflow) · [Architecture](#architecture) · [Run it](#run-it-locally) · [Demo script](Project_Docs/DEMO_GUIDE.md)
+[**Live demo**](https://takrarsetu-web.pranavms09.workers.dev) · [Features](https://takrarsetu-web.pranavms09.workers.dev/features) · [Workflow](#workflow) · [Architecture](#architecture) · [Run it](#run-it-locally) · [Demo script](Project_Docs/DEMO_GUIDE.md) · [**Judging guide**](JUDGING_GUIDE.md)
 
 </div>
 
@@ -236,6 +236,7 @@ One test case for each: [test_extension_cases_postgres.py](../01_Source_Code/Bac
 
 - Five sensitive categories, such as women's safety and child protection, always go to a person. Identity is hidden and automatic closure is blocked.
 - A result below 75% confidence goes to human review. No complaint is ever rejected automatically.
+- Priority comes from urgency, severity, mood and the estimated number of people affected, not from the number of reports.
 - Phone numbers and e-mail addresses are removed before text goes to the model. Names are not, so use made-up complaints.
 - Staff see only their own area and department. Each level creates the accounts of the level below it.
 - Neighbours never see who reported a problem, or the exact place.
@@ -343,7 +344,7 @@ For real answers set `AI_PROVIDER=openai_compatible`, `AI_MODEL`, `AI_BASE_URL` 
 (cd 01_Source_Code/Other_Files/mobile && flutter analyze --no-fatal-infos && flutter test)
 ```
 
-Last recorded result, 31 December 2026: **702 backend, 36 website and 35 app tests passed**. One more backend test is skipped unless the optional local AI models are installed. The database tests use a real PostgreSQL that they start themselves.
+Last recorded result, 31 December 2026: **701 backend and 36 website tests** ([CI run](https://github.com/krushnasaruk/TakrarSetu/actions/runs/52901595503)) and **35 app tests** ([CI run](https://github.com/krushnasaruk/TakrarSetu/actions/runs/52901595500)) passed. One more backend test is skipped unless the optional local AI models are installed. The database tests use a real PostgreSQL that they start themselves.
 
 ## What is not finished
 
@@ -352,9 +353,12 @@ Last recorded result, 31 December 2026: **702 backend, 36 website and 35 app tes
 | Department webhooks | Simulated. No real office is contacted |
 | Marathi and Hindi speech | Built, not checked with real speakers |
 | Phone calls | Built, switched off until a Twilio account exists |
-| WhatsApp | Built and tested without Meta. A live number needs [setup](Project_Docs/WHATSAPP_SETUP.md) |
+| WhatsApp | Built, not open to the public. A public number needs [setup](Project_Docs/WHATSAPP_SETUP.md) |
 | App | Tested by code, not yet on a real phone |
-| Delay prediction | Learned from synthetic cases, so it is only a hint |
+| Demo video | Not recorded yet |
+| Langfuse link | The export is built and needs keys. Until then each non-sensitive case has our own public trace page, [for example this one](https://takrarsetu-web.pranavms09.workers.dev/track/HF-2026-Q2SH4TNH/trace) |
+| Accuracy on unseen complaints | Tested on 160 complaints written by an AI assistant ([results](JUDGING_GUIDE.md#measured-results)), not on texts from citizens |
+| Delay prediction | Learned from synthetic cases. It flags nearly every case as late, so it is only a hint |
 | Duplicates | Two similar problems in one locality can look the same, so an officer confirms |
 
 ## Project layout
@@ -366,7 +370,7 @@ Last recorded result, 31 December 2026: **702 backend, 36 website and 35 app tes
   Database/             Organisers' data and training data
   Other_Files/          Phone app, Cloudflare proxy, scripts, design files
   docker-compose.yml    Database, API, worker and website together
-02_Documentation/       This file, overview, architecture diagram, Project_Docs/
+02_Documentation/       This file, judging guide, overview, architecture diagram, Project_Docs/
 03_Demo/Screenshots/    Screens of the website and the app
 04_Test_Cases/          Test cases with results, sample test data (policies V2 to V4)
 05_Presentation/        Slides

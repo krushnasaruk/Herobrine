@@ -30,7 +30,7 @@ Every way ends with a number such as `HF-2026-GB5QSM9W`, in the same list for th
 | **Website** | Anyone with a browser | Live in the demo |
 | **Telegram** | People who prefer to chat | Works. Voice and the closing step are still to be tried on the real bot |
 | **Mobile app** | Photos on the spot, neighbours, field officers | Built and tested by code. Not yet tried on a real phone or offered for download |
-| **WhatsApp** | The app most people already have | Built and tested with a simulated Meta. Not live yet |
+| **WhatsApp** | The app most people already have | Built and tested with a simulated Meta. Not open to the public yet |
 | **Phone call** | People without a smartphone or internet, or who cannot read | Built and tested with simulated calls. Needs a Twilio account to go live |
 
 ### Telegram: like telling a neighbour
@@ -121,7 +121,7 @@ The department says that the work is done. The citizen has the last word.
 
 ## Proof, not promises
 
-- **773 automated tests passed** on 31 December 2026: 702 for the backend, 36 for the website and 35 for the app.
+- **772 automated tests passed** on 31 December 2026: 701 for the backend and 36 for the website ([CI run](https://github.com/krushnasaruk/TakrarSetu/actions/runs/52901595503)), and 35 for the app ([CI run](https://github.com/krushnasaruk/TakrarSetu/actions/runs/52901595500)).
 - **AI accuracy, small test:** 160 made-up complaints written by an AI assistant: 120 of 120 clear ones and 38 of 40 hard ones got the right type. All 29 sensitive ones stayed with a person. [Data and results](../04_Test_Cases/Sample_Test_Data/)
 - **All seven HackFusion extensions pass** in one scripted run: live policy change, prompt injection, work in order, field evidence, no signal and silent citizens, returning problems, and reopening with escalation.
 - **All 24,000 supplied policy cases** match a separate calculation from the rules.
