@@ -7,7 +7,7 @@ authority head of the Zilla Parishad sees rural areas and one of a town council 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -196,6 +196,56 @@ class DistrictOverview:
         self._auth = auth
         self._clock = clock
         self._legacy = legacy_department_access
+
+    async def require_nanded_collector(self, actor: ActorContext) -> UUID:
+        """Require an active Collector posting for the district shown on the map."""
+        if actor.canonical_role is CanonicalRole.COLLECTOR:
+            district = await self._hierarchy.get_unit_by_code("dist-nanded")
+            if district is not None and district.is_active and any(
+                scope.assignment_role is CanonicalRole.COLLECTOR
+                and scope.jurisdiction_unit_id == district.id
+                for scope in await self._auth.resolve_active_scopes(actor)
+            ):
+                return district.id
+        raise AuthorizationError("An active Nanded Collector posting is required.")
+
+    async def nanded_taluka_counts(
+        self, actor: ActorContext
+    ) -> tuple[dict[str, int], int]:
+        """Count confirmed submissions using their taluka ancestors where available."""
+        async with self._db.read_session():
+            district_id = await self.require_nanded_collector(actor)
+            units = await self._hierarchy.list_units()
+            geography = _AreaNames(units)
+            talukas = geography.talukas_in(district_id)
+            place = case((_c.c.administrative_unit_id.is_(None), _c.c.location))
+            query = (
+                select(_c.c.administrative_unit_id, place, func.count())
+                .where(
+                    _c.c.confirmed_by_submitter.is_(True),
+                    or_(
+                        _c.c.administrative_unit_id.in_(talukas),
+                        _c.c.administrative_unit_id.is_(None),
+                    ),
+                )
+                .group_by(_c.c.administrative_unit_id, place)
+            )
+            counts: Counter[str] = Counter()
+            unmapped = 0
+            async with self._db.session_scope() as (session, _):
+                for unit_id, location, count in await session.execute(query):
+                    if unit_id is None and location:
+                        if location.strip().casefold() in {"nanded", "nanded district", "नांदेड"}:
+                            unmapped += count
+                            continue
+                        unit_id = geography.resolve_unit(None, location)
+                    if unit_id in talukas:
+                        code = talukas[unit_id]
+                        if code is None:
+                            unmapped += count
+                        else:
+                            counts[code] += count
+            return dict(counts), unmapped
 
     async def _reach(
         self, actor: ActorContext, units: Sequence[AdministrativeUnitRecord]
@@ -855,21 +905,41 @@ class _AreaNames:
         self._by_id = {unit.id: unit for unit in units}
         self._typed: dict[str, UUID | None] = {}
 
-    def __call__(self, unit_id: UUID | None, place: str | None) -> str:
+    def resolve_unit(self, unit_id: UUID | None, place: str | None) -> UUID | None:
         if unit_id is None and place:
             if place not in self._typed:
                 area = infer_area(place, self._units)
                 self._typed[place] = area.unit.id if area is not None else None
-            unit_id = self._typed[place]
+            return self._typed[place]
+        return unit_id
+
+    def _ancestors(self, unit_id: UUID | None) -> Iterator[AdministrativeUnitRecord]:
         seen: set[UUID] = set()
         while unit_id is not None and unit_id not in seen:
             seen.add(unit_id)
             unit = self._by_id.get(unit_id)
             if unit is None:
                 break
+            yield unit
+            unit_id = unit.parent_id
+
+    def talukas_in(self, district_id: UUID) -> dict[UUID, str | None]:
+        """Map the units in one district to their taluka codes."""
+        result: dict[UUID, str | None] = {}
+        for unit in self._units:
+            taluka = None
+            for ancestor in self._ancestors(unit.id):
+                if ancestor.unit_type is AdministrativeUnitType.TALUKA:
+                    taluka = ancestor.unit_code
+                if ancestor.id == district_id:
+                    result[unit.id] = taluka
+                    break
+        return result
+
+    def __call__(self, unit_id: UUID | None, place: str | None) -> str:
+        for unit in self._ancestors(self.resolve_unit(unit_id, place)):
             if unit.unit_type in _AREA_TYPES:
                 return unit.name
-            unit_id = unit.parent_id
         return AREA_UNKNOWN
 
 

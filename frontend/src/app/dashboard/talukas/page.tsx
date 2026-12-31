@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { CountTable } from "@/components/CountTable";
+import NandedTalukaMap from "@/components/NandedTalukaMap";
 import { Facts, ListSkeleton, Notice, Panel, PillGroup } from "@/components/ui";
+import { useAuth } from "@/lib/auth";
 import { percent, shade, splitAreas, TALUKA_GRID } from "@/lib/collector";
 import { formatDateTime, plural } from "@/lib/format";
 import { useStaffData, type DistrictView } from "@/lib/staffData";
@@ -27,6 +29,7 @@ const share = (part: number, whole: number) => {
 };
 
 export default function TalukasPage() {
+  const { session, logout } = useAuth();
   const { data, error, load } = useStaffData<DistrictView>(
     "/district/overview",
     "We could not load the talukas. Please try again.",
@@ -48,6 +51,10 @@ export default function TalukasPage() {
         data ? ` Figures from ${formatDateTime(data.generated_at)}.` : ""
       }`}
     >
+      {session?.role === "collector" && (
+        <NandedTalukaMap key={session.accessToken} token={session.accessToken} logout={logout} />
+      )}
+
       {error && (
         <Notice tone="error" onRetry={() => void load()}>
           {error}
@@ -63,8 +70,8 @@ export default function TalukasPage() {
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[3fr_2fr]">
             <Panel
-              title={`District map: ${word} complaints`}
-              note="A sketch with north at the top. Places are approximate and borders are not shown."
+              title={`Taluka breakdown: ${word} complaints`}
+              note="Choose a taluka to see its figures."
             >
               <div className="grid grid-cols-4 gap-1.5 md:gap-2.5">
                 {TALUKA_GRID.map(({ name, row, column }) => {

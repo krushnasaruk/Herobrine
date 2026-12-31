@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.dependencies import (
@@ -32,6 +34,9 @@ from app.services.district_overview import DistrictOverview
 from app.services.location_signals import LocationSignals
 
 router = APIRouter(tags=["district"])
+_NANDED_MAP = Path(__file__).resolve().parents[1] / "assets" / "nanded-tehsil-map.jpg"
+_PRIVATE_MAP = {"Cache-Control": "private, no-store"}
+CollectorActor = Annotated[ActorContext, Depends(require_canonical_roles(CanonicalRole.COLLECTOR))]
 
 SeniorActor = Annotated[
     ActorContext,
@@ -115,6 +120,13 @@ class DistrictOverviewResponse(BaseModel):
     repeatedly_reopened_count: int = 0
     recurring_areas: list[NamedCounts] = Field(default_factory=list)
     reopened_cases: list[DistrictCase] = Field(default_factory=list)
+
+
+class NandedComplaintMap(BaseModel):
+    """Only taluka codes and complaint counts leave the map API."""
+
+    counts: dict[str, int]
+    without_taluka: int
 
 
 class EscalationStep(BaseModel):
@@ -265,6 +277,21 @@ Signals = Annotated[LocationSignals, Depends(get_location_signals)]
 async def district_overview(actor: SeniorActor, overview: Overview) -> dict[str, Any]:
     """Counts, late cases and the chain of command for the caller's own area."""
     return await overview.overview(actor)
+
+
+@router.get("/district/nanded/complaint-map", response_model=NandedComplaintMap)
+async def nanded_complaint_map(
+    actor: CollectorActor, overview: Overview, response: Response
+) -> NandedComplaintMap:
+    counts, unmapped = await overview.nanded_taluka_counts(actor)
+    response.headers.update(_PRIVATE_MAP)
+    return NandedComplaintMap(counts=counts, without_taluka=unmapped)
+
+
+@router.get("/district/nanded/tehsil-map.jpg", response_class=FileResponse)
+async def nanded_map_image(actor: CollectorActor, overview: Overview) -> FileResponse:
+    await overview.require_nanded_collector(actor)
+    return FileResponse(_NANDED_MAP, media_type="image/jpeg", headers=_PRIVATE_MAP)
 
 
 @router.get("/district/complaints/{complaint_id}", response_model=DistrictCaseResponse)

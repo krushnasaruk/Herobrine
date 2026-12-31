@@ -185,6 +185,55 @@ async def test_district_view_is_scoped_and_instructions_reach_the_owner(pg_uri: 
             await _get(api, shared, COLLECTOR_LOGIN)
 
 
+async def test_nanded_map_is_collector_only_and_counts_new_complaints(pg_uri: str) -> None:
+    async with district(pg_uri) as api:
+        citizen = await api.citizen("tal-mudkhed")
+        counts_path = "/district/nanded/complaint-map"
+        image_path = "/district/nanded/tehsil-map.jpg"
+        unposted = _senior("UNPOSTED", CanonicalRole.COLLECTOR)
+        for path in (counts_path, image_path):
+            assert (await api.http.get(f"/api/v1{path}")).status_code == 401
+            for headers in (citizen, SENIOR_LOGIN, api.staff(None, Role.ADMIN), unposted):
+                assert (await api.http.get(f"/api/v1{path}", headers=headers)).status_code == 403
+
+        before = await _get(api, counts_path, COLLECTOR_LOGIN)
+        await api.reported(citizen)
+        legacy = await api.reported(citizen)
+        await api.sql(
+            "UPDATE complaints SET administrative_unit_id = NULL, location = 'Mudkhed, Nanded' "
+            "WHERE complaint_id = :id",
+            id=legacy,
+        )
+        outside = await api.reported(citizen)
+        await api.sql(
+            "INSERT INTO administrative_units (id, unit_code, name, unit_type, source_version) "
+            "VALUES ('9871660f-8a82-49be-8b4a-e246bec1bafa', 'dist-other', 'Other District', "
+            "'district', 'test')"
+        )
+        await api.sql(
+            "UPDATE complaints SET administrative_unit_id = "
+            "'9871660f-8a82-49be-8b4a-e246bec1bafa', location = 'Mudkhed' WHERE complaint_id = :id",
+            id=outside,
+        )
+        after = await api.http.get(f"/api/v1{counts_path}", headers=COLLECTOR_LOGIN)
+        assert after.status_code == 200, after.text
+        expected = {**before["counts"], "tal-mudkhed": before["counts"].get("tal-mudkhed", 0) + 2}
+        assert after.json() == {"counts": expected, "without_taluka": before["without_taluka"]}
+        assert after.headers["cache-control"] == "private, no-store"
+
+        image = await api.http.get(f"/api/v1{image_path}", headers=COLLECTOR_LOGIN)
+        assert image.headers["content-type"] == "image/jpeg"
+        assert image.content.startswith(b"\xff\xd8\xff")
+        assert image.headers["cache-control"] == "private, no-store"
+        await api.sql(
+            "UPDATE user_assignments SET is_active = false WHERE user_actor_id = :who",
+            who=COLLECTOR,
+        )
+        for path in (counts_path, image_path):
+            revoked = await api.http.get(f"/api/v1{path}", headers=COLLECTOR_LOGIN)
+            assert revoked.status_code == 403
+
+
 async def test_location_signals_for_staff(pg_uri: str) -> None:
     async with running(pg_uri) as api:
         spammer = await api.citizen("tal-hadgaon")

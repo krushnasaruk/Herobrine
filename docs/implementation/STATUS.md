@@ -1,5 +1,7 @@
 # Implementation status
 
+**Nanded Collector map** · The Collector's **Talukas and map** page shows complaint dots and totals. Both the image and aggregate endpoints require an active Nanded Collector posting. The district integration suite passed all 6 tests on PostgreSQL, including new complaints, jurisdiction exclusion, and revoked access. Frontend typecheck and focused lint passed.
+
 ## Controls for every level of the hierarchy · 2026-12-31
 
 Follows `TAKRARSETU_COMPLAINT_WORKFLOW.md`: `/dashboard/team`, the human help queue, the Collector sign-off that changes nothing, the posted supervisor first in an escalation, and cases returned when a posting ends. No new migration.
