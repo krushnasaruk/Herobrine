@@ -37,7 +37,8 @@ Use `.env.example` as the template and never commit populated `.env` files to Gi
 | `DATABASE_SSL_MODE` | `require`. `verify-full` needs the Supabase certificate in the container's trust store (not tested) |
 | `CORS_ALLOWED_ORIGINS` | JSON array of explicit `https://` frontend origins (no `*`, no `null`, no `http://`) |
 | `AUTH_SIGNING_SECRET` | Random secret >= 32 chars (must differ from all webhook secrets) |
-| `AUTH_DEMO_ACCOUNTS_ENABLED` | `false` (strictly enforced in `production`) |
+| `FIREBASE_SERVICE_ACCOUNT` | JSON key that checks sign-ins and creates staff logins ([docs/FIREBASE_SIGN_IN.md](docs/FIREBASE_SIGN_IN.md)) |
+| `SYSTEM_ADMIN_USERNAME` | The administrator who creates the staff accounts ([docs/STAFF_ACCOUNTS.md](docs/STAFF_ACCOUNTS.md)) |
 | `AUTH_DEV_LOGIN_ENABLED` | `false` (strictly enforced outside development) |
 | `POLICY_DEFAULT_HUMAN_REVIEW` | `true` (enforced in `production`) |
 | `RATE_LIMIT_ENABLED` | `true` (enforced in `production`) |

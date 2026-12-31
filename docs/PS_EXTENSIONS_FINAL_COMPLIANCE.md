@@ -82,7 +82,7 @@ Location checks only inform staff. They never reject or delay a complaint.
 
 | Needed | Unlocks | How |
 |---|---|---|
-| Google client ID | Google sign-in. Tested with self-made tokens only | [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md) |
+| Administrator name and password | Staff accounts | [STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md) |
 | Public address and four Meta values | WhatsApp | [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) |
 | Cloudflare account on the paid plan | Public API and website | [DEPLOYMENT.md](DEPLOYMENT.md), section 6 |
 | Langfuse keys | Public Langfuse link | `.env.example` |
@@ -140,7 +140,7 @@ The brief asks for one local Qwen model and no paid AI. The team chose Gemini `g
 - `docs/DB-SCHEMA.md`
 - `docs/DEPLOYMENT.md`
 - `docs/ER-DIAGRAM.md`
-- `docs/GOOGLE_SIGN_IN.md`
+- `docs/STAFF_ACCOUNTS.md` and `docs/FIREBASE_SIGN_IN.md` (replaced `GOOGLE_SIGN_IN.md`)
 - `docs/PS_EXTENSIONS_AUDIT_BASELINE.md`
 - `docs/PS_EXTENSIONS_FINAL_COMPLIANCE.md`
 - `docs/README.md`
@@ -158,7 +158,7 @@ The brief asks for one local Qwen model and no paid AI. The team chose Gemini `g
 - `frontend/src/app/page.tsx`
 - `frontend/src/app/policies/page.tsx`
 - `frontend/src/components/AppShell.tsx`
-- `frontend/src/components/GoogleButton.tsx`
+- `frontend/src/components/GoogleButton.tsx` (removed later)
 - `frontend/src/components/landing/SiteHeader.tsx`
 - `frontend/src/components/LocationSignals.tsx`
 - `frontend/src/components/PublicNav.tsx`

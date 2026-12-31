@@ -33,7 +33,7 @@ TakrarSetu is a grievance app for Nanded: a FastAPI backend, PostgreSQL with pgv
 | Incidents, WhatsApp | Incident tab with an example for judges; webhook with a verify-token gate |
 | Audit | Problems fixed, reports written, PR #11 opened |
 | Citizen web | Google and email/phone sign-in, and a dashboard with the app's citizen features |
-| Staff sign-in | Role and department choice; one listed address may use every role (`GOOGLE_STAFF_ACCOUNTS`, role `all`) |
+| Staff sign-in | Replaced by [accounts from the level above](../STAFF_ACCOUNTS.md) |
 | Officer workspace | Own cases, proof by photo, file and text, supervisor check, transfer to another department by authority level |
 | Solved message | Sent on the channel the citizen used: web, app or Telegram |
 

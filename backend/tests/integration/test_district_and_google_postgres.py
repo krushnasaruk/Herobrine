@@ -1,4 +1,4 @@
-"""Google accounts, the district view and location checks on real PostgreSQL."""
+"""The district view and location checks on real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -11,14 +11,10 @@ from uuid import UUID
 import pytest
 from alembic.script import ScriptDirectory
 
-from app.api.v1.auth import get_google_verifier
-from app.core.config import GoogleStaffAccount
 from app.core.security import create_signed_token
 from app.models.enums import CanonicalRole, Role
-from app.services.google_identity import GoogleIdentityVerifier
 from tests.integration.test_community_postgres import BACKEND_DIR, SECRET, Api, _alembic, running
 from tests.integration.test_community_postgres import pg_uri as pg_uri
-from tests.unit.test_google_identity import CLIENT_ID, LocalKeys, token
 
 sys.path.insert(0, str(BACKEND_DIR.parent / "scripts"))
 from seed_demo_staff import COLLECTOR, SENIOR_OFFICER, seed_demo_staff
@@ -47,60 +43,6 @@ async def _get(api: Api, path: str, headers: dict[str, str]) -> Any:
     response = await api.http.get(f"/api/v1{path}", headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
-
-
-async def test_google_citizen_and_staff_sign_in(pg_uri: str) -> None:
-    async with running(pg_uri) as api:
-        app = api.http._transport.app  # type: ignore[attr-defined]
-        options = await _get(api, "/auth/options", {})
-        assert options["google_client_id"] is None and options["citizen_password"] is True
-        off = await api.http.post("/api/v1/auth/google", json={"credential": token()})
-        assert (off.status_code, off.json()["code"]) == (404, "google_sign_in_off")
-
-        app.dependency_overrides[get_google_verifier] = lambda: GoogleIdentityVerifier(
-            CLIENT_ID, LocalKeys()
-        )
-        api.container.settings.google_staff_accounts = {
-            "officer@example.org": GoogleStaffAccount(
-                actor_id="OFF-G1", role="officer", department_code="d001"
-            ),
-            "head@example.org": GoogleStaffAccount(actor_id=COLLECTOR, role="collector"),
-        }
-
-        async def sign_in(**claims: Any) -> Any:
-            return await api.http.post("/api/v1/auth/google", json={"credential": token(**claims)})
-
-        first, again = await sign_in(sub="g-1"), await sign_in(sub="g-1")
-        assert first.status_code == again.status_code == 200, first.text
-        assert first.json()["role"] == "student"
-        assert first.json()["actor_id"] == again.json()["actor_id"]
-        UUID(first.json()["actor_id"])
-        headers = {"Authorization": f"Bearer {first.json()['access_token']}"}
-        profile = await _get(api, "/citizen/profile", headers)
-        assert (profile["signs_in_with"], profile["phone"], profile["email"]) == (
-            "google",
-            None,
-            None,
-        )
-        # A Google account can do everything a phone account can.
-        await api.http.put(
-            "/api/v1/citizen/profile/area",
-            headers=headers,
-            json={"unit_id": await api.unit("tal-loha")},
-        )
-        await api.reported(headers)
-
-        # The listed address only counts when Google vouches for its domain.
-        stranger = await sign_in(sub="g-2", email="officer@example.org")
-        assert stranger.json()["role"] == "student"
-        officer = await sign_in(sub="g-3", email="officer@example.org", hd="example.org")
-        assert officer.json()["role"] == "officer"
-        assert officer.json()["department_code"] == "d001"
-        head = await sign_in(sub="g-4", email="head@example.org", hd="example.org")
-        assert (head.json()["role"], head.json()["actor_id"]) == ("collector", COLLECTOR)
-
-        await api.sql("UPDATE citizen_accounts SET is_active = false WHERE google_sub = 'g-1'")
-        assert (await sign_in(sub="g-1")).status_code == 401
 
 
 async def test_district_view_is_scoped_and_instructions_reach_the_owner(pg_uri: str) -> None:
@@ -217,4 +159,4 @@ async def test_whatsapp_setup_names_settings_but_never_values(pg_uri: str) -> No
 
 def test_there_is_one_migration_head(pg_uri: str) -> None:
     heads = ScriptDirectory.from_config(_alembic(pg_uri)).get_heads()
-    assert heads == ["0032_merge_fix_checks"]
+    assert heads == ["0035_caller_complaints"]

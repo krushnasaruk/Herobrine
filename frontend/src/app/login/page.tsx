@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,7 @@ import { Field, Notice, PillGroup } from "@/components/ui";
 import { ApiError, apiFetch, tokenResponseToSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCitizenLanguage } from "@/lib/citizenLanguage";
+import { firebaseAuth, googleToken, newAccountToken, passwordToken, sendResetLink, signInProblem } from "@/lib/firebase";
 import { CHANNEL_LABEL, plural } from "@/lib/format";
 import { afterSignIn } from "@/lib/roles";
 import { useSignInOptions } from "@/lib/signInOptions";
@@ -68,8 +69,8 @@ export default function LoginPage() {
   const options = useSignInOptions();
   const known = options !== null && options !== "failed" ? options : null;
   const { t } = useCitizenLanguage();
-  // App accounts have a phone number, website accounts an email address. One field takes both.
-  const [login, setLogin] = useState("");
+  const [email, setEmail] = useState("");
+  const [linkSent, setLinkSent] = useState(false);
   const [citizenPassword, setCitizenPassword] = useState("");
   const [registering, setRegistering] = useState(false);
 
@@ -84,15 +85,45 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const signIn = async (path: string, body: Record<string, string>) => {
+  useEffect(() => {
+    firebaseAuth();
+  }, []);
+
+  /** `prepare` gets the ID token from Firebase. Returns the error code when sign-in fails. */
+  const signIn = async (path: string, prepare: () => Promise<Record<string, string>>): Promise<string | null> => {
     setError(null);
+    setLinkSent(false);
     setLoading(true);
     try {
-      const res = await apiFetch<AuthTokenResponse>(path, { method: "POST", body });
+      const res = await apiFetch<AuthTokenResponse>(path, { method: "POST", body: await prepare() });
       setSession(tokenResponseToSession(res));
       router.push(afterSignIn(res.role, window.location.search));
+      return null;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "We could not reach the sign-in service. Please try again.");
+      const code = err instanceof ApiError ? err.code : "firebase";
+      // Not an error: the next form asks for the person's own password.
+      if (code !== "password_change_required") {
+        setError(err instanceof ApiError ? err.message : signInProblem(err));
+      }
+      return code;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const forgotPassword = async () => {
+    setError(null);
+    setLinkSent(false);
+    if (!email.includes("@")) {
+      setError("Type your email address first.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await sendResetLink(email.trim());
+      setLinkSent(true);
+    } catch (err) {
+      setError(signInProblem(err));
     } finally {
       setLoading(false);
     }
@@ -172,6 +203,7 @@ export default function LoginPage() {
   const switchTab = (next: ModeTab) => {
     setTab(next);
     setError(null);
+    setLinkSent(false);
   };
 
   return (
@@ -231,42 +263,45 @@ export default function LoginPage() {
                     {t("File complaints, follow them and vote on problems in your area.")}
                   </p>
                 </div>
-                {known.citizen_password ? (
+                {known.accounts ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void signIn(registering ? "/auth/citizen/register" : "/auth/citizen/login", {
-                        [login.includes("@") ? "email" : "phone"]: login,
-                        password: citizenPassword,
-                      });
+                      void signIn("/auth/firebase", async () => ({
+                        id_token: await (registering ? newAccountToken : passwordToken)(email.trim(), citizenPassword),
+                      }));
                     }}
                     className="space-y-6"
                   >
-                    <Field
-                      id="login"
-                      label={t("Email address")}
-                      hint={t("Or the 10-digit mobile number of your app account")}
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void signIn("/auth/firebase", async () => ({ id_token: await googleToken() }))}
+                      className="btn btn-ghost"
                     >
+                      {t("Continue with Google")}
+                    </button>
+                    {linkSent && (
+                      <Notice tone="success">
+                        {t("If this address has an account, we sent it a link to choose a new password.")}
+                      </Notice>
+                    )}
+                    <Field id="email" label={t("Email address")}>
                       <input
-                        id="login"
-                        type="text"
-                        inputMode="email"
-                        autoCapitalize="none"
-                        spellCheck={false}
+                        id="email"
+                        type="email"
                         required
                         maxLength={254}
-                        pattern="\s*(\S+@\S+\.\S+|[+0-9][0-9 \-]{9,})\s*"
-                        title={t("An email address, or a 10-digit mobile number")}
                         autoComplete="username"
-                        value={login}
-                        onChange={(e) => setLogin(e.target.value)}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
                         className="input"
                       />
                     </Field>
                     <Field
                       id="citizenPassword"
                       label={t("Password")}
-                      hint={registering ? t("At least 8 characters. We cannot send you a new one yet.") : undefined}
+                      hint={registering ? t("At least 8 characters") : undefined}
                     >
                       <input
                         id="citizenPassword"
@@ -302,6 +337,16 @@ export default function LoginPage() {
                       >
                         {t(registering ? "I already have an account" : "Create an account")}
                       </button>
+                      {!registering && (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void forgotPassword()}
+                          className="text-link min-h-11 cursor-pointer font-medium"
+                        >
+                          {t("Forgot your password?")}
+                        </button>
+                      )}
                     </div>
                   </form>
                 ) : (

@@ -9,8 +9,6 @@ from urllib.parse import urlparse
 
 from pydantic import (
     AliasChoices,
-    BaseModel,
-    ConfigDict,
     Field,
     SecretStr,
     field_validator,
@@ -20,25 +18,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.models.enums import Environment
 
-
-class GoogleStaffAccount(BaseModel):
-    """What one staff member may do after signing in with Google.
-
-    The role "all" lets one person pick any staff role at each sign-in. The session then acts as
-    that role's post, and `actor_id` names the person in the audit log.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    actor_id: str = Field(min_length=2, max_length=128)
-    role: Literal["officer", "supervisor", "authority_head", "collector", "admin", "all"]
-    department_code: str | None = Field(default=None, max_length=64)
-
-    @model_validator(mode="after")
-    def _officer_needs_department(self) -> GoogleStaffAccount:
-        if self.role == "officer" and not self.department_code:
-            raise ValueError("An officer in GOOGLE_STAFF_ACCOUNTS needs a department_code.")
-        return self
+# Firebase refuses an address whose name ends with a dot or has two in a row.
+STAFF_USERNAME = r"^[a-z][a-z0-9]*([._][a-z0-9]+)*$"
 
 
 class Settings(BaseSettings):
@@ -188,16 +169,15 @@ class Settings(BaseSettings):
     # App accounts sign in with a phone number and password, and stay signed in for a week.
     citizen_session_ttl_seconds: int = Field(default=604_800, ge=300, le=2_592_000)
     auth_issuer: str = Field(default="hackfusion-api", min_length=1, max_length=64)
-    auth_demo_accounts_enabled: bool = False
-    auth_demo_password: SecretStr | None = None
+    # The top of the staff hierarchy. Every other staff account is created on the website.
+    # The password is set with scripts/set_admin_password.py.
+    system_admin_username: str | None = Field(
+        default=None, pattern=STAFF_USERNAME, min_length=3, max_length=32
+    )
+    # The JSON key of the Firebase service account. Sign-in is off while it is empty.
+    firebase_service_account: SecretStr | None = None
     # Sign-in without a password, for developers on their own machine.
     auth_dev_login_enabled: bool = False
-    # Public OAuth client ID of the website. Google sign-in is off while it is empty.
-    google_client_id: str | None = Field(
-        default=None, pattern=r"^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$"
-    )
-    # JSON: {"a@example.org": {"actor_id": "OFF-1", "role": "officer", "department_code": "d001"}}
-    google_staff_accounts: dict[str, GoogleStaffAccount] = Field(default_factory=dict)
     # Lets officers and supervisors who never had a posting work by department alone.
     # Unset means: no in production, yes elsewhere.
     legacy_department_access: bool | None = None
@@ -313,8 +293,8 @@ class Settings(BaseSettings):
         "ai_api_key",
         "embedding_api_key",
         "auth_signing_secret",
-        "auth_demo_password",
-        "google_client_id",
+        "system_admin_username",
+        "firebase_service_account",
         "whatsapp_access_token",
         "whatsapp_verify_token",
         "whatsapp_app_secret",
@@ -400,13 +380,6 @@ class Settings(BaseSettings):
         if not stripped:
             raise ValueError("Model identifier must be non-empty.")
         return stripped
-
-    @field_validator("google_staff_accounts")
-    @classmethod
-    def _normalize_staff_emails(
-        cls, value: dict[str, GoogleStaffAccount]
-    ) -> dict[str, GoogleStaffAccount]:
-        return {email.strip().lower(): account for email, account in value.items()}
 
     @field_validator("cors_allowed_origins")
     @classmethod
@@ -509,8 +482,6 @@ class Settings(BaseSettings):
                 raise ValueError("In-memory persistence backend is forbidden in production.")
             if not self.policy_default_human_review:
                 raise ValueError("POLICY_DEFAULT_HUMAN_REVIEW cannot be disabled in production.")
-            if self.auth_demo_accounts_enabled:
-                raise ValueError("AUTH_DEMO_ACCOUNTS_ENABLED cannot be enabled in production.")
             if not self.whatsapp_webhook_signature_required:
                 raise ValueError(
                     "WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED cannot be disabled in production."
@@ -565,8 +536,10 @@ class Settings(BaseSettings):
             warnings.append("AUTH_SIGNING_SECRET is not configured; HTTP bearer auth fails closed.")
         elif len(self.auth_signing_secret.get_secret_value().strip()) < 32:
             warnings.append("AUTH_SIGNING_SECRET is shorter than 32 characters.")
-        if self.auth_demo_accounts_enabled:
-            warnings.append("AUTH_DEMO_ACCOUNTS_ENABLED is enabled (development/demo only).")
+        if self.firebase_service_account is None:
+            warnings.append("FIREBASE_SERVICE_ACCOUNT is not configured; nobody can sign in.")
+        if self.system_admin_username is None:
+            warnings.append("SYSTEM_ADMIN_USERNAME is not configured; nobody can add staff.")
         if self.auth_dev_login_enabled:
             warnings.append("AUTH_DEV_LOGIN_ENABLED is enabled: anyone can sign in as any role.")
         if self.whatsapp_provider == "cloud_api" and not self.is_whatsapp_configured:
@@ -743,8 +716,8 @@ class Settings(BaseSettings):
             "telegram_bot_token": None,
             "telegram_webhook_secret": None,
             "auth_signing_secret": None,
-            "auth_demo_accounts_enabled": False,
-            "auth_demo_password": None,
+            "system_admin_username": None,
+            "firebase_service_account": None,
             "auth_dev_login_enabled": False,
             "whatsapp_access_token": None,
             "whatsapp_verify_token": None,

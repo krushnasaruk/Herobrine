@@ -129,7 +129,7 @@ export default function TeamPage() {
 
           <Panel title="People below you" note="Late work first">
             {team.people.length === 0 ? (
-              <p className="text-[15px] text-iron">Nobody below you has a post yet. An administrator adds posts.</p>
+              <p className="text-[15px] text-iron">Nobody below you has an account yet. Add people under Staff accounts.</p>
             ) : (
               <div className="max-h-[560px] overflow-auto" tabIndex={0} role="region" aria-label="People below you">
                 <table className="data-table min-w-[720px]">

@@ -33,6 +33,7 @@ from app.api.v1.ops import router as ops_router
 from app.api.v1.policy import router as policy_router
 from app.api.v1.prediction import analytics_router, recommendations_router
 from app.api.v1.realtime import router as realtime_router
+from app.api.v1.staff_accounts import router as staff_accounts_router
 from app.api.v1.verified_whatsapp import router as verified_whatsapp_router
 from app.api.v1.web_intake import router as web_intake_router
 from app.api.v1.work_orders_webhooks import router as work_orders_router
@@ -56,6 +57,7 @@ router.include_router(categories_router)
 router.include_router(departments_router)
 router.include_router(hierarchy_router)
 router.include_router(district_router)
+router.include_router(staff_accounts_router)
 router.include_router(admin_master_data_router)
 router.include_router(policy_router)
 router.include_router(admin_historical_router)

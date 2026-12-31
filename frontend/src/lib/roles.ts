@@ -4,7 +4,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   student: "Citizen",
   officer: "Local officer",
   supervisor: "Local supervisor",
-  admin: "Administrator",
+  admin: "System administrator",
   authority_head: "Authority head",
   collector: "Collector",
 };
@@ -12,7 +12,7 @@ export const ROLE_LABEL: Record<Role, string> = {
 /** Where a case is after 0, 1, 2 and 3 missed deadlines. */
 export const LEVELS = ["With the officer", "With a supervisor", "With an authority head", "In the human help queue"];
 
-/** Every staff role, lowest authority first, as people choose it when they sign in. */
+/** Every staff role, lowest authority first, as developers choose it to look around. */
 export const STAFF_ROLES = ["officer", "supervisor", "authority_head", "collector", "admin"] as const;
 
 export function isSenior(role: Role): boolean {

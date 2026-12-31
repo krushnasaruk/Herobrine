@@ -442,12 +442,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         'idempotency_key': _key,
         'is_public': '${draft.isPublic}',
         'location': ?draft.place,
-        if (photo != null) ...{
-          'latitude': '${photo.latitude}',
-          'longitude': '${photo.longitude}',
-          'accuracy_m': '${photo.accuracy}',
-          'captured_at': photo.takenAt.toIso8601String(),
-        },
+        ...?photo?.fields,
       });
     if (photo != null) {
       request.files.add(http.MultipartFile.fromBytes('photo', photo.bytes, filename: 'photo.jpg'));
@@ -563,7 +558,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     ),
                     Fact(context.t('Urgency'), context.t(_urgencyName(draft.urgency))),
                     if (draft.isPublic)
-                      Fact(context.t('Reporter'), context.t('Your phone number'), last: true),
+                      Fact(context.t('Reporter'), context.t('Your account'), last: true),
                   ],
                 ),
               ],

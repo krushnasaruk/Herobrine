@@ -10,12 +10,13 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Completed
 
-- **Rebuild and extensions**: Nanded data, routing, six roles, resolution evidence and review, runtime policy, task plans, escalations, WhatsApp drafts, incident community.
+- **Rebuild and extensions**: Nanded data, routing, six roles, resolution evidence, runtime policy, task plans, escalations, incident community.
 - **Phone, Sarvam agent, citizen app, Cloudflare config**: phone is off until credentials are set.
 - **Six agents**: one shared model (Gemini, by the owner's decision), local e5 embeddings, durable `agent_jobs`, policy check before every action, honest delivery status ([ARCH.md](ARCH.md)).
-- **PRs #5 to #9**: incident photos, follows, demo staff.
 - **App redesign** (`feat/app-redesign`): role choice, village from position, area numbers, neighbours check fixes, staff app with 100 m rule, geotag on photos. Migration `0029_fix_checks`. See [COMMUNITY.md](docs/COMMUNITY.md).
 - **Citizen proofs** (photo, video, voice; `0026`): protected cases hide their story in reports, proof lists and audit logs.
+- **Staff accounts** (`0033`, [rules](docs/STAFF_ACCOUNTS.md)): each level creates the one below; officers matched by area and department.
+- **[Firebase sign-in](docs/FIREBASE_SIGN_IN.md)** (`0034`), phone-call complaints in the app (`0035`): not deployed; old accounts end.
 - **Audit fixes**: status locking, department scope, sends, worker.
 - **Database**: faster reads; 13 of 15 Supabase connections.
 - **New web design** ([tokens](docs/DESIGN-TOKENS.md)); practice data hidden.
@@ -29,25 +30,24 @@ Run the six-agent workflow on one shared model for Telegram and the web, with ex
 
 ## Verified
 
-- 658 backend tests, website checks and build pass; app tests and demos passed in PR #11.
+- 663 backend, 33 website and 35 app tests pass; one more needs `av`.
 - Live with Gemini: seven demos, photo comparison, intake, proofs.
 
 ## Limits
 
 - Photos do not affect the pre-submission duplicate check.
-- Department webhooks are simulated only. Real Telegram bot: one complaint sent; voice and closing untested.
+- Department webhooks are simulated. Real Telegram bot: one complaint sent; voice and closing untested.
 - Marathi and Hindi speech is not verified.
 - Sarvam agent: committed, not deployed, no phone number. Marathi passed by voice; Hindi and English by text only.
 - Gemini receives complaint text and photos, sensitive cases included, without phone numbers and e-mails. Names stay; use made-up complaints.
 - e5 cannot separate two similar problems in one locality; an officer confirms.
-- No real Google account tested. The SLA backlog feature is always 0.
+- The SLA backlog feature is always 0.
 - A repair counts for hotspots only after every linked citizen confirms it. Differently worded places are not joined.
 - Not run: Twilio calls, live WhatsApp, app on phone. Demo: `https://takrarsetu-web.pranavms09.workers.dev`, API on temporary AWS server `https://16-112-79-200.sslip.io`.
-- Hosting the API on Cloudflare needs the Workers Paid plan.
 
 ## Next
 
-1. Try the app on a real phone (camera, position, sharing).
-2. Let AWS trust the renamed repository; [deployment](docs/DEPLOYMENT.md) (section 6) fails until then.
+1. Merge PR #18, end the demo staff.
+2. Try the app on a real phone (camera, position, sharing).
 3. Record Marathi and Hindi voice samples; test Sarvam voice in Hindi and English.
 4. Deploy ([DEPLOYMENT.md](docs/DEPLOYMENT.md), section 6), disable the Supabase Data API, set the Gemini key as a Cloudflare secret.

@@ -38,6 +38,7 @@ from app.schemas.historical import (
 )
 from app.schemas.master_data import MasterDataImportRequest
 from app.worker import run_worker_iteration
+from tests.staff_tokens import staff_token
 
 pytestmark = pytest.mark.integration
 
@@ -58,8 +59,6 @@ def _make_settings(pg_uri: str) -> Settings:
         database_pool_size=5,
         database_max_overflow=5,
         auth_signing_secret=SecretStr("final-28-scenarios-secret-key-min-32-chars!!"),
-        auth_demo_accounts_enabled=True,
-        auth_demo_password=SecretStr("demo-pass-28"),
         ai_provider="mock",
         embedding_provider="mock",
         whatsapp_provider="mock",
@@ -265,19 +264,8 @@ async def _run_phase1_scenarios(pg_uri: str) -> tuple[str, str, str, object]:
             httpx.AsyncClient(transport=transport, base_url="http://testserver") as client,
         ):
             # Log in staff (hostel officer + global supervisor)
-            off_login = await client.post(
-                "/api/v1/auth/login",
-                json={"username": "officer_hostel", "password": "demo-pass-28"},
-            )
-            assert off_login.status_code == 200
-            off_tok = off_login.json()["access_token"]
-
-            sup_login = await client.post(
-                "/api/v1/auth/login",
-                json={"username": "supervisor", "password": "demo-pass-28"},
-            )
-            assert sup_login.status_code == 200
-            sup_tok = sup_login.json()["access_token"]
+            off_tok = staff_token(settings1, Role.OFFICER, "hostel")
+            sup_tok = staff_token(settings1, Role.SUPERVISOR)
 
             # Scenario 10 & 24: Officer sees hostel complaint, rejected on sanitation/icc
             detail_en = await client.get(

@@ -8,10 +8,12 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
 from alembic.config import Config
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pgserver.postgres_server import get_server
 from PIL import Image
@@ -20,6 +22,7 @@ from sqlalchemy import insert, select
 
 from alembic import command
 from app.api.container import ServiceContainer, build_default_container
+from app.api.dependencies import get_firebase
 from app.core.config import Settings
 from app.core.security import create_signed_token
 from app.database.tables import (
@@ -34,6 +37,7 @@ from app.master_data.official_dataset import convert_categories, convert_departm
 from app.models.enums import CanonicalRole, Environment, Role
 from app.models.hierarchy import OfficeType
 from app.schemas.master_data import MasterDataImportRequest
+from tests.fake_firebase import FakeFirebase
 from tests.unit.test_photo_checks import _jpeg, _scene
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -171,11 +175,15 @@ def _register_citizen_with_area(
     phone: str,
     unit_id: UUID,
 ) -> dict[str, str]:
+    firebase = FakeFirebase()
+    firebase.register(f"{phone}@example.org", "strong password")
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_firebase] = lambda: firebase
     reg = client.post(
-        "/api/v1/auth/citizen/register",
-        json={"phone": phone, "password": "strong password"},
+        "/api/v1/auth/firebase",
+        json={"id_token": firebase.token(f"{phone}@example.org", "strong password")},
     )
-    assert reg.status_code == 201, reg.text
+    assert reg.status_code == 200, reg.text
     headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
     area = client.put(
         "/api/v1/citizen/profile/area",

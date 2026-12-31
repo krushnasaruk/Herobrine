@@ -31,13 +31,16 @@ from app.main import create_app  # noqa: E402
 from app.models.enums import Environment  # noqa: E402
 
 PHOTOS = ROOT_DIR / "frontend" / "public" / "landing"
-# The app's developer sign-in uses the same password and the first three numbers.
+# The app's developer sign-in uses the same password and the first three addresses. The accounts are
+# made in the Firebase project of the website, whose key is public.
+FIREBASE = "https://identitytoolkit.googleapis.com/v1/accounts"
+FIREBASE_KEY = "AIzaSyDEsjQyMHpXb9Chg36H7BOBhA0bjVxTIlc"
 PASSWORD = "synthetic-demo-1"  # noqa: S105
-REPORTER, NEIGHBOUR, STRANGER = "9000000001", "9000000002", "9000000003"
-HELPERS = [f"90000001{number:02d}" for number in range(12)]
+REPORTER, NEIGHBOUR, STRANGER = (f"demo{n}@citizen.takrarsetu.invalid" for n in (1, 2, 3))
+HELPERS = [f"helper{number}@citizen.takrarsetu.invalid" for number in range(12)]
 AREA, OTHER_AREA = "loc-bhokar-bhokar_town", "loc-umri-takli"
 
-# phone, category, photo, text, votes, days since the report, days until the fix (None: open)
+# email, category, photo, text, votes, days since the report, days until the fix (None: open)
 CASES: list[tuple[str, str, str, str, int, float, float | None]] = [
     (HELPERS[0], "c001", "pothole-lane", "Deep potholes near the school. Bikes fall.", 11, 4, None),
     (HELPERS[1], "c008", "broken-drain", "Dirty water stands in the lane after rain.", 7, 1, None),
@@ -79,11 +82,15 @@ async def seed() -> str:
                 if await session.scalar(marked):
                     return "The demo complaints already exist. Nothing was changed."
 
-            async def account(phone: str, area: str) -> tuple[dict[str, str], str]:
-                body = {"phone": phone, "password": PASSWORD}
-                made = await http.post("/auth/citizen/register", json=body)
-                if made.status_code == 409:
-                    made = await http.post("/auth/citizen/login", json=body)
+            async def account(email: str, area: str) -> tuple[dict[str, str], str]:
+                body = {"email": email, "password": PASSWORD, "returnSecureToken": True}
+                async with httpx.AsyncClient(params={"key": FIREBASE_KEY}, timeout=20) as google:
+                    known = await google.post(f"{FIREBASE}:signUp", json=body)
+                    if known.status_code == 400:  # It exists since an earlier run.
+                        known = await google.post(f"{FIREBASE}:signInWithPassword", json=body)
+                if known.is_error:
+                    raise SystemExit(f"Firebase refused {email}: {known.status_code}")
+                made = await http.post("/auth/firebase", json={"id_token": known.json()["idToken"]})
                 made.raise_for_status()
                 headers = {"Authorization": f"Bearer {made.json()['access_token']}"}
                 unit = await container.hierarchy_repository.get_unit_by_code(area)
@@ -96,14 +103,14 @@ async def seed() -> str:
                 return headers, str(made.json()["actor_id"])
 
             people = {
-                phone: await account(phone, AREA) for phone in (REPORTER, NEIGHBOUR, *HELPERS)
+                email: await account(email, AREA) for email in (REPORTER, NEIGHBOUR, *HELPERS)
             }
             await account(STRANGER, OTHER_AREA)
 
-            for index, (phone, code, photo, words, votes, age, fixed_after) in enumerate(CASES):
+            for index, (email, code, photo, words, votes, age, fixed_after) in enumerate(CASES):
                 sent = await http.post(
                     "/community/complaints",
-                    headers=people[phone][0],
+                    headers=people[email][0],
                     data={
                         "category_code": code,
                         "description": f"[DEMO] {words}",
@@ -122,7 +129,7 @@ async def seed() -> str:
                 cid = sent.json()["complaint_id"]
                 created = now - timedelta(days=age)
                 fixed = created + timedelta(days=fixed_after) if fixed_after else None
-                waits_for_reporter = phone == REPORTER
+                waits_for_reporter = email == REPORTER
                 proposed = fixed - timedelta(hours=2) if fixed else now - timedelta(hours=5)
                 async with db.session_scope() as (session, _):
                     values = {"id": cid, "created": created}
@@ -157,7 +164,7 @@ async def seed() -> str:
                                 "changed": fixed or proposed,
                             },
                         )
-                    voters = [p for p in (NEIGHBOUR, *HELPERS) if p != phone][:votes]
+                    voters = [p for p in (NEIGHBOUR, *HELPERS) if p != email][:votes]
                     await session.execute(
                         text(
                             "INSERT INTO complaint_votes (complaint_id, citizen_id, value) "

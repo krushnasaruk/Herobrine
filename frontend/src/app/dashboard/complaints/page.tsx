@@ -10,7 +10,7 @@ import { MasterSelect } from "@/components/MasterSelect";
 import { Field, ListSkeleton, Notice } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { STAFF_STATUS, formatDate, plural, shortCategory } from "@/lib/format";
+import { STAFF_STATUS, formatDate, formatTime, plural, shortCategory } from "@/lib/format";
 import { useMasterLists } from "@/lib/masterLists";
 import { Channel, ComplaintStatus, StaffComplaintListItem } from "@/lib/types";
 import { SHOW_PRACTICE_DATA } from "@/lib/practice-data";
@@ -313,7 +313,10 @@ function ComplaintList({ params }: { params: URLSearchParams }) {
                           <RiskBadge value={row.sla_risk_level} />
                         </td>
                       )}
-                      <td className="whitespace-nowrap">{formatDate(row.created_at)}</td>
+                      <td className="whitespace-nowrap">
+                        {formatDate(row.created_at)}
+                        <div className="text-iron">{formatTime(row.created_at)}</div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

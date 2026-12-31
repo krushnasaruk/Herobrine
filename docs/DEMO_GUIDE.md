@@ -6,7 +6,7 @@ How to show the platform to judges. Use made-up complaints only. The roles follo
 
 1. The API, the worker, the Telegram bot and the website run (commands: [START_HERE](implementation/START_HERE.md)).
 2. The database has the policy versions V2, V3 and V4, loaded in that order on the Admin page. They hold the deadlines. Without them no case moves up.
-3. `scripts/seed_demo_staff.py` has run after the policy versions. It adds made-up officers, supervisors, an authority head and a collector.
+3. `scripts/seed_demo_staff.py` has run after the policy versions. It adds made-up officers, supervisors, an authority head and a collector. Real staff sign in with accounts from the page **Staff accounts** ([rules](STAFF_ACCOUNTS.md)).
 4. Use two browser windows, one for the citizen and one private window for staff.
 5. As the citizen, choose a taluka as your area, for example Loha, and allow camera and location.
 
@@ -31,10 +31,10 @@ The Sarvam phone agent is set up outside this repository. Its complaints arrive 
 | Level | Page | Controls | Watches |
 |---|---|---|---|
 | Local officer | Workspace | Start, proof photo and report, question to the citizen, move to another department | Own cases |
-| Local supervisor | Team, Departments | Give a case to an officer, check a fix, instruct | Officers |
-| Authority head | Team, District | Take a case from the human help queue, give it to an officer, instruct | Supervisors and officers |
-| Collector | District, Critical matters, Talukas and map, Audit (example data), Currently filing, Team | Instruct, sign off sensitive cases on record | Every level |
-| System admin | Admin | Postings and policy. Never decides a case | The platform |
+| Local supervisor | Team, Departments, Staff accounts | Add officers, give a case to an officer, check a fix, instruct | Officers |
+| Authority head | Team, District, Staff accounts | Add supervisors, take a case from the human help queue, give it to an officer, instruct | Supervisors and officers |
+| Collector | District, Critical matters, Talukas and map, Audit (example data), Currently filing, Team, Staff accounts | Add authority heads, instruct, sign off sensitive cases on record | Every level |
+| System admin | Admin, Staff accounts, Currently filing | Accounts of every level, policy. Never decides a case | The platform |
 
 The collector's sign-off and every instruction are saved on the case and in the audit log. They change no status, person or deadline.
 

@@ -41,6 +41,7 @@ from app.realtime.broker import RealtimeEventBroker, actor_can_receive_event
 from app.schemas.complaint import ComplaintCreateRequest
 from app.schemas.master_data import MasterDataImportRequest
 from tests.conftest import FixedClock, make_test_container
+from tests.staff_tokens import staff_token
 
 pytestmark = pytest.mark.unit
 
@@ -48,8 +49,6 @@ pytestmark = pytest.mark.unit
 def _hardening_settings(**overrides: object) -> Settings:
     defaults: dict[str, object] = {
         "auth_signing_secret": SecretStr("phase9-hardening-secret-key-min-32-chars!!"),
-        "auth_demo_accounts_enabled": True,
-        "auth_demo_password": SecretStr("phase9-dev-pass"),
         "telegram_webhook_secret": SecretStr("tg-sec-phase9-0123456789abcdef"),
         "whatsapp_verify_token": SecretStr("wa-verify-phase9"),
         "whatsapp_app_secret": SecretStr("wa-app-secret-phase9"),
@@ -610,10 +609,7 @@ async def test_historical_sensitive_redaction_and_realtime_origin_ticket_control
         assert replay_ws.value.code == 1008
 
         # Supervisor scoped to hostel blocked from cross-dept endpoint/summary leakage
-        sup_hostel_tok = client.post(
-            "/api/v1/auth/login",
-            json={"username": "supervisor_hostel", "password": "phase9-dev-pass"},
-        ).json()["access_token"]
+        sup_hostel_tok = staff_token(settings, Role.SUPERVISOR, "hostel")
         assert (
             client.get(
                 "/api/v1/staff/dashboard/summary",

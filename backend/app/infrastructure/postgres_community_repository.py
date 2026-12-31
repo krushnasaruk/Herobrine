@@ -42,9 +42,6 @@ from app.database.tables import (
 )
 from app.infrastructure.postgres_repositories import routed_department_expression
 
-MAX_FAILED_LOGINS = 5
-LOGIN_LOCK = timedelta(minutes=15)
-
 _accounts = citizen_accounts_table
 _complaints = complaints_table
 _votes = complaint_votes_table
@@ -68,12 +65,15 @@ _FIXED_AT = case((_FIXED, _confirmed), else_=None)
 _MIN_FIXES_FOR_USUAL = 3
 
 
-def _shared() -> ColumnElement[bool]:
-    """Public, checked by policy, and never marked sensitive by any decision."""
+# A phone-call complaint has no area of its own until the caller shares it.
+_AREA_ID = func.coalesce(_complaints.c.administrative_unit_id, _complaints.c.public_unit_id)
+
+
+def _ordinary() -> ColumnElement[bool]:
+    """Checked by policy, and never marked sensitive by any decision."""
     decisions = policy_decisions_table
     own = decisions.c.complaint_id == _complaints.c.complaint_id
     return and_(
-        _complaints.c.is_public,
         select(decisions.c.decision_id).where(own).exists(),
         ~select(decisions.c.decision_id)
         .where(own, or_(decisions.c.sensitive, decisions.c.identity_hiding_required))
@@ -81,11 +81,22 @@ def _shared() -> ColumnElement[bool]:
     )
 
 
+def _shared() -> ColumnElement[bool]:
+    return and_(_complaints.c.is_public, _ordinary())
+
+
+def _can_share() -> ColumnElement[bool]:
+    """The reporter may still add a photo or share it: no fix is proposed yet."""
+    return and_(
+        _complaints.c.status.notin_(("resolution_proposed", "resolved", "closed")), _ordinary()
+    )
+
+
 def _in_area(unit_id: UUID) -> ColumnElement[bool]:
     """The unit itself and everything below it."""
     tree = select(_units.c.id).where(_units.c.id == unit_id).cte("area", recursive=True)
     tree = tree.union(select(_units.c.id).where(_units.c.parent_id == tree.c.id))
-    return _complaints.c.administrative_unit_id.in_(select(tree.c.id))
+    return _AREA_ID.in_(select(tree.c.id))
 
 
 def _vote_count(value: int) -> ColumnElement[int]:
@@ -144,12 +155,8 @@ def _ranked_columns() -> Select[Any]:
             _SCORE.label("score"),
         )
         .join(categories_table, categories_table.c.code == _complaints.c.category_code)
-        .join(_units, _units.c.id == _complaints.c.administrative_unit_id)
+        .join(_units, _units.c.id == _AREA_ID)
     )
-
-
-def _login_name(phone: str | None, email: str | None) -> ColumnElement[bool]:
-    return _accounts.c.phone == phone if phone is not None else _accounts.c.email == email
 
 
 def _masked(row: RowMapping) -> dict[str, Any]:
@@ -164,88 +171,36 @@ class PostgresCommunityRepository:
 
     # Accounts
 
-    async def create_account(
-        self, *, phone: str | None = None, email: str | None = None, password_hash: str
-    ) -> UUID | None:
-        """Return the new account ID, or None when the number or address is taken."""
-        stmt = (
-            pg_insert(_accounts)
-            .values(id=uuid4(), phone=phone, email=email, password_hash=password_hash)
-            .on_conflict_do_nothing()
-            .returning(_accounts.c.id)
-        )
-        async with self._db.session_scope() as (session, _):
-            return (await session.execute(stmt)).scalar_one_or_none()
+    async def firebase_account(
+        self, firebase_uid: str, *, contact_phone: str | None = None
+    ) -> RowMapping | None:
+        """Return the account of a Firebase user, made on the first visit. None when disabled.
 
-    async def google_account(self, google_sub: str) -> UUID | None:
-        """Return the account of a Google user, made on the first visit. None when disabled."""
-        stmt = (
-            pg_insert(_accounts)
-            .values(id=uuid4(), google_sub=google_sub)
-            .on_conflict_do_nothing(index_elements=[_accounts.c.google_sub])
+        A number is saved only while the account has none.
+        """
+        stmt = pg_insert(_accounts).values(
+            id=uuid4(), firebase_uid=firebase_uid, contact_phone=contact_phone
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[_accounts.c.firebase_uid],
+            set_={"contact_phone": contact_phone, "updated_at": func.now()},
+            where=and_(
+                _accounts.c.contact_phone.is_(None), stmt.excluded.contact_phone.is_not(None)
+            ),
         )
         async with self._db.session_scope() as (session, _):
             await session.execute(stmt)
             return (
-                await session.execute(
-                    select(_accounts.c.id).where(
-                        _accounts.c.google_sub == google_sub, _accounts.c.is_active
+                (
+                    await session.execute(
+                        select(_accounts.c.id, _accounts.c.contact_phone).where(
+                            _accounts.c.firebase_uid == firebase_uid, _accounts.c.is_active
+                        )
                     )
                 )
-            ).scalar_one_or_none()
-
-    async def begin_login(
-        self, *, phone: str | None = None, email: str | None = None, now: datetime
-    ) -> tuple[UUID, str] | None:
-        """Count the attempt before the password is checked, so parallel guesses also count.
-
-        Returns None for an unknown, disabled or locked account.
-        """
-        earlier = case((_accounts.c.locked_until.is_not(None), 0), else_=_accounts.c.failed_logins)
-        stmt = (
-            update(_accounts)
-            .where(
-                _login_name(phone, email),
-                _accounts.c.is_active,
-                or_(_accounts.c.locked_until.is_(None), _accounts.c.locked_until <= now),
+                .mappings()
+                .one_or_none()
             )
-            .values(
-                failed_logins=earlier + 1,
-                locked_until=case((earlier + 1 >= MAX_FAILED_LOGINS, now + LOGIN_LOCK), else_=None),
-                updated_at=now,
-            )
-            .returning(_accounts.c.id, _accounts.c.password_hash)
-        )
-        async with self._db.session_scope() as (session, _):
-            row = (await session.execute(stmt)).one_or_none()
-        return (row.id, row.password_hash) if row is not None else None
-
-    async def finish_login(self, account_id: UUID) -> None:
-        """Clear the attempts after a correct password."""
-        async with self._db.session_scope() as (session, _):
-            await session.execute(
-                update(_accounts)
-                .where(_accounts.c.id == account_id)
-                .values(failed_logins=0, locked_until=None)
-            )
-
-    async def set_password(
-        self, *, phone: str | None = None, email: str | None = None, password_hash: str
-    ) -> bool:
-        """Replace a password and unlock the account."""
-        stmt = (
-            update(_accounts)
-            .where(_login_name(phone, email))
-            .values(
-                password_hash=password_hash,
-                failed_logins=0,
-                locked_until=None,
-                updated_at=func.now(),
-            )
-            .returning(_accounts.c.id)
-        )
-        async with self._db.session_scope() as (session, _):
-            return (await session.execute(stmt)).scalar_one_or_none() is not None
 
     async def get_account(self, account_id: UUID) -> RowMapping | None:
         """Load an active account with the name of its area."""
@@ -253,8 +208,7 @@ class PostgresCommunityRepository:
         stmt = (
             select(
                 _accounts.c.id,
-                _accounts.c.phone,
-                _accounts.c.email,
+                _accounts.c.contact_phone,
                 _units.c.id.label("unit_id"),
                 _units.c.name,
                 _units.c.unit_type,
@@ -268,11 +222,11 @@ class PostgresCommunityRepository:
             return (await session.execute(stmt)).mappings().one_or_none()
 
     async def set_area(self, *, account_id: UUID, unit_id: UUID) -> bool:
-        """Save the area. Only an active taluka or village is accepted."""
+        """Save the area. Any active place below the district is accepted."""
         allowed = select(_units.c.id).where(
             _units.c.id == unit_id,
             _units.c.is_active,
-            _units.c.unit_type.in_(("taluka", "village")),
+            _units.c.unit_type != "district",
         )
         stmt = (
             update(_accounts)
@@ -304,11 +258,21 @@ class PostgresCommunityRepository:
             )
             .exists()
         )
+        own_number = (
+            select(_accounts.c.contact_phone).where(_accounts.c.id == account_id).scalar_subquery()
+        )
+        is_own = or_(
+            _complaints.c.channel_user_key == str(account_id),
+            and_(
+                _complaints.c.channel == "voice",
+                _complaints.c.channel_user_key == func.coalesce(own_number, ""),
+            ),
+        )
         return (
             _ranked_columns()
             .add_columns(
                 func.coalesce(my_vote, 0).label("my_vote"),
-                (_complaints.c.channel_user_key == str(account_id)).label("is_own"),
+                is_own.label("is_own"),
                 visible_photo.label("has_photo"),
                 visible_completion.label("has_completion_photo"),
                 _FIXED_AT.label("fixed_at"),
@@ -448,6 +412,33 @@ class PostgresCommunityRepository:
             if photo is not None:
                 await session.execute(pg_insert(_photos).values(complaint_id=row_id, **photo))
 
+    async def add_photo(self, *, complaint_id: str, photo: dict[str, Any]) -> bool:
+        """Save the photo of an existing complaint. False when it already has one."""
+        row_id = (
+            select(_complaints.c.id)
+            .where(_complaints.c.complaint_id == complaint_id)
+            .scalar_subquery()
+        )
+        stmt = (
+            pg_insert(_photos)
+            .values(complaint_id=row_id, **photo)
+            .on_conflict_do_nothing(index_elements=[_photos.c.complaint_id])
+            .returning(_photos.c.complaint_id)
+        )
+        async with self._db.session_scope() as (session, _):
+            return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def publish(self, *, complaint_id: str, unit_id: UUID) -> bool:
+        """Share a complaint, in the given area when it has none. False when not allowed."""
+        stmt = (
+            update(_complaints)
+            .where(_complaints.c.complaint_id == complaint_id, _can_share())
+            .values(is_public=True, public_unit_id=func.coalesce(_AREA_ID, unit_id))
+            .returning(_complaints.c.id)
+        )
+        async with self._db.session_scope() as (session, _):
+            return (await session.execute(stmt)).scalar_one_or_none() is not None
+
     async def photo(
         self, *, post_id: UUID | None = None, complaint_id: str | None = None
     ) -> RowMapping | None:
@@ -469,7 +460,7 @@ class PostgresCommunityRepository:
                 parent.c.name.label("parent_name"),
             )
             .join(_complaints, _complaints.c.id == _photos.c.complaint_id)
-            .outerjoin(_units, _units.c.id == _complaints.c.administrative_unit_id)
+            .outerjoin(_units, _units.c.id == _AREA_ID)
             .outerjoin(parent, parent.c.id == _units.c.parent_id)
             .where(match)
         )
@@ -482,7 +473,7 @@ class PostgresCommunityRepository:
         stmt = (
             select(_units.c.name, parent.c.name)
             .select_from(_complaints)
-            .outerjoin(_units, _units.c.id == _complaints.c.administrative_unit_id)
+            .outerjoin(_units, _units.c.id == _AREA_ID)
             .outerjoin(parent, parent.c.id == _units.c.parent_id)
             .where(_complaints.c.complaint_id == complaint_id)
         )
@@ -565,6 +556,7 @@ class PostgresCommunityRepository:
             select(
                 _complaints.c.is_public,
                 _shared().label("is_shown"),
+                _can_share().label("can_share"),
                 _UP.label("upvotes"),
                 _DOWN.label("downvotes"),
                 _check_count(True).label("fix_yes"),

@@ -53,20 +53,49 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signIn(String phone, String password) => _open('login', phone, password);
+  /// Firebase knows only email addresses. An account of the website signs in with its own.
+  static String _address(String name) =>
+      name.contains('@') ? name : '${name.toLowerCase()}@citizen.takrarsetu.invalid';
 
-  Future<void> register(String phone, String password) => _open('register', phone, password);
+  Future<void> signIn(String name, String password) async =>
+      _open(await api.firebaseToken(_address(name), password));
 
-  Future<void> _open(String action, String phone, String password) async {
-    final answer = await api.post('/auth/citizen/$action', {'phone': phone, 'password': password});
+  /// Also finishes a sign-up that stopped after Firebase had made the account.
+  Future<void> register(String username, String password, String phone) async {
+    final email = _address(username);
+    String idToken;
+    try {
+      idToken = await api.firebaseToken(email, password, isNew: true);
+    } on ApiException catch (taken) {
+      if (taken.code != 'username_taken') rethrow;
+      try {
+        idToken = await api.firebaseToken(email, password);
+      } on ApiException catch (e) {
+        throw e.code == 'invalid_credentials' ? taken : e;
+      }
+    }
+    await _open(idToken, phone: phone);
+  }
+
+  Future<void> _open(String idToken, {String? phone}) async {
+    final answer = await api.post('/auth/firebase', {'id_token': idToken, 'phone': ?phone});
     api.token = answer['access_token'] as String;
     await _storage.write(key: _key, value: api.token);
     await _loadProfile();
     notifyListeners();
   }
 
-  Future<void> signInStaff(String username, String password) async {
-    final answer = await api.post('/auth/login', {'username': username, 'password': password});
+  /// With [newPassword], it replaces the temporary one that the level above gave.
+  Future<void> signInStaff(String username, String password, {String? newPassword}) async {
+    // The server makes the same address for a staff username (firebase_identity.py).
+    final email = '${username.toLowerCase()}@staff.takrarsetu.invalid';
+    final idToken = await api.firebaseToken(email, password);
+    final answer = newPassword == null
+        ? await api.post('/auth/firebase', {'id_token': idToken})
+        : await api.post('/auth/staff/password', {
+            'id_token': idToken,
+            'new_password': newPassword,
+          });
     final person = Staff.fromJson(answer);
     await _storage.write(key: _staffKey, value: jsonEncode(person.toJson()));
     api.token = answer['access_token'] as String;
@@ -78,7 +107,7 @@ class Session extends ChangeNotifier {
   Future<void> _loadProfile() async {
     final user = Profile.fromJson(await api.get('/citizen/profile'));
     if (kDebugMode) {
-      final threads = SampleThreads(api.baseUrl, user.phone);
+      final threads = SampleThreads(api.baseUrl);
       try {
         await threads.load();
         samples = threads;

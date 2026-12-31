@@ -5,13 +5,14 @@ The citizen pages of the website (`/track`) and the Flutter app (`mobile/`): the
 ## 1. What it does
 
 - The first page asks: citizen or officer? The language can be changed there.
-- A citizen creates an account with a phone number and password. The app finds the village from the phone's position; the citizen confirms it or chooses another one. The phone looks up the place name (Google's service on most Android phones). Our server gets only the names.
+- A citizen creates an account with a username, a mobile number and a password. The app finds the village from the phone's position; the citizen confirms it or chooses another one. The phone looks up the place name (Google's service on most Android phones). Our server gets only the names.
 - Home shows the most supported problem, three numbers, confirmed fixes, the week in one sentence and what still waits. Top ranks the open ones by votes.
 - Report sends a complaint. The citizen chooses each time whether neighbours see it.
 - Mine shows the citizen's own current and past complaints with ID, dates and status.
+- Complaints made by phone call from the account's number are listed there too. Until a fix is proposed, the citizen can attach a photo and post the complaint to neighbours, in the area of the account.
 - Neighbours can answer "Is it really fixed?" while a fix is proposed or resolved. Only answers about the latest fix count. They never change the complaint.
 - A fix or the week can be shared as a picture without photo, text, ID or place.
-- Accounts: the app uses a phone number and password. The website also takes an email address and password, or Google. A phone account works in both.
+- Accounts: a username and password in the app; an email address and password, or Google, on the website. Website accounts with a password also work in the app, but have no mobile number ([FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md)).
 - The website has the citizen functions in Marathi, Hindi and English, plus a dashboard with figures at `/track`. Neighbours' answers, area numbers and sharing are in the app only.
 - Officers see the ranking at `/dashboard/community`, and the photo, place and votes on the case page.
 
@@ -24,7 +25,7 @@ The citizen pages of the website (`/track`) and the Flutter app (`mobile/`): the
 | Complaint ID | No | Yes | Yes |
 | Reporter | No | Yes | Masked reference |
 
-A complaint is in the feed only when the citizen shared it, a policy decision exists, and no decision marks it sensitive or identity-hiding. This is checked on every read, so a later marking removes it. Complaints from WhatsApp, Telegram, phone calls and code sign-ins are never shown.
+A complaint is in the feed only when the citizen shared it, a policy decision exists, and no decision marks it sensitive or identity-hiding. This is checked on every read, so a later marking removes it. Phone calls start private. Complaints from WhatsApp, Telegram and code sign-ins are never shown.
 
 ## 3. Photos
 
@@ -52,7 +53,7 @@ Private and sensitive complaints are never counted.
 
 ## 6. Officers and supervisors
 
-1. Staff sign in with the accounts of the website. They see the open cases of their department, the earliest deadline first.
+1. Staff sign in with the accounts of the website ([STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md)). They see the open cases of their department, the earliest deadline first.
 2. "Work is finished" opens the camera. The shutter works only within 100 m of the citizen's photo, with a location exact to 50 m. The server checks both again (`POST /staff/complaints/{id}/completion`).
 3. The photo, its place and the note become evidence and a review. A different supervisor approves or sends it back. Then the citizen confirms. Submitting never closes a case.
 4. A complaint without a photo place cannot be compared. The supervisor is told so.
@@ -61,7 +62,7 @@ Private and sensitive complaints are never counted.
 
 The website still accepts evidence files without a place.
 
-An officer needs a posting for the area (`user_assignments`). `scripts/seed_demo_staff.py` gives one to `officer_roads`, `officer_water`, `supervisor_roads` and `supervisor_water`.
+An officer needs a posting for the area (`user_assignments`). It comes with the account.
 
 **Demo data:** `scripts/seed_app_demo.py` adds seven made-up complaints in Bhokar Town. It refuses every database that is not on the same computer.
 
@@ -69,15 +70,15 @@ An officer needs a posting for the area (`user_assignments`). `scripts/seed_demo
 
 | Limit | Effect | Action |
 |---|---|---|
-| Phone numbers and email addresses are not proven | One person can make several accounts, or register with another person's number or address | Add an SMS or email code before public use |
+| Mobile numbers are not verified (the owner's decision for the demo) | Whoever enters another person's number sees that person's phone-call complaints, sensitive ones too, and can share the ordinary ones, answer the officer or confirm a fix | Verify the number before public use |
+| Email addresses are not proven | One person can make several accounts | Send a code before public use |
+| Only calls to the Twilio line carry the caller's number | Complaints through the Sarvam voice agent do not appear in the app | Pass the number on |
 | The guided chat on the website can send without a photo | The page moves accounts to the form, but the chat API itself does not check this | Check it in the API before public use |
 | The phone reports the time and place | A changed phone or app can send a false place or an old picture, for completed work too | Treat the photo as a hint, not as proof |
-| Staff passwords are for demos only | Production switches this sign-in off | Add SSO before public use |
 | Villages outside the stored list are not found | The app proposes the taluka, or the list | Load the full village list |
 | A shared photo appears without a check first | A face or number plate can be visible until an officer hides it | Decide on a check before public use |
 | Names in the text are not found | A name can be visible | The app asks people to remove names |
 | Rate limits count by IP address | Many phones behind one mobile network address can be refused together | Count by account before public use |
-| A forgotten password needs `scripts/reset_citizen_password.py` | Existing sign-ins stay valid for up to 7 days | Add a reset with an SMS or email code |
 
 Not built: comments, push messages, account deletion (app stores require it), email or Google sign-in in the app, store release. The Marathi and Hindi texts were not checked by a native speaker.
 

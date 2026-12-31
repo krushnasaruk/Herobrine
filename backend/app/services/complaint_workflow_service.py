@@ -60,6 +60,7 @@ from app.services.filing_progress import (
     filing_steps,
 )
 from app.services.policy_service import PolicyService
+from app.services.routing_service import JurisdictionRoutingService
 from app.services.work_order_workflow import WorkOrderWorkflow
 
 _SCAN_BATCH_SIZE = 500
@@ -213,8 +214,10 @@ class ComplaintWorkflowService:
         escalation: ComplaintEscalation | None = None,
         authorization_service: HierarchicalAuthorizationService | None = None,
         legacy_department_access: bool = True,
+        routing_service: JurisdictionRoutingService | None = None,
         agent_jobs: AgentJobRepository | None = None,
     ) -> None:
+        self._routing = routing_service
         self._complaints = complaint_repository
         self._comms = communication_repository
         self._audit = audit_sink
@@ -307,13 +310,30 @@ class ComplaintWorkflowService:
             reach = reach or await self._auth.load_reach(actor)
             if (
                 record.assigned_officer_id == actor.actor_id
-                and canonical in {CanonicalRole.LOCAL_SUPERVISOR, CanonicalRole.AUTHORITY_HEAD}
+                and canonical is not CanonicalRole.COLLECTOR
                 and any(
                     scope.assignment_role is canonical
                     for scope in reach.scopes
                 )
+                and not (
+                    canonical is CanonicalRole.LOCAL_OFFICER
+                    and action is ComplaintAccessAction.SIGN_OFF_SENSITIVE
+                )
             ):
-                # The case was escalated to this person, also when its place is not known.
+                # The case was given to this person, also when its place is not known.
+                return True
+            if (
+                canonical is CanonicalRole.LOCAL_OFFICER
+                and actor.department_code
+                and dept != actor.department_code.strip().lower()
+            ):
+                return False
+            if (
+                record.administrative_unit_id is None
+                and record.assigned_office_id is None
+                and record.assigned_officer_id in reach.officers
+            ):
+                # The place is known only from the citizen's words, but the officer is theirs.
                 return True
             return await self._auth.can_access_complaint(
                 actor,
@@ -399,6 +419,8 @@ class ComplaintWorkflowService:
 
     def _enforce_citizen_ownership(self, actor: ActorContext, record: ComplaintRecord) -> None:
         """Enforce strict citizen ownership check preserving channel and complaint binding."""
+        if actor.is_caller(record.originating_channel.value, record.channel_user_ref):
+            return
         expected_ref = (actor.channel_user_ref or actor.actor_id).strip()
         if record.channel_user_ref != expected_ref:
             raise AuthorizationError("You do not have permission to access this complaint.")
@@ -1037,11 +1059,14 @@ class ComplaintWorkflowService:
                     actor_id=clean_officer,
                     role=CanonicalRole.LOCAL_OFFICER,
                 )
+                unit_id = record.administrative_unit_id
+                if self._routing is not None:
+                    unit_id = await self._routing.place_for_officer(unit_id, record.location)
                 if await self._auth.has_posting(target_actor) and (
                     not await self._auth.can_access_complaint(
                         target_actor,
                         action=ComplaintAccessAction.MANAGE,
-                        complaint_unit_id=record.administrative_unit_id,
+                        complaint_unit_id=unit_id,
                         complaint_office_id=record.assigned_office_id,
                         complaint_department_code=dept_norm,
                     )
@@ -2033,6 +2058,16 @@ class ComplaintWorkflowService:
             from app.models.enums import Channel
 
             ch = Channel(actor.channel.strip().lower())
+            if actor.caller_ref:
+                own = [
+                    record
+                    for channel, ref in ((ch, target_ref), (Channel.VOICE, actor.caller_ref))
+                    for record in await self._complaints.list_by_channel_user(
+                        originating_channel=channel, channel_user_ref=ref, limit=offset + limit
+                    )
+                ]
+                own.sort(key=lambda item: item.created_at, reverse=True)
+                return tuple(own[offset : offset + limit])
             rows = tuple(
                 await self._complaints.list_by_channel_user(
                     originating_channel=ch,

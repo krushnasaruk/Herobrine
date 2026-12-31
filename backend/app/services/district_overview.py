@@ -217,7 +217,7 @@ class DistrictOverview:
             )
         if not scopes:
             raise AuthorizationError(
-                "This account has no active post in the district. An administrator has to add it.",
+                "This account has no active post in the district. The level above has to add it.",
                 code="no_active_assignment",
             )
         if actor.canonical_role is CanonicalRole.COLLECTOR:
@@ -248,7 +248,18 @@ class DistrictOverview:
                 for scope in scopes
             ]
             return _Reach(
-                or_(*by_department, _c.c.assigned_officer_id == actor.actor_id),
+                or_(
+                    *by_department,
+                    _c.c.assigned_officer_id == actor.actor_id,
+                    # The place is known only from the citizen's words, but the officer is theirs.
+                    and_(
+                        _c.c.administrative_unit_id.is_(None),
+                        _c.c.assigned_office_id.is_(None),
+                        _c.c.assigned_officer_id.in_(
+                            (await self._auth.load_reach(actor)).officers
+                        ),
+                    ),
+                ),
                 " and ".join(sorted(names)),
             )
         return _Reach(

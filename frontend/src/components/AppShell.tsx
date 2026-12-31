@@ -4,13 +4,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, CheckCheck, Menu, Search, UserRound, WifiOff, X } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, tokenResponseToSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCitizenLanguage } from "@/lib/citizenLanguage";
 import { loadCachedDepartments } from "@/lib/masterLists";
 import { LanguagePills } from "@/components/LanguagePills";
 import { SolvedMessage } from "@/components/SolvedMessage";
-import { homeFor, isSenior, ROLE_LABEL } from "@/lib/roles";
+import { homeFor, isSenior, ROLE_LABEL, STAFF_ROLES } from "@/lib/roles";
 import { useSignInOptions } from "@/lib/signInOptions";
 import {
   AuthTokenResponse,
@@ -33,19 +33,23 @@ const OFFICER_NAV = [
   { href: "/dashboard/community", label: "Top voted" },
   { href: "/dashboard/incidents", label: "Incidents" },
 ];
+const ACCOUNTS = { href: "/dashboard/accounts", label: "Staff accounts" };
 const SUPERVISOR_NAV = [
   ...OFFICER_NAV,
   { href: "/dashboard/team", label: "Team" },
+  ACCOUNTS,
   { href: "/dashboard/supervisor", label: "Departments" },
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
 const SENIOR_NAV = [
   { href: "/dashboard/district", label: "District" },
   { href: "/dashboard/team", label: "Team" },
+  ACCOUNTS,
 ];
 const FILING = { href: "/dashboard/filing", label: "Currently filing" };
 const ADMIN_NAV = [
   { href: "/dashboard/admin", label: "Admin" },
+  ACCOUNTS,
   FILING,
   { href: "/dashboard/observatory", label: "AI steps" },
 ];
@@ -105,6 +109,7 @@ export function AppShell({
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [departments, setDepartments] = useState<Array<{ department_code: string; department_name: string }>>([]);
   const [switchingContext, setSwitchingContext] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [showReconnectNotice, setShowReconnectNotice] = useState(false);
   const allowedRolesKey = allowedRoles.join(",");
   const options = useSignInOptions();
@@ -184,29 +189,19 @@ export function AppShell({
     };
   }, [open]);
 
-  const switchPrototypeContext = async (value: string) => {
+  const switchPrototypeContext = async (role: string) => {
     if (switchingContext) return;
     setSwitchingContext(true);
+    setSwitchError(null);
     try {
-      const body =
-        value.startsWith("role:")
-          ? { role: value.slice(5), department_code: null }
-          : { role: "officer", department_code: value };
       const res = await apiFetch<AuthTokenResponse>("/auth/prototype-context", {
         method: "POST",
-        body,
+        body: { role },
       });
-      setSession({
-        accessToken: res.access_token,
-        actorId: res.actor_id,
-        role: res.role,
-        departmentCode: res.department_code,
-        scopes: res.scopes,
-        expiresAtMs: Date.now() + res.expires_in * 1000,
-      });
+      setSession(tokenResponseToSession(res));
       router.push(homeFor(res.role));
-    } catch {
-      // Ignore if prototype context is disabled
+    } catch (err) {
+      setSwitchError(err instanceof ApiError ? err.message : "This did not work. Please try again.");
     } finally {
       setSwitchingContext(false);
     }
@@ -265,7 +260,7 @@ export function AppShell({
       {developer ? (
         <p className="px-4 py-2 text-center text-[12px] leading-4 text-iron print:hidden">
           <span className="font-semibold text-ink">Demo mode.</span> Not production authentication.
-          Prototype persona and department context.
+          Staff levels can be switched without a password.
         </p>
       ) : (
         <div className="hidden h-5 md:block" />
@@ -382,31 +377,27 @@ export function AppShell({
                 {scope && !senior && <p className="mt-0.5 text-[13px] leading-[18px] text-iron">{scope}</p>}
                 {isStaff && developer && (
                   <div className="mt-4">
-                    <label htmlFor="prototype-dept-switch" className="mb-1.5 block text-[13px] font-medium">
+                    <label htmlFor="prototype-role-switch" className="mb-1.5 block text-[13px] font-medium">
                       View as (prototype)
                     </label>
                     <select
-                      id="prototype-dept-switch"
+                      id="prototype-role-switch"
                       disabled={switchingContext}
-                      value={
-                        session.departmentCode ?? `role:${session.role}`
-                      }
+                      value={session.role}
                       onChange={(e) => void switchPrototypeContext(e.target.value)}
                       className="input"
                     >
-                      {session.role === "officer" && !session.departmentCode && (
-                        <option value="role:officer">Officer (all departments)</option>
-                      )}
-                      <option value="role:supervisor">Supervisor (all departments)</option>
-                      <option value="role:authority_head">Authority head</option>
-                      <option value="role:collector">Collector</option>
-                      <option value="role:admin">System administrator</option>
-                      {departments.map((d) => (
-                        <option key={d.department_code} value={d.department_code}>
-                          Dept: {d.department_name}
+                      {STAFF_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
                         </option>
                       ))}
                     </select>
+                    {switchError && (
+                      <p role="alert" className="mt-2 text-[13px] leading-[18px] text-danger">
+                        {switchError}
+                      </p>
+                    )}
                   </div>
                 )}
                 <button

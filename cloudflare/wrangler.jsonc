@@ -26,10 +26,8 @@
   "version_metadata": { "binding": "VERSION" },
   // Every variable and secret here is passed to the containers. Names are those in .env.example.
   "vars": {
-    // Demo only: staff share one password, and anyone with it can sign in as any role.
-    // For real complaints use "production", set the next line to "false" and add real staff accounts.
+    // Demo only. For real complaints use "production".
     "ENVIRONMENT": "staging",
-    "AUTH_DEMO_ACCOUNTS_ENABLED": "true",
     "PERSISTENCE_BACKEND": "postgres",
     "DATABASE_SSL_MODE": "require",
     // Two containers use up to 5 connections each. Keep the total below the Supabase pool size.
@@ -43,5 +41,5 @@
     "VOICE_FALLBACK_CATEGORY_CODE": "c028"
   },
   // Set with `npx wrangler secret put NAME`. Never write their values in this file.
-  "secrets": { "required": ["DATABASE_URL", "AUTH_SIGNING_SECRET", "AUTH_DEMO_PASSWORD"] }
+  "secrets": { "required": ["DATABASE_URL", "AUTH_SIGNING_SECRET", "SYSTEM_ADMIN_USERNAME", "FIREBASE_SERVICE_ACCOUNT"] }
 }

@@ -56,6 +56,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "सर्व तक्रारी",
     hi: "सभी शिकायतें",
   },
+  "All of {}": {
+    mr: "संपूर्ण {}",
+    hi: "पूरा {}",
+  },
   "All of {} taluka": {
     mr: "संपूर्ण {} तालुका",
     hi: "पूरी {} तहसील",
@@ -75,10 +79,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "An authorised officer reviews it. Your identity is hidden, and it is never closed automatically.": {
     mr: "अधिकृत अधिकारी तपासणी करतात. तुमची ओळख गोपनीय राहते. तक्रार आपोआप बंद होत नाही.",
     hi: "अधिकृत अधिकारी समीक्षा करते हैं। आपकी पहचान गुप्त रहती है और शिकायत अपने आप बंद नहीं होती।",
-  },
-  "An email address, or a 10-digit mobile number": {
-    mr: "ईमेल पत्ता किंवा १० अंकी मोबाइल क्रमांक",
-    hi: "ईमेल पता या १० अंकों का मोबाइल नंबर",
   },
   "An officer in the right department reads it.": {
     mr: "योग्य विभागातील अधिकारी ती वाचतात.",
@@ -104,9 +104,9 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "आता उत्तर द्या",
     hi: "अभी जवाब दें",
   },
-  "At least 8 characters. We cannot send you a new one yet.": {
-    mr: "किमान ८ अक्षरे. सध्या आम्ही नवीन पासवर्ड पाठवू शकत नाही.",
-    hi: "कम से कम ८ अक्षर। अभी हम नया पासवर्ड नहीं भेज सकते।",
+  "At least 8 characters": {
+    mr: "किमान ८ अक्षरे",
+    hi: "कम से कम 8 अक्षर",
   },
   "Attached files": {
     mr: "जोडलेल्या फायली",
@@ -148,9 +148,9 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "फाइल निवडा",
     hi: "फ़ाइल चुनें",
   },
-  "Choose the whole taluka if your village is not listed.": {
-    mr: "तुमचे गाव यादीत नसल्यास संपूर्ण तालुका निवडा.",
-    hi: "आपका गाँव सूची में न हो तो पूरी तहसील चुनें।",
+  "Choose the whole area if your place is not listed.": {
+    mr: "तुमचे ठिकाण यादीत नसल्यास संपूर्ण परिसर निवडा.",
+    hi: "आपकी जगह सूची में न हो तो पूरा क्षेत्र चुनें।",
   },
   "Choose where we tell you about changes.": {
     mr: "बदल कुठे कळवायचे ते निवडा.",
@@ -163,10 +163,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "Choose your language and where we tell you about changes.": {
     mr: "भाषा आणि बदल कुठे कळवायचे ते निवडा.",
     hi: "भाषा चुनें और बताएँ कि बदलाव की जानकारी कहाँ दें।",
-  },
-  "Choose your taluka": {
-    mr: "तालुका निवडा",
-    hi: "तहसील चुनें",
   },
   "Citizen": {
     mr: "नागरिक",
@@ -191,6 +187,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "Continue": {
     mr: "पुढे जा",
     hi: "आगे बढ़ें",
+  },
+  "Continue with Google": {
+    mr: "Google ने पुढे जा",
+    hi: "Google से जारी रखें",
   },
   "Correct, continue": {
     mr: "बरोबर, पुढे जा",
@@ -332,13 +332,17 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "या पानांसाठी. तुमची तक्रार तुम्ही लिहिलेल्या भाषेतच राहते.",
     hi: "इन पन्नों के लिए। आपकी शिकायत उसी भाषा में रहती है जिसमें आप लिखते हैं।",
   },
+  "Forgot your password?": {
+    mr: "पासवर्ड विसरलात?",
+    hi: "पासवर्ड भूल गए?",
+  },
   "Form": {
     mr: "फॉर्म",
     hi: "फ़ॉर्म",
   },
-  "Google account": {
-    mr: "Google खाते",
-    hi: "Google खाता",
+  "Google keeps your email address and password for us. Neighbours never see them.": {
+    mr: "तुमचा ईमेल पत्ता आणि पासवर्ड आमच्यासाठी Google सांभाळते. शेजाऱ्यांना ते कधीच दिसत नाहीत.",
+    hi: "आपका ईमेल पता और पासवर्ड हमारे लिए Google संभालता है। पड़ोसी उन्हें कभी नहीं देखते।",
   },
   "Guided chat and voice": {
     mr: "चॅट आणि आवाज",
@@ -379,6 +383,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "I will look first": {
     mr: "आधी जागा पाहून सांगतो",
     hi: "पहले जगह देखकर बताऊँगा",
+  },
+  "If this address has an account, we sent it a link to choose a new password.": {
+    mr: "या पत्त्यावर खाते असेल, तर नवीन पासवर्ड निवडण्याची लिंक पाठवली आहे.",
+    hi: "अगर इस पते पर खाता है, तो हमने नया पासवर्ड चुनने का लिंक भेज दिया है।",
   },
   "In danger now? Call 112": {
     mr: "धोक्यात आहात? ११२ वर कॉल करा",
@@ -583,10 +591,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "Open, at any step": {
     mr: "कोणत्याही टप्प्यावर प्रलंबित",
     hi: "किसी भी चरण पर लंबित",
-  },
-  "Or the 10-digit mobile number of your app account": {
-    mr: "किंवा तुमच्या ॲप खात्याचा १० अंकी मोबाइल क्रमांक",
-    hi: "या आपके ऐप खाते का १० अंकों का मोबाइल नंबर",
   },
   "Order": {
     mr: "क्रम",
@@ -848,9 +852,9 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "पुन्हा फोटो घ्या",
     hi: "फिर फ़ोटो लें",
   },
-  "Taluka": {
-    mr: "तालुका",
-    hi: "तहसील",
+  "Taluka or municipal body": {
+    mr: "तालुका किंवा नगरपालिका",
+    hi: "तहसील या नगरपालिका",
   },
   "Tell us if it is really fixed.": {
     mr: "समस्या खरोखर सुटली का ते सांगा.",
@@ -896,6 +900,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "स्थान पुरेसे अचूक नाही. चांगल्या सिग्नलची वाट पाहून पुन्हा फोटो घ्या.",
     hi: "लोकेशन काफ़ी सटीक नहीं है। बेहतर सिग्नल का इंतज़ार करके फिर फ़ोटो लें।",
   },
+  "The name or password is wrong.": {
+    mr: "नाव किंवा पासवर्ड चुकीचा आहे.",
+    hi: "नाम या पासवर्ड ग़लत है।",
+  },
   "The officer has a question for you.": {
     mr: "अधिकाऱ्यांनी तुम्हाला प्रश्न विचारला आहे.",
     hi: "अधिकारी ने आपसे सवाल पूछा है।",
@@ -907,6 +915,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "The reporter and the exact place are hidden.": {
     mr: "तक्रारदाराची ओळख आणि नेमके ठिकाण लपवले आहे.",
     hi: "शिकायतकर्ता की पहचान और सटीक जगह छिपाई गई है।",
+  },
+  "This account is disabled.": {
+    mr: "हे खाते बंद केले आहे.",
+    hi: "यह खाता बंद कर दिया गया है।",
   },
   "This browser could not save the draft. Keep this page open to retry.": {
     mr: "ब्राउझरमध्ये मसुदा जतन झाला नाही. पुन्हा प्रयत्नासाठी हे पान उघडे ठेवा.",
@@ -932,10 +944,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "स्वतःच्या तक्रारीवर मत देता येत नाही.",
     hi: "अपनी शिकायत पर वोट नहीं दे सकते।",
   },
-  "This phone number already has an account.": {
-    mr: "या क्रमांकाचे खाते आधीच आहे.",
-    hi: "इस नंबर का खाता पहले से है।",
-  },
   "This photo is older than one day. Take a new one.": {
     mr: "हा फोटो एक दिवसापेक्षा जुना आहे. नवीन फोटो घ्या.",
     hi: "यह फ़ोटो एक दिन से पुरानी है। नई फ़ोटो लें।",
@@ -960,6 +968,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "या नेटवर्कवरून अनेक विनंत्या आल्या आहेत. एक मिनिट थांबा.",
     hi: "इस नेटवर्क से बहुत अनुरोध आए हैं। एक मिनट रुकें।",
   },
+  "Too many wrong tries. Wait a few minutes.": {
+    mr: "खूप वेळा चुकीचा प्रयत्न झाला. काही मिनिटे थांबा.",
+    hi: "बहुत बार ग़लत कोशिश हुई। कुछ मिनट रुकें।",
+  },
   "Transport Department": {
     mr: "वाहतूक विभाग",
     hi: "परिवहन विभाग",
@@ -967,6 +979,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "Type of problem": {
     mr: "समस्येचा प्रकार",
     hi: "समस्या का प्रकार",
+  },
+  "Type your email address first.": {
+    mr: "आधी तुमचा ईमेल पत्ता लिहा.",
+    hi: "पहले अपना ईमेल पता लिखें।",
   },
   "Under Alerts, when you are signed in": {
     mr: "प्रवेश केल्यावर \"सूचना\" मध्ये",
@@ -992,9 +1008,9 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "तातडीचे",
     hi: "तत्काल",
   },
-  "Village or town": {
-    mr: "गाव किंवा शहर",
-    hi: "गाँव या शहर",
+  "Village, town or ward": {
+    mr: "गाव, शहर किंवा प्रभाग",
+    hi: "गाँव, शहर या वार्ड",
   },
   "Voice notes are not available right now. Please type your complaint.": {
     mr: "आवाजाची नोंद सध्या उपलब्ध नाही. कृपया तक्रार लिहा.",
@@ -1035,10 +1051,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "We could not suggest a type. Please choose one yourself.": {
     mr: "प्रकार सुचवता आला नाही. कृपया स्वतः निवडा.",
     hi: "प्रकार नहीं सुझा सके। कृपया खुद चुनें।",
-  },
-  "We do not store your Google email address or name.": {
-    mr: "आम्ही तुमचा Google ईमेल किंवा नाव साठवत नाही.",
-    hi: "हम आपका Google ईमेल या नाम नहीं रखते।",
   },
   "We filled it in below. Change it if it is wrong.": {
     mr: "आम्ही खाली भरले आहे. चुकीचे असल्यास बदला.",
@@ -1124,14 +1136,6 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
     mr: "मराठी, हिंदी किंवा इंग्रजीत लिहा. कोणत्या विभागाकडे जाईल ते जिल्ह्याचे नियम ठरवतात.",
     hi: "मराठी, हिंदी या अंग्रेज़ी में लिखें। किस विभाग को जाएगी, यह ज़िले के नियम तय करते हैं।",
   },
-  "Wrong email address or password. After 5 wrong tries, wait 15 minutes.": {
-    mr: "ईमेल पत्ता किंवा पासवर्ड चुकीचा आहे. ५ चुकीच्या प्रयत्नांनंतर १५ मिनिटे थांबा.",
-    hi: "ईमेल पता या पासवर्ड गलत है। ५ गलत प्रयासों के बाद १५ मिनट रुकें।",
-  },
-  "Wrong phone number or password. After 5 wrong tries, wait 15 minutes.": {
-    mr: "क्रमांक किंवा पासवर्ड चुकीचा आहे. ५ चुकीच्या प्रयत्नांनंतर १५ मिनिटे थांबा.",
-    hi: "नंबर या पासवर्ड गलत है। ५ गलत प्रयासों के बाद १५ मिनट रुकें।",
-  },
   "Yes, it is fixed": {
     mr: "हो, समस्या सुटली",
     hi: "हाँ, हल हो गई",
@@ -1139,6 +1143,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "You are signed in for tracking only. Make a citizen account to see and vote on complaints in your area.": {
     mr: "तुम्ही फक्त तक्रार पाहण्यासाठी प्रवेश केला आहे. परिसरातील तक्रारी पाहण्यासाठी आणि मत देण्यासाठी नागरिक खाते तयार करा.",
     hi: "आपने केवल शिकायत देखने के लिए साइन इन किया है। क्षेत्र की शिकायतें देखने और वोट देने के लिए नागरिक खाता बनाएँ।",
+  },
+  "You are signed in.": {
+    mr: "तुम्ही साइन इन केले आहे.",
+    hi: "आप साइन इन हैं।",
   },
   "You can add a photo, video or voice recording for the officer.": {
     mr: "अधिकाऱ्यांसाठी फोटो, व्हिडिओ किंवा आवाजाची नोंद जोडू शकता.",
@@ -1195,6 +1203,10 @@ export const CITIZEN_TEXT: Record<string, { mr: string; hi: string } | undefined
   "Your area": {
     mr: "तुमचा परिसर",
     hi: "आपका क्षेत्र",
+  },
+  "Your browser blocked the Google window. Allow pop-ups for this site and try again.": {
+    mr: "ब्राउझरने Google ची विंडो अडवली. या साइटसाठी पॉप-अपला परवानगी द्या आणि पुन्हा प्रयत्न करा.",
+    hi: "ब्राउज़र ने Google की विंडो रोक दी। इस साइट के लिए पॉप-अप की अनुमति दें और फिर कोशिश करें।",
   },
   "Your comment": {
     mr: "तुमचा अभिप्राय",

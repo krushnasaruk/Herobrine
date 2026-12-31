@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../api.dart';
 import '../format.dart';
@@ -8,6 +9,7 @@ import '../samples.dart';
 import '../state.dart';
 import '../style.dart';
 import 'account.dart';
+import 'camera.dart';
 import 'post.dart';
 import 'text_sheet.dart';
 import 'sample_row.dart';
@@ -256,9 +258,10 @@ class _MineScreenState extends State<MineScreen> {
 
 /// One of the user's own complaints with everything that happened to it.
 class ComplaintScreen extends StatefulWidget {
-  const ComplaintScreen(this.id, {super.key, this.answer = false});
+  const ComplaintScreen(this.id, {super.key, this.answer = false, this.takePhoto = takeSpotPhoto});
 
   final String id;
+  final Future<SpotPhoto?> Function(BuildContext) takePhoto;
 
   /// Ask the open question as soon as the complaint is loaded.
   final bool answer;
@@ -269,7 +272,7 @@ class ComplaintScreen extends StatefulWidget {
 
 class _ComplaintScreenState extends State<ComplaintScreen> {
   Complaint? _complaint;
-  bool _isPublic = false, _hasPhoto = false, _busy = false;
+  bool _isPublic = false, _hasPhoto = false, _canShare = false, _busy = false;
   int _upvotes = 0, _downvotes = 0, _fixYes = 0, _fixNo = 0;
   ApiException? _error;
 
@@ -293,6 +296,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
         _complaint = complaint;
         _isPublic = community['is_public'];
         _hasPhoto = community['has_photo'];
+        _canShare = community['can_share'];
         _upvotes = community['upvotes'];
         _downvotes = community['downvotes'];
         _fixYes = community['fix_yes'];
@@ -304,15 +308,54 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
     }
   }
 
-  Future<void> _post(String action, [Map<String, String> body = const {}]) async {
+  Future<void> _post(String action, [Map<String, String> body = const {}]) =>
+      _change(AppScope.of(context).api.post('$_path/$action', body));
+
+  Future<void> _change(Future<dynamic> request) async {
     setState(() => _busy = true);
     try {
-      await AppScope.of(context).api.post('$_path/$action', body);
+      await request;
     } on ApiException catch (e) {
       if (mounted) showMessage(context, e.message);
     }
     await _load();
     if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _addPhoto() async {
+    final photo = await widget.takePhoto(context);
+    if (photo == null || !mounted) return;
+    final api = AppScope.of(context).api;
+    await _change(
+      api.send(
+        http.MultipartRequest('POST', api.uri('$_path/photo'))
+          ..fields.addAll(photo.fields)
+          ..files.add(http.MultipartFile.fromBytes('photo', photo.bytes, filename: 'photo.jpg')),
+        timeout: const Duration(seconds: 90),
+      ),
+    );
+  }
+
+  /// Shows the text as neighbours will read it before anything becomes public.
+  Future<void> _publish() async {
+    setState(() => _busy = true);
+    String? text;
+    try {
+      final answer = await AppScope.of(context).api
+          .post('/community/preview', {'description': _complaint!.text});
+      text = answer['description'] as String;
+    } on ApiException catch (e) {
+      if (mounted) showMessage(context, e.message);
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (text == null) return;
+    final agreed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _PublishSheet(text!, hasPhoto: _hasPhoto),
+    );
+    if (agreed == true && mounted) await _post('publish');
   }
 
   Future<void> _answer() async {
@@ -439,6 +482,23 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
             : context.t('Private, not in the area feed'),
         last: true,
       ),
+      if (_canShare && !_hasPhoto) ...[
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _addPhoto,
+          icon: const AppIcon(Glyph.camera, color: brand),
+          label: Text(context.t('Attach photo')),
+        ),
+        if (_isPublic) Text(context.t('Neighbours will see this photo.'), style: t14),
+      ],
+      if (_canShare && !_isPublic) ...[
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _publish,
+          icon: const AppIcon(Glyph.eye, color: brand),
+          label: Text(context.t('Post to public')),
+        ),
+      ],
       const SizedBox(height: 16),
       Text(context.t('What you wrote'), style: t20),
       const SizedBox(height: 8),
@@ -460,6 +520,45 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
         ),
     ];
   }
+}
+
+class _PublishSheet extends StatelessWidget {
+  const _PublishSheet(this.text, {required this.hasPhoto});
+
+  final String text;
+  final bool hasPhoto;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          Text(context.t('Neighbours will see'), style: t20),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: const BoxDecoration(color: page, borderRadius: radius),
+            child: Text(text),
+          ),
+          if (hasPhoto) Text(context.t('Neighbours will see this photo.'), style: t14),
+          Text(
+            context.t('Your name, number and the exact place stay hidden. You cannot undo this.'),
+            style: t14,
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(context.t('Post to public')),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(context.t('Keep it private')),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _FixedSheet extends StatelessWidget {

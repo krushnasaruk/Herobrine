@@ -120,6 +120,17 @@ complaints_table = Table(
     Column("sentiment_analyzed_at", DateTime(timezone=True), nullable=True),
     # Shown to neighbours in the area feed, unless a policy decision marks it sensitive.
     Column("is_public", Boolean, nullable=False, server_default=text("false")),
+    # The feed of a shared phone-call complaint, which has no administrative_unit_id.
+    Column(
+        "public_unit_id",
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "administrative_units.id",
+            name="fk_complaints_public_unit_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    ),
     Column("ai_summary", Text, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
@@ -1692,6 +1703,7 @@ realtime_events_table = Table(
 
 Index("ix_realtime_events_created_at", realtime_events_table.c.created_at)
 
+# Citizens sign in through Firebase. Rows with a phone, email or google_sub are from before that.
 citizen_accounts_table = Table(
     "citizen_accounts",
     metadata,
@@ -1700,6 +1712,9 @@ citizen_accounts_table = Table(
     Column("email", String(254), nullable=True),
     Column("password_hash", String(255), nullable=True),
     Column("google_sub", String(255), nullable=True),
+    Column("firebase_uid", String(128), nullable=True),
+    # Given at sign-up and not verified. Written like the channel_user_key of a phone call.
+    Column("contact_phone", String(16), nullable=True),
     Column(
         "home_unit_id",
         PGUUID(as_uuid=True),
@@ -1718,16 +1733,40 @@ citizen_accounts_table = Table(
     UniqueConstraint("phone", name="uq_citizen_accounts_phone"),
     UniqueConstraint("email", name="uq_citizen_accounts_email"),
     UniqueConstraint("google_sub", name="uq_citizen_accounts_google_sub"),
+    UniqueConstraint("firebase_uid", name="uq_citizen_accounts_firebase_uid"),
     CheckConstraint("email = lower(email)", name="lowercase_email"),
     CheckConstraint(
         "(phone IS NOT NULL OR email IS NOT NULL) = (password_hash IS NOT NULL)",
         name="login_with_password",
     ),
     CheckConstraint(
-        "phone IS NOT NULL OR email IS NOT NULL OR google_sub IS NOT NULL",
+        "phone IS NOT NULL OR email IS NOT NULL OR google_sub IS NOT NULL "
+        "OR firebase_uid IS NOT NULL",
         name="has_sign_in_method",
     ),
     CheckConstraint("phone ~ '^\\+91[6-9][0-9]{9}$'", name="valid_phone"),
+    CheckConstraint("contact_phone ~ '^91[6-9][0-9]{9}$'", name="valid_contact_phone"),
+)
+
+# People who sign in as staff. What they may see comes from their row in user_assignments, where
+# user_actor_id is the username. Firebase keeps the passwords.
+staff_accounts_table = Table(
+    "staff_accounts",
+    metadata,
+    Column("username", String(32), primary_key=True),
+    Column("display_name", String(120), nullable=False),
+    Column("canonical_role", String(32), nullable=False),
+    Column("must_change_password", Boolean, nullable=False, server_default=text("true")),
+    Column("is_active", Boolean, nullable=False, server_default=text("true")),
+    Column("created_by", String(128), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("username ~ '^[a-z][a-z0-9._]{2,31}$'", name="valid_username"),
+    CheckConstraint("char_length(btrim(display_name)) > 0", name="display_name_nonempty"),
+    CheckConstraint(
+        "canonical_role IN ('local_officer', 'local_supervisor', 'authority_head', 'collector')",
+        name="valid_staff_role",
+    ),
 )
 
 complaint_votes_table = Table(

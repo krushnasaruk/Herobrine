@@ -47,7 +47,7 @@ The bundled [organizer files](../../datasets/policy_updates/README.txt) are synt
 
 For live UI work, use a dedicated disposable or local PostgreSQL 16 database with pgvector. One option is `docker compose up -d postgres` from the repository root, using the matching local password and database name from [Compose](../../docker-compose.yml). Confirm the target before migrating or seeding.
 
-From `backend/`, copy the [environment template](../../.env.example) to `.env` if it does not already exist. Configure `ENVIRONMENT=development`, `PERSISTENCE_BACKEND=postgres`, a loopback `DATABASE_URL`, `DATABASE_SSL_MODE=disable` for a loopback server without TLS, and a local `AUTH_SIGNING_SECRET` of at least 32 characters. Keep the AI, embeddings and WhatsApp providers set to `mock`. If needed, enable `AUTH_DEV_LOGIN_ENABLED=true` for loopback-only development access.
+From `backend/`, copy the [environment template](../../.env.example) to `.env` if it does not already exist. Configure `ENVIRONMENT=development`, `PERSISTENCE_BACKEND=postgres`, a loopback `DATABASE_URL`, `DATABASE_SSL_MODE=disable` for a loopback server without TLS, and a local `AUTH_SIGNING_SECRET` of at least 32 characters. Keep the AI, embeddings and WhatsApp providers set to `mock`. Set up [Firebase sign-in](../FIREBASE_SIGN_IN.md) and `SYSTEM_ADMIN_USERNAME` to add staff ([STAFF_ACCOUNTS.md](../STAFF_ACCOUNTS.md)). If needed, enable `AUTH_DEV_LOGIN_ENABLED=true` for loopback-only development access.
 
 ```sh
 # In backend/, using the activated development environment

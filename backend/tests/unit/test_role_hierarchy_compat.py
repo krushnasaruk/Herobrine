@@ -204,7 +204,7 @@ def test_existing_legacy_jwt_and_role_authorization_remain_intact() -> None:
     assert ensure_actor_authorized(verified, {Role.OFFICER, Role.SUPERVISOR}) is verified
 
 
-def test_legacy_staff_login_and_dev_login_compatibility() -> None:
+def test_dev_login_keeps_the_legacy_role_names() -> None:
     pytest.importorskip(
         "langgraph",
         reason="Login integration test requires the app's AI dependencies.",
@@ -219,24 +219,18 @@ def test_legacy_staff_login_and_dev_login_compatibility() -> None:
         environment=Environment.DEVELOPMENT,
         persistence_backend="memory",
         auth_signing_secret=_TEST_SECRET,
-        auth_demo_accounts_enabled=True,
-        auth_demo_password="synthetic-dev-password",
         auth_dev_login_enabled=True,
     )
     app = create_app(settings=settings)
     with TestClient(app) as client:
-        for username, expected_role in [
-            ("officer", "officer"),
-            ("supervisor", "supervisor"),
-            ("admin", "admin"),
-        ]:
+        for role in ("officer", "supervisor", "admin"):
             resp = client.post(
-                "/api/v1/auth/login",
-                json={"username": username, "password": "synthetic-dev-password"},
+                "/api/v1/auth/dev-login",
+                json={"role": role},
             )
             assert resp.status_code == 200
             body = resp.json()
-            assert body["role"] == expected_role
+            assert body["role"] == role
             assert normalize_role(body["role"]) in HUMAN_CANONICAL_ROLES
 
         citizen_resp = client.post("/api/v1/auth/dev-login", json={"role": "student"})

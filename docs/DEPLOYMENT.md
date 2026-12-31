@@ -84,7 +84,8 @@ npm run dev
 | `DATABASE_SSL_MODE` | `require` | Yes | TLS to Supabase |
 | `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | `7` / `0` | Yes | Connections of the API, kept open because opening one takes seconds when the database is far away. Run the API in or near the database region. The worker and the Telegram bot use at most 3 each. Together they must stay under the pooler limit (15 on Supabase) |
 | `AUTH_SIGNING_SECRET` | `>=32-char random` | Yes | HMAC-SHA256 JWT & citizen OTP challenge signing secret |
-| `AUTH_DEMO_ACCOUNTS_ENABLED` | `false` | Must be `false` | Disables seeded demo credentials in production |
+| `FIREBASE_SERVICE_ACCOUNT` | JSON key, one line | Yes | Checks sign-ins and creates staff logins ([FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md)). Without it nobody can sign in |
+| `SYSTEM_ADMIN_USERNAME` | (unset) | Yes | The administrator, who creates all other staff accounts ([STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md)) |
 | `AUTH_DEV_LOGIN_ENABLED` | `false` | Must be `false` | Sign-in without a password, for development only. Refused in staging too |
 | `CORS_ALLOWED_ORIGINS` | `["https://app.domain"]` | Yes (`https://`) | Allowed browser & WebSocket `Origin` list |
 | `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_IPS` | `true` / `["127.0.0.1"]` | Behind reverse proxy | Right-to-left `X-Forwarded-For` client IP resolution |
@@ -250,7 +251,8 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
    ```bash
    npx wrangler secret put DATABASE_URL         # the hackfusion_app role, session pooler, port 5432
    npx wrangler secret put AUTH_SIGNING_SECRET  # at least 32 random characters: openssl rand -hex 32
-   npx wrangler secret put AUTH_DEMO_PASSWORD   # shared staff password: openssl rand -base64 18
+   npx wrangler secret put SYSTEM_ADMIN_USERNAME
+   jq -c . firebase-key.json | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT  # docs/FIREBASE_SIGN_IN.md
    ```
 
    Add other keys the same way, for example `AI_API_KEY` or `TWILIO_AUTH_TOKEN`. Settings that are not secret go in `vars`.
@@ -264,7 +266,7 @@ A small Worker (`cloudflare/src/index.ts`) receives every API request and passes
 
    The API address is fixed at build time. Deploy the website again if it changes.
 
-**Staff sign-in:** the config is set for a demo: `ENVIRONMENT` is `staging`, and staff choose a role and department and use one shared password. Anyone with that password can sign in as any role, including admin, so use made-up data only and change the password after the demo. For real complaints, set `ENVIRONMENT` to `production` and `AUTH_DEMO_ACCOUNTS_ENABLED` to `false`. Staff then sign in with Google: [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md).
+**Staff sign-in:** the administrator signs in with the two secrets above and creates the other accounts: [STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md). `ENVIRONMENT` is `staging` for a demo with made-up data. For real complaints, set it to `production` and end the made-up staff first.
 
 **Good to know**
 - A deployment or a changed secret restarts both containers. Open calls and live updates are interrupted.
@@ -393,7 +395,7 @@ server {
 
 ## 7. Production Configuration Guardrails & Troubleshooting
 
-`ENVIRONMENT=production` fails closed on startup if `DEBUG=true`, `CORS_ALLOWED_ORIGINS` includes `*` or non-HTTPS origins, `PERSISTENCE_BACKEND=memory`, `POLICY_DEFAULT_HUMAN_REVIEW=false`, `AUTH_DEMO_ACCOUNTS_ENABLED=true`, `AUTH_DEV_LOGIN_ENABLED=true`, `WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED=false`, `VOICE_PUBLIC_BASE_URL` is not `https://`, `RATE_LIMIT_ENABLED=false`, or `AUTH_SIGNING_SECRET` < 32 chars.
+`ENVIRONMENT=production` fails closed on startup if `DEBUG=true`, `CORS_ALLOWED_ORIGINS` includes `*` or non-HTTPS origins, `PERSISTENCE_BACKEND=memory`, `POLICY_DEFAULT_HUMAN_REVIEW=false`, `AUTH_DEV_LOGIN_ENABLED=true`, `WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED=false`, `VOICE_PUBLIC_BASE_URL` is not `https://`, `RATE_LIMIT_ENABLED=false`, or `AUTH_SIGNING_SECRET` < 32 chars.
 
 - **`/api/v1/health/ready` returns 503:** Verify the Supabase project is running, `DATABASE_URL` uses the session pooler with the `<role>.<project-ref>` username, and `alembic upgrade head` completed.
 - **Worker shows `stale` in `/api/v1/ops/status`:** Check `docker compose logs worker` and verify `DATABASE_URL` matches `backend`.

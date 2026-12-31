@@ -20,14 +20,14 @@ Release checks: [SECURITY_CHECKLIST.md](../SECURITY_CHECKLIST.md). Incident step
 | Officer | Own department | Investigate, ask, prove a fix, transfer, escalate |
 | Supervisor | Own department, or all when no department is set | Assign, approve, sign off sensitive cases |
 | Authority head, collector | Area of their post, or the district; reporter hidden | Instruct staff |
-| Admin | All, but acts on no case | Load data, view policy and AI traces |
+| Admin | All, but acts on no case | Staff accounts, data, policy, AI traces |
 
 - Tokens are signed (HS256), expire, carry role and department. Production requires a posting (`LEGACY_DEPARTMENT_ACCESS`).
-- A one-time code gives a token for one complaint only. App accounts use a password (PBKDF2, 600,000 rounds), lock after 5 wrong tries, and get a 7-day token.
-- Google sign-in: signature, audience, issuer and age are checked. Staff roles: only `GOOGLE_STAFF_ACCOUNTS`; `all` allows any. Only Google's account number is stored.
+- A one-time code gives a token for one complaint only. Firebase checks citizen passwords; the token lasts 7 days.
+- Staff accounts come from the level above ([rules](STAFF_ACCOUNTS.md)), use Firebase too, and need an own password first. Only our service account can make a `staff:` user ID ([details](FIREBASE_SIGN_IN.md)). Sessions outlive a reset up to 1 hour.
 - One-time codes are stored as a keyed hash, expire, and lock after repeated tries.
 - Live updates use a one-time ticket, not the URL token.
-- Production refuses demo accounts. Developer sign-in is off by default, and refused in staging.
+- Developer sign-in is off by default, and refused in staging.
 
 ## 3. Sensitive cases
 
@@ -82,7 +82,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 
 - Only in `backend/.env` or the host's secret store. `.env.example` has names only.
 - Never in Git, logs, tickets or the frontend. Values that start with `NEXT_PUBLIC_` are public.
-- Replace leaked keys.
+- Replace leaks.
 
 ## 8. Audit
 
@@ -99,7 +99,7 @@ Citizen text and past cases are data, not instructions. Model output with script
 | `/docs` is open on every environment | Turn it off in production |
 | Phone numbers of accounts are not proven | Add an SMS code |
 | Migrations do not enable row level security, so the Supabase Data API could expose tables | Turn it off and revoke grants ([DEPLOYMENT.md](DEPLOYMENT.md), section 6) |
-| No outside security test | Do before launch |
+| No outside security test | Before launch |
 
 ## 10. Rules for contributors
 

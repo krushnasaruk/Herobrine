@@ -6,7 +6,7 @@ office/department UUID-to-code scoping, and explicit legacy complaint access rul
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -79,6 +79,7 @@ _ALLOWED_ROLE_OFFICE_UNIT_PAIRS: dict[
         {
             (OfficeType.BDO_OFFICE, AdministrativeUnitType.TALUKA),
             (OfficeType.MUNICIPAL_ZONE_OFFICE, AdministrativeUnitType.MUNICIPAL_ZONE),
+            (OfficeType.ULB_HQ, AdministrativeUnitType.MUNICIPAL_ZONE),
         }
     ),
     CanonicalRole.LOCAL_OFFICER: frozenset(
@@ -88,9 +89,58 @@ _ALLOWED_ROLE_OFFICE_UNIT_PAIRS: dict[
             (OfficeType.MUNICIPAL_DEPT_OFFICE, AdministrativeUnitType.WARD),
             (OfficeType.MUNICIPAL_DEPT_OFFICE, AdministrativeUnitType.MUNICIPAL_ZONE),
             (OfficeType.MUNICIPAL_DEPT_OFFICE, AdministrativeUnitType.URBAN_LOCAL_BODY),
+            # Most places have no office of their own, so officers also work from the one above.
+            (OfficeType.BDO_OFFICE, AdministrativeUnitType.GRAM_PANCHAYAT),
+            (OfficeType.BDO_OFFICE, AdministrativeUnitType.VILLAGE),
+            (OfficeType.MUNICIPAL_ZONE_OFFICE, AdministrativeUnitType.MUNICIPAL_ZONE),
+            (OfficeType.MUNICIPAL_ZONE_OFFICE, AdministrativeUnitType.WARD),
+            (OfficeType.ULB_HQ, AdministrativeUnitType.URBAN_LOCAL_BODY),
+            (OfficeType.ULB_HQ, AdministrativeUnitType.MUNICIPAL_ZONE),
+            (OfficeType.ULB_HQ, AdministrativeUnitType.WARD),
         }
     ),
 }
+
+# Whose accounts and postings each level looks after. The administrator looks after everyone's.
+_NEXT_LEVEL: dict[CanonicalRole, CanonicalRole] = {
+    CanonicalRole.COLLECTOR: CanonicalRole.AUTHORITY_HEAD,
+    CanonicalRole.AUTHORITY_HEAD: CanonicalRole.LOCAL_SUPERVISOR,
+    CanonicalRole.LOCAL_SUPERVISOR: CanonicalRole.LOCAL_OFFICER,
+}
+
+
+def roles_managed_by(role: CanonicalRole | None) -> tuple[CanonicalRole, ...]:
+    """The staff roles whose accounts this role may create, highest first."""
+    if role is CanonicalRole.SYSTEM_ADMIN:
+        return (CanonicalRole.COLLECTOR, *_NEXT_LEVEL.values())
+    below = _NEXT_LEVEL.get(role) if role is not None else None
+    return (below,) if below is not None else ()
+
+
+def closest_office(
+    role: CanonicalRole,
+    unit_id: UUID,
+    units: Mapping[UUID, AdministrativeUnitRecord],
+    offices: Collection[OfficeRecord],
+) -> OfficeRecord | None:
+    """The office a person of this role works from when they look after this area."""
+    target = units.get(unit_id)
+    unit = target
+    while target is not None and unit is not None:
+        here = [
+            office
+            for office in offices
+            if office.administrative_unit_id == unit.id
+            and office.is_active
+            and office.department_id is None
+            and _is_role_office_unit_consistent(
+                role=role, office_type=office.office_type, unit_type=target.unit_type
+            )
+        ]
+        if here:
+            return min(here, key=lambda office: office.office_code)
+        unit = units.get(unit.parent_id) if unit.parent_id is not None else None
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +168,8 @@ class ActorReach:
     scopes: tuple[ResolvedScope, ...] = ()
     units: Mapping[UUID, AdministrativeUnitRecord] = field(default_factory=dict)
     offices: Mapping[UUID, OfficeRecord] = field(default_factory=dict)
+    # For a supervisor: the local officers posted in their area.
+    officers: frozenset[str] = frozenset()
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -281,7 +333,19 @@ class HierarchicalAuthorizationService:
                     jurisdiction_unit_type=jur_unit.unit_type,
                 )
             )
-        return ActorReach(tuple(scopes), units, offices)
+        officers: frozenset[str] = frozenset()
+        if canonical is CanonicalRole.LOCAL_SUPERVISOR and scopes:
+            officers = frozenset(
+                post.user_actor_id
+                for post in await self._hierarchy.list_user_assignments(active_only=True)
+                if post.canonical_role is CanonicalRole.LOCAL_OFFICER
+                and any(
+                    _is_within(units, scope.jurisdiction_unit_id, post.jurisdiction_unit_id)
+                    for scope in scopes
+                    if scope.assignment_role is canonical
+                )
+            )
+        return ActorReach(tuple(scopes), units, offices, officers)
 
     async def has_posting(self, actor: ActorContext) -> bool:
         """True when an area posting is on record, even one that ended."""
@@ -434,6 +498,30 @@ class HierarchicalAuthorizationService:
                 "jurisdiction and role."
             )
 
+    def manages(
+        self,
+        actor: ActorContext,
+        role: CanonicalRole,
+        unit_id: UUID,
+        reach: ActorReach,
+    ) -> bool:
+        """May the actor look after the accounts and postings of this role in this area?"""
+        own = actor.canonical_role
+        if role not in roles_managed_by(own):
+            return False
+        return own is CanonicalRole.SYSTEM_ADMIN or any(
+            scope.assignment_role is own
+            and self._scope_allows_complaint(
+                scope,
+                reach,
+                action=ComplaintAccessAction.READ,
+                complaint_unit_id=unit_id,
+                complaint_office_id=None,
+                complaint_department_code=scope.office_department_code,
+            )
+            for scope in reach.scopes
+        )
+
     async def provision_assignment(
         self,
         actor: ActorContext,
@@ -450,10 +538,12 @@ class HierarchicalAuthorizationService:
         audit_sink: AuditSink | None = None,
         request_id: str | None = None,
     ) -> UserAssignmentRecord:
-        """Provision an official role/office/jurisdiction assignment (SYSTEM_ADMIN only)."""
-        if not self.can_perform_system_admin_action(actor):
+        """Provision an official role/office/jurisdiction assignment for a lower level."""
+        if not self.can_perform_system_admin_action(actor) and not self.manages(
+            actor, canonical_role, jurisdiction_unit_id, await self.load_reach(actor)
+        ):
             raise AuthorizationError(
-                "Only a System Administrator can provision or modify staff assignments."
+                "You can add staff only one level below you, inside your own area."
             )
         target_actor = user_actor_id.strip()
         if not target_actor:
@@ -542,14 +632,19 @@ class HierarchicalAuthorizationService:
         audit_sink: AuditSink | None = None,
         request_id: str | None = None,
     ) -> UserAssignmentRecord:
-        """Auditably revoke an active staff assignment (SYSTEM_ADMIN only)."""
-        if not self.can_perform_system_admin_action(actor):
-            raise AuthorizationError(
-                "Only a System Administrator can revoke staff assignments."
-            )
+        """Auditably revoke an active staff assignment of a lower level."""
         existing = await self._hierarchy.get_user_assignment(assignment_id)
         if existing is None:
             raise NotFoundError(f"Assignment '{assignment_id}' was not found.")
+        if not self.can_perform_system_admin_action(actor) and not self.manages(
+            actor,
+            existing.canonical_role,
+            existing.jurisdiction_unit_id,
+            await self.load_reach(actor),
+        ):
+            raise AuthorizationError(
+                "You can end postings only one level below you, inside your own area."
+            )
         if existing.user_actor_id == actor.actor_id.strip():
             raise AuthorizationError("Administrators cannot modify their own assignments.")
         now = self._now_utc(None)

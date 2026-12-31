@@ -17,6 +17,7 @@ import 'package:takrarsetu/language.dart';
 import 'package:takrarsetu/screens/area.dart';
 import 'package:takrarsetu/screens/camera.dart';
 import 'package:takrarsetu/screens/fixed.dart';
+import 'package:takrarsetu/screens/mine.dart';
 import 'package:takrarsetu/screens/post.dart';
 import 'package:takrarsetu/screens/report.dart';
 import 'package:takrarsetu/screens/shell.dart';
@@ -45,7 +46,8 @@ class FakeServer {
   List<Map<String, dynamic>> evidence = [];
   Map<String, dynamic>? review;
   Map<String, dynamic>? detected;
-  bool offline = false, tokenExpired = false, hasAccount = true;
+  bool offline = false, tokenExpired = false, hasAccount = true, nameTaken = false;
+  bool isPublic = false, ownPhoto = false, canShare = false;
 
   /// When set, votes wait for it and are then refused with its message.
   Completer<String>? refuseVote;
@@ -86,31 +88,58 @@ class FakeServer {
     'review_pending': reviewPending,
   };
 
+  /// Staff passwords in these tests are 'right' and 'temporary'. The ID token says which was used.
+  http.Response _firebase(http.Request request) {
+    expect(request.headers.keys.map((k) => k.toLowerCase()), isNot(contains('authorization')));
+    if (request.url.path.endsWith(':sendOobCode')) return _json({});
+    final {'email': String email, 'password': String password} =
+        jsonDecode(request.body) as Map<String, dynamic>;
+    final isStaff = email.endsWith('@staff.takrarsetu.invalid');
+    final known = isStaff ? password == 'right' || password == 'temporary' : hasAccount;
+    if (!known && !request.url.path.endsWith(':signUp')) {
+      return _json({
+        'error': {'message': 'INVALID_LOGIN_CREDENTIALS'},
+      }, 400);
+    }
+    if (nameTaken && request.url.path.endsWith(':signUp')) {
+      return _json({
+        'error': {'message': 'EMAIL_EXISTS'},
+      }, 400);
+    }
+    return _json({'idToken': isStaff ? password : 'citizen'});
+  }
+
   Future<http.Response> answer(http.Request request) async {
     requests.add(request);
     if (offline) throw http.ClientException('no network');
     if (tokenExpired) return _json({'code': 'unauthenticated', 'message': 'Sign in.'}, 401);
+    if (request.url.host == 'identitytoolkit.googleapis.com') return _firebase(request);
     final path = request.url.path.replaceFirst('/api/v1', '');
     switch (path) {
-      case '/auth/citizen/login' when !hasAccount:
-        return _json({'code': 'invalid_credentials', 'message': 'Wrong.'}, 401);
-      case '/auth/citizen/login' || '/auth/citizen/register':
+      case '/auth/firebase' when jsonDecode(request.body)['id_token'] == 'citizen':
         return _json({'access_token': 'token-1'});
       case '/citizen/profile':
-        return _json({'phone': '+919876543210', 'area': area});
+        return _json({'area': area});
       case '/citizen/complaints':
         return _json({'items': mine});
       case '/citizen/complaints/HF-2026-9RT3BXNE' when mine.isNotEmpty:
         return _json(mine.single);
       case '/citizen/complaints/HF-2026-9RT3BXNE/community' when mine.isNotEmpty:
         return _json({
-          'is_public': false,
-          'has_photo': false,
+          'is_public': isPublic,
+          'has_photo': ownPhoto,
+          'can_share': canShare,
           'upvotes': 0,
           'downvotes': 0,
           'fix_yes': 0,
           'fix_no': 0,
         });
+      case '/citizen/complaints/HF-2026-9RT3BXNE/publish':
+        isPublic = true;
+        return http.Response('', 204);
+      case '/citizen/complaints/HF-2026-9RT3BXNE/photo' when request.method == 'POST':
+        ownPhoto = true;
+        return http.Response('', 204);
       case '/community/area-feed':
         final isFixed = fixedAt != null;
         final wanted = (request.url.queryParameters['sort'] == 'fixed') == isFixed;
@@ -132,22 +161,29 @@ class FakeServer {
         return _json({'area': detected});
       case '/citizen/profile/area':
         area = detected;
-        return _json({'phone': '+919876543210', 'area': area});
+        return _json({'area': area});
       case '/hierarchy/units':
         return _json({
           'items': [
-            {'id': 't1', 'name': 'Bhokar Taluka'},
+            if (request.url.queryParameters['unit_type'] == 'taluka')
+              {'id': 't1', 'name': 'Bhokar Taluka', 'unit_type': 'taluka'},
+            if (request.url.queryParameters['unit_type'] == 'urban_local_body')
+              {'id': 'u1', 'name': 'Sample Town', 'unit_type': 'urban_local_body'},
+            if (request.url.queryParameters['parent_id'] == 'u1')
+              {'id': 'w1', 'name': 'Sample Ward', 'unit_type': 'ward'},
           ],
         });
-      case '/auth/login':
-        return jsonDecode(request.body)['password'] == 'right'
-            ? _json({
-                'access_token': 'staff-1',
-                'actor_id': 'OFF-ROADS-01',
-                'role': staffRole,
-                'department_code': 'd001',
-              })
-            : _json({'code': 'invalid_credentials', 'message': 'Invalid credentials.'}, 401);
+      case '/auth/firebase' when jsonDecode(request.body)['id_token'] == 'temporary':
+        return _json({'code': 'password_change_required', 'message': 'Choose your own.'}, 403);
+      case '/auth/staff/password':
+        return _json({'access_token': 'staff-1', 'actor_id': 'dev.officer', 'role': 'officer'});
+      case '/auth/firebase':
+        return _json({
+          'access_token': 'staff-1',
+          'actor_id': 'OFF-ROADS-01',
+          'role': staffRole,
+          'department_code': 'd001',
+        });
       case '/staff/field-work':
         return _json({
           'department_name': 'Public Works Department',
@@ -472,37 +508,120 @@ void main() {
     expect(find.text('Bhokar Town'), findsOneWidget);
   });
 
-  testWidgets('sign in asks for a valid number, then for an area', (tester) async {
+  testWidgets('sign in takes a username or an email address, then asks for an area', (
+    tester,
+  ) async {
     FlutterSecureStorage.setMockInitialValues({'language': 'en'});
     server.area = null;
     await openApp(tester);
     await tester.tap(find.text('I am a citizen'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '12345');
     await tester.enterText(find.byType(TextField).last, 'secret-password');
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter your 10-digit mobile number.'), findsOneWidget);
+    expect(find.text('Enter your username.'), findsOneWidget);
     expect(server.requests, isEmpty);
 
-    await tester.enterText(find.byType(TextField).first, '98765 43210');
+    server.hasAccount = false;
+    await tester.enterText(find.byType(TextField).first, ' Asha.Patil ');
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
-    expect(jsonDecode(server.requests.first.body)['phone'], '9876543210');
+    expect(find.text('The username or password is wrong.'), findsOneWidget);
+    expect(
+      jsonDecode(server.requests.single.body)['email'],
+      'asha.patil@citizen.takrarsetu.invalid',
+    );
+
+    server
+      ..hasAccount = true
+      ..requests.clear();
+    await tester.enterText(find.byType(TextField).first, ' asha@example.org ');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(server.requests.first.body)['email'], 'asha@example.org');
+    expect(jsonDecode(server.requests[1].body), {'id_token': 'citizen'});
     expect(app.session.isSignedIn, isTrue);
     expect(find.text('Welcome back'), findsNothing);
   });
 
-  testWidgets('developer sign-in makes the test account when it is missing', (tester) async {
+  testWidgets('a new account needs a username and a mobile number', (tester) async {
     FlutterSecureStorage.setMockInitialValues({'language': 'en'});
-    server.hasAccount = false;
+    await openApp(tester);
+    await tester.tap(find.text('I am a citizen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+
+    Future<void> create(String username, String phone) async {
+      await tester.enterText(find.byType(TextField).at(0), username);
+      await tester.enterText(find.byType(TextField).at(1), phone);
+      await tester.enterText(find.byType(TextField).at(2), 'secret-password');
+      await tester.tap(find.text('Create account'));
+      await tester.pumpAndSettle();
+    }
+
+    await create('asha..patil', '12345');
+    expect(find.textContaining('Use 3 to 32 English letters'), findsOneWidget);
+    expect(find.text('Enter your 10-digit mobile number.'), findsOneWidget);
+    expect(server.requests, isEmpty);
+
+    // Somebody else has the name: their password is not this one.
+    server
+      ..nameTaken = true
+      ..hasAccount = false;
+    await create('asha', '98220 11223');
+    expect(find.textContaining('This username is taken.'), findsOneWidget);
+    expect(app.session.isSignedIn, isFalse);
+
+    // The same person comes back after a sign-up that was cut off.
+    server
+      ..hasAccount = true
+      ..requests.clear();
+    await create('asha', '98220 11223');
+    final opened = server.requests.firstWhere((r) => r.url.path.endsWith('/auth/firebase'));
+    expect(jsonDecode(opened.body), {'id_token': 'citizen', 'phone': '9822011223'});
+    expect(app.session.isSignedIn, isTrue);
+  });
+
+  testWidgets('a forgotten password of a username cannot get a link', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'language': 'en'});
+    await openApp(tester);
+    await tester.tap(find.text('I am a citizen'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'asha');
+    await tester.ensureVisible(find.text('Forgot your password?'));
+    await tester.tap(find.text('Forgot your password?'));
+    await tester.pumpAndSettle();
+    expect(server.requests, isEmpty);
+    expect(find.textContaining('Ask the TakrarSetu team'), findsOneWidget);
+  });
+
+  testWidgets('a forgotten password gets a link by email', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'language': 'en'});
+    await openApp(tester);
+    await tester.tap(find.text('I am a citizen'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'asha@example.org');
+    await tester.ensureVisible(find.text('Forgot your password?'));
+    await tester.tap(find.text('Forgot your password?'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(server.requests.single.body), {
+      'requestType': 'PASSWORD_RESET',
+      'email': 'asha@example.org',
+    });
+    expect(find.textContaining('we sent it a link'), findsOneWidget);
+  });
+
+  testWidgets('developer sign-in makes the test account with its number', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'language': 'en'});
     await openApp(tester);
     await tester.tap(find.text('Developer sign-in'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Citizen 2'));
     await tester.pumpAndSettle();
     expect(find.text('Bhokar Town'), findsOneWidget);
-    expect(server.requests.take(2).map((r) => r.url.path.split('/').last), ['login', 'register']);
+    expect(server.requests.first.url.path, endsWith('accounts:signUp'));
+    expect(jsonDecode(server.requests[1].body)['phone'], '9000000002');
   });
 
   Widget inApp(Widget home, {double textScale = 1, String language = 'en'}) => MaterialApp(
@@ -530,7 +649,7 @@ void main() {
     await tester.pumpWidget(inApp(AreaScreen(findPlace: phone)));
     await tester.pumpAndSettle();
     expect(find.text('Takli'), findsOneWidget);
-    expect(find.text('Taluka'), findsNothing, reason: 'no list to go through');
+    expect(find.text('Taluka or municipal body'), findsNothing, reason: 'no list to go through');
     final asked = server.requests.lastWhere((r) => r.url.path.endsWith('/detect-area'));
     expect(jsonDecode(asked.body), {
       'places': ['Takli', 'Umri'],
@@ -547,7 +666,13 @@ void main() {
     await tester.pumpWidget(inApp(AreaScreen(findPlace: () async => null)));
     await tester.pumpAndSettle();
     expect(find.text('We could not find your village'), findsOneWidget);
-    expect(find.text('Choose your taluka'), findsOneWidget);
+    expect(find.text('Choose from the list'), findsOneWidget);
+    await tester.tap(find.text('Choose from the list'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample Town').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Sample Ward'), findsOneWidget);
+    expect(find.text('All of Sample Town'), findsOneWidget);
     final save = tester.widget<BusyButton>(find.byType(BusyButton));
     expect(save.onPressed, isNull);
   });
@@ -583,6 +708,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('I am an officer'), findsOneWidget);
       expect(await const FlutterSecureStorage().read(key: 'staff'), isNull);
+    });
+
+    testWidgets('a temporary password must be replaced first', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'language': 'en'});
+      await openApp(tester);
+      await tester.tap(find.text('I am an officer'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'dev.officer');
+      await tester.enterText(find.byType(TextField).last, 'temporary');
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose your own password'), findsOneWidget);
+      expect(app.session.isSignedIn, isFalse);
+
+      await tester.enterText(find.byType(TextField).first, 'my own words');
+      await tester.enterText(find.byType(TextField).last, 'something else');
+      await tester.tap(find.text('Save and sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('The two passwords are not the same.'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).last, 'my own words');
+      await tester.tap(find.text('Save and sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('My work'), findsOneWidget);
+      final sent = server.requests.lastWhere((r) => r.url.path.endsWith('/auth/staff/password'));
+      expect(jsonDecode(sent.body), {'id_token': 'temporary', 'new_password': 'my own words'});
     });
 
     testWidgets('a wrong staff password is explained', (tester) async {
@@ -746,6 +897,65 @@ void main() {
       }
     });
   }
+
+  testWidgets('a complaint made by phone call gets a photo and is posted', (tester) async {
+    usePhone(tester);
+    server
+      ..canShare = true
+      ..mine = [
+        {
+          'complaint_id': 'HF-2026-9RT3BXNE',
+          'category_code': 'c001',
+          'category_label': 'Roads: Potholes / damaged roads',
+          'description': 'Deep potholes. Call 98220 11223.',
+          'location': 'Bhokar Town',
+          'dispute_count': 0,
+          'status': 'under_review',
+          'created_at': '2026-12-29T05:11:00Z',
+          'updated_at': '2026-12-29T05:11:00Z',
+        },
+      ];
+    await app.session.restore();
+    await tester.pumpWidget(
+      inApp(
+        ComplaintScreen(
+          'HF-2026-9RT3BXNE',
+          takePhoto: (_) async =>
+              SpotPhoto(_pixel, 19.219, 77.67, 7.6, DateTime.utc(2026, 12, 29, 5, 11)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Post to public'));
+    await tester.tap(find.text('Post to public'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deep potholes. Call [number hidden].'), findsOneWidget);
+    await tester.tap(find.text('Keep it private'));
+    await tester.pumpAndSettle();
+    expect(server.isPublic, isFalse);
+
+    await tester.tap(find.text('Post to public'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Post to public').last);
+    await tester.pumpAndSettle();
+    expect(server.isPublic, isTrue);
+    expect(find.text('Post to public'), findsNothing);
+    expect(find.text('Neighbours will see this photo.'), findsOneWidget);
+
+    await tester.tap(find.text('Attach photo'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    final sent = latin1.decode(
+      server.requests
+          .lastWhere((r) => r.url.path.endsWith('/photo') && r.method == 'POST')
+          .bodyBytes,
+    );
+    for (final part in ['19.219', '77.67', '2026-12-29T05:11:00.000Z', 'filename="photo.jpg"']) {
+      expect(sent, contains(part));
+    }
+    expect(find.text('Attach photo'), findsNothing);
+  });
 
   group('report', () {
     Future<void> openReportForm(WidgetTester tester) async {

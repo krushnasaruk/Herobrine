@@ -45,15 +45,24 @@ from app.services.complaint_workflow_service import (
 )
 
 
-class StaffLoginRequest(BaseModel):
-    """Credential payload authenticating authorized staff members in configured dev portals."""
+class FirebaseLoginRequest(BaseModel):
+    """The ID token that Firebase gave the website or the app."""
 
     model_config = ConfigDict(extra="forbid")
 
-    username: str = Field(min_length=2, max_length=64)
-    password: str = Field(min_length=1, max_length=256)
-    # Lets one role name cover every department, for example officer in the Water Department.
-    department_code: str | None = Field(default=None, max_length=64)
+    id_token: str = Field(min_length=20, max_length=4096)
+
+
+class SignInRequest(FirebaseLoginRequest):
+    """A sign-in. The app adds the mobile number when a citizen creates an account."""
+
+    phone: str | None = Field(default=None, pattern=r"^[6-9][0-9]{9}$")
+
+
+class StaffPasswordChangeRequest(FirebaseLoginRequest):
+    """The new password of the staff member who just signed in."""
+
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class DevLoginRequest(BaseModel):
@@ -64,33 +73,10 @@ class DevLoginRequest(BaseModel):
     role: Literal["student", "officer", "supervisor", "admin", "authority_head", "collector"]
 
 
-StaffRoleName = Literal["officer", "supervisor", "authority_head", "collector", "admin"]
-
-
-class GoogleLoginRequest(BaseModel):
-    """The signed ID token that Google gave the browser."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    credential: str = Field(min_length=20, max_length=4096)
-    # Sent by the staff form. Without it, an address that is not listed signs in as a citizen.
-    role: StaffRoleName | None = None
-    department_code: str | None = Field(default=None, max_length=64)
-
-
-class SignInDepartment(BaseModel):
-    """A department that can be chosen before signing in."""
-
-    department_code: str
-    department_name: str
-
-
 class SignInOptionsResponse(BaseModel):
     """Which ways to sign in work on this server, so the website offers no dead button."""
 
-    google_client_id: str | None
-    citizen_password: bool
-    staff_password: bool
+    accounts: bool
     developer: bool
 
 

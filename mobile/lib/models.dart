@@ -17,11 +17,13 @@ class Area {
 
 class Profile {
   Profile.fromJson(Map<String, dynamic> j)
-    : phone = j['phone'],
-      area = j['area'] == null ? null : Area.fromJson(j['area']);
+    : area = j['area'] == null ? null : Area.fromJson(j['area']),
+      phone = j['phone'];
 
-  final String phone;
   final Area? area;
+
+  /// The ten digits given at sign-up. Calls from it are listed as the user's own complaints.
+  final String? phone;
 }
 
 /// The numbers on the Home page.
@@ -84,9 +86,13 @@ class FieldCase {
 }
 
 class Unit {
-  Unit.fromJson(Map<String, dynamic> j) : id = j['id'], name = j['name'];
+  Unit.fromJson(Map<String, dynamic> j)
+    : id = j['id'],
+      name = j['name'],
+      isTaluka = j['unit_type'] == 'taluka';
 
   final String id, name;
+  final bool isTaluka;
 }
 
 class Category {
@@ -249,4 +255,12 @@ class SpotPhoto {
   final Uint8List bytes;
   final double latitude, longitude, accuracy;
   final DateTime takenAt;
+
+  /// The form fields that the server wants next to the photo.
+  Map<String, String> get fields => {
+    'latitude': '$latitude',
+    'longitude': '$longitude',
+    'accuracy_m': '$accuracy',
+    'captured_at': takenAt.toIso8601String(),
+  };
 }

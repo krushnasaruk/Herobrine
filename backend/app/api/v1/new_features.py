@@ -155,7 +155,7 @@ async def deterministic_auto_assign(
     audit_sink: Annotated[AuditSink, Depends(get_audit_sink)],
     clock: Annotated[Clock, Depends(get_clock)],
 ) -> DeterministicAssignResponse:
-    """Deterministically assign complaint to lowest-utilization eligible officer."""
+    """Give the case to the least busy officer of its area and department."""
     container = get_container(request)
     db = container.database_manager
     async with container.transaction_manager.transaction():
@@ -178,10 +178,27 @@ async def deterministic_auto_assign(
             department_code=dept_code,
             category_code=record.category_code,
         )
-        eligible = [c for c in candidates if c.eligible]
+        routing = container.routing_service
+        found = await routing.resolve_officer(
+            administrative_unit_id=await routing.place_for_officer(
+                record.administrative_unit_id, record.location
+            ),
+            assigned_office_id=record.assigned_office_id,
+            department_code=dept_code,
+        )
+        eligible = [c for c in candidates if c.officer_id == found.officer_id]
+        if not eligible and container.settings.allows_legacy_department_access:
+            # Officers who never had a posting work by department alone.
+            posted = {
+                post.user_actor_id
+                for post in await container.hierarchy_repository.list_user_assignments(
+                    active_only=False
+                )
+            }
+            eligible = [c for c in candidates if c.eligible and c.officer_id not in posted]
 
         if not eligible:
-            reason = f"No eligible officer available in department '{dept_code}'."
+            reason = found.reason
             if db is not None:
                 async with db.session_scope() as (session, _):
                     await session.execute(
@@ -409,7 +426,9 @@ async def submit_citizen_feedback(
     record = await complaint_repo.get_by_id(cid)
     if record is None:
         raise NotFoundError(f"Complaint '{cid}' not found.", code="complaint_not_found")
-    if record.channel_user_ref != actor.actor_id:
+    if record.channel_user_ref != actor.actor_id and not actor.is_caller(
+        record.originating_channel.value, record.channel_user_ref
+    ):
         raise AuthorizationError(
             "You can only submit feedback for your own complaint.",
             code="ownership_required",

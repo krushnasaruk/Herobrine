@@ -49,6 +49,22 @@ from tests.conftest import FixedClock, make_test_container
 pytestmark = pytest.mark.unit
 
 
+def test_token_carries_the_callers_number() -> None:
+    secret = "test-signing-secret-with-plenty-of-entropy-123456"
+    token = create_signed_token(
+        actor_id="account-1",
+        role=Role.STUDENT,
+        signing_secret=secret,
+        channel="web",
+        caller_ref="919822011223",
+    )
+    actor = verify_signed_token(token, signing_secret=secret)
+    assert actor is not None
+    assert actor.is_caller("voice", "919822011223")
+    assert not actor.is_caller("whatsapp", "919822011223")
+    assert not actor.is_caller("voice", "919822011224")
+
+
 def test_signed_jwt_token_roundtrip_and_failure_modes() -> None:
     secret = "test-signing-secret-with-plenty-of-entropy-123456"
     now = datetime(2026, 12, 3, 12, 0, 0, tzinfo=UTC)
@@ -92,13 +108,8 @@ def test_signed_jwt_token_roundtrip_and_failure_modes() -> None:
 
 
 def test_production_config_validation_guards_phase8_settings() -> None:
-    with pytest.raises(ValidationError, match="AUTH_DEMO_ACCOUNTS_ENABLED"):
-        Settings(
-            _env_file=None,
-            environment=Environment.PRODUCTION,
-            cors_allowed_origins=["https://portal.example.edu"],
-            auth_demo_accounts_enabled=True,
-        )
+    with pytest.raises(ValidationError, match="system_admin_username"):
+        Settings(_env_file=None, system_admin_username="ends.with.")
 
     with pytest.raises(ValidationError, match="WHATSAPP_WEBHOOK_SIGNATURE_REQUIRED"):
         Settings(
@@ -145,6 +156,8 @@ def test_production_config_validation_guards_phase8_settings() -> None:
         database_url=SecretStr("postgresql+asyncpg://postgres:pw@db.example.com:5432/app"),
         database_ssl_mode="require",
         prediction_pinned_model_checksum="a" * 64,
+        system_admin_username="root.admin",
+        firebase_service_account=SecretStr("{}"),
     )
     assert prod_ready.evaluate_production_readiness() == ()
 
