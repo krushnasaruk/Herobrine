@@ -4,7 +4,7 @@
 
 Asha lives in Loha, in Nanded district. There is a deep pothole in the market square, and two motorbikes have already slipped. She does not know which department repairs roads. With TakrarSetu she does not need to.
 
-[Live demo](https://takrarsetu-web.pranavms09.workers.dev) · [Technical README](../02_Documentation/README.md) · [Demo script](../02_Documentation/Project_Docs/DEMO_GUIDE.md)
+[Live demo](https://takrarsetu-web.pranavms09.workers.dev) · [Technical README](../README.md) · [Demo script](../02_Documentation/Project_Docs/DEMO_GUIDE.md)
 
 ![TakrarSetu home page](Screenshots/web-home.jpg)
 

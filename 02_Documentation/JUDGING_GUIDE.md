@@ -20,7 +20,7 @@ Each extension also has its own database test, `test_extension_01_live_policy_ch
 
 | Deliverable | Status | Where |
 |---|---|---|
-| Repository with README for mock APIs and architecture | Done | [README](README.md), sections "Architecture" and "Mock APIs and data" |
+| Repository with README for mock APIs and architecture | Done | [README](../README.md), sections "Architecture" and "Mock APIs and data" |
 | Public trace link | Partial | [Trace of a resolved routine case](https://takrarsetu-web.pranavms09.workers.dev/track/HF-2026-Q2SH4TNH/trace). Every non-sensitive case has a page at `/track/<complaint number>/trace`. It is our own redacted page. The Langfuse export (`infrastructure/observability.py`) is built and needs keys |
 | Demo video, 2 to 5 minutes | Not recorded | |
 

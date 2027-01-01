@@ -19,7 +19,7 @@
 | `post_resolution_recurrence`, 3 days | `app/services/hotspots.py` |
 | 24 hours, 12 hours, human help queue | `02_Documentation/Project_Docs/EXTENSIONS_GUIDE.md`, section 7 |
 | 6 agents, 701 tests, public trace | `02_Documentation/JUDGING_GUIDE.md` |
-| 5 sensitive topics | `02_Documentation/README.md`, "Safety and privacy" |
+| 5 sensitive topics | `README.md`, "Safety and privacy" |
 
 ## Render again
 

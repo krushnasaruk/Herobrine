@@ -17,7 +17,7 @@ For a fresh coding session, start at [implementation/START_HERE.md](implementati
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Settings, data loading, chat channels, hosting, CI |
 | [FIREBASE_SIGN_IN.md](FIREBASE_SIGN_IN.md), [STAFF_ACCOUNTS.md](STAFF_ACCOUNTS.md), [WHATSAPP_SETUP.md](WHATSAPP_SETUP.md) | Sign-in; staff accounts; Meta setup |
 | [APP_MARKETING.md](APP_MARKETING.md) | App texts, test APK |
-| [EXTENSIONS_GUIDE.md](EXTENSIONS_GUIDE.md) | Using the seven extensions, live rules |
+| [EXTENSIONS_GUIDE.md](EXTENSIONS_GUIDE.md), [EXTENSIONS_WEB_DEMO.md](EXTENSIONS_WEB_DEMO.md) | The seven extensions; web demo steps |
 | [FEATURE_GUIDE.md](FEATURE_GUIDE.md), [DEMO_GUIDE.md](DEMO_GUIDE.md) | Newest features; judges' demo |
 | [Baseline](PS_EXTENSIONS_AUDIT_BASELINE.md), [compliance](PS_EXTENSIONS_FINAL_COMPLIANCE.md) | Audit before and after |
 | [DOCUMENTATION-CHECKLIST.md](DOCUMENTATION-CHECKLIST.md) | Checks before a release |
